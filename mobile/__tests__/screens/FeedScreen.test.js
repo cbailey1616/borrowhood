@@ -71,7 +71,7 @@ describe('FeedScreen', () => {
       const screen = render(<Screen navigation={mockNavigation} />);
       expect(await screen.findByText(label, {}, { timeout: 5000 })).toBeTruthy();
     });
-  it('shows the exchange overview only once in a tablet feed containing only Wanted posts', async () => {
+  it('shows the exchange card only once in a tablet feed containing only Wanted posts', async () => {
     const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 1024, height: 852, scale: 1, fontScale: 1 });
     try {
       api.getTransactions.mockResolvedValue([{ id: 'quiet', status: 'picked_up', isBorrower: true,
@@ -81,23 +81,26 @@ describe('FeedScreen', () => {
       const Screen = require('../../src/screens/FeedScreen').default;
       const screen = render(<Screen navigation={mockNavigation} />);
       await screen.findByText('Drill wanted', {}, { timeout: 5000 });
-      await screen.findByTestId('Feed.exchanges.overview', {}, { timeout: 5000 });
-      expect(screen.getAllByTestId('Feed.exchanges.overview')).toHaveLength(1);
+      expect(await screen.findAllByTestId('Feed.exchanges')).toHaveLength(1);
+      expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
       screen.unmount();
     } finally {
       dimensions.mockRestore();
     }
   });
-  it('keeps quiet active loans discoverable through the exchange overview', async () => {
-    api.getTransactions.mockResolvedValue([{ id: 'quiet', status: 'picked_up', isBorrower: true,
+  it.each([
+    ['picked_up', 'Ladder. Currently borrowing'],
+    ['approved', 'Ladder ready for pickup. View pickup'],
+  ])('opens a single %s exchange directly from its card', async (status, label) => {
+    api.getTransactions.mockResolvedValue([{ id: 'loan', status, isBorrower: true,
       borrower: { id: mockUser.id }, lender: { id: 'sam' }, endDate: '2099-12-20', listing: { title: 'Ladder' } }]);
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    const overview = await screen.findByTestId('Feed.exchanges.overview');
-    expect(screen.getByText('1 active')).toBeTruthy();
-    expect(screen.queryByTestId('Feed.exchanges')).toBeNull();
-    fireEvent.press(overview);
-    expect(mockNavigation.navigate).toHaveBeenCalledWith('Exchanges');
+    const card = await screen.findByRole('button', { name: label });
+    expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
+    expect(screen.queryByText('Your exchanges')).toBeNull();
+    fireEvent.press(card);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('TransactionDetail', { id: 'loan' });
   });
   it.each(['listing', 'request', 'ribbon'])('shows the author’s woodland rank on a %s tile and opens its explanation without opening the post', async surface => {
     const item = { id: 'ranked-post', type: surface === 'listing' ? 'listing' : 'request', title: 'Garden tools', createdAt: '2026-09-12T08:00:00.000Z',
@@ -489,14 +492,15 @@ it('shows one specific request action and opens its queue directly', async () =>
  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestQueue', { listingId: 'ladder' });
 });
 
-it('keeps Home quiet for an ongoing borrow and removes unread and setup banners', async () => {
- api.getTransactions.mockResolvedValue([{ id:'borrow',status:'picked_up',isBorrower:true,listing:{title:'Ladder'},endDate:'2099-09-20' }]);
+it('omits the exchange card when a borrow has ended and hides unread and setup banners', async () => {
+ api.getTransactions.mockResolvedValue([{ id:'borrow',status:'completed',isBorrower:true,listing:{title:'Ladder'} }]);
  api.getNotifications.mockResolvedValue({ notifications:[],unreadCount:4 });
  api.getCommunities.mockResolvedValue([]);
  const Screen=require('../../src/screens/FeedScreen').default;
  const screen=render(<Screen navigation={mockNavigation}/>);
  await screen.findByText('What would you like to do?');
  expect(screen.queryByTestId('Feed.exchanges')).toBeNull();
+ expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
  expect(screen.queryByText('4 unread notifications')).toBeNull();
  expect(screen.queryByText('Join a nearby neighborhood')).toBeNull();
  expect(api.getNotifications).not.toHaveBeenCalled();
@@ -519,6 +523,8 @@ it('shows only the most urgent item action, without stacked unread banners', asy
  expect(screen.getAllByTestId('Feed.exchanges')).toHaveLength(1);
  fireEvent.press(screen.getByText('View details'));
  expect(mockNavigation.navigate).toHaveBeenCalledWith('TransactionDetail', { id: 'return' });
+ fireEvent.press(screen.getByRole('button', { name: 'View all 2 active exchanges' }));
+ expect(mockNavigation.navigate).toHaveBeenLastCalledWith('Exchanges');
 });
 
 it('shows only a dispute requiring this person’s response and opens it directly', async () => {

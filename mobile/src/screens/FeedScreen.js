@@ -37,7 +37,6 @@ import RankInfoSheet from '../components/RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
-import ExchangeOverviewLink from '../components/ExchangeOverviewLink';
 import useSavedListings from '../hooks/useSavedListings';
 import useFeedHeader from '../hooks/useFeedHeader';
 import { useError } from '../context/ErrorContext';
@@ -346,8 +345,15 @@ export default function FeedScreen({ navigation, route }) {
     fetchBannerData();
   };
 
-  const homeAction = nextHomeAction(activeExchanges, activeDisputes, user?.id);
-  const exchanges = trackedExchanges(activeExchanges, user?.id, new Date(), activeDisputes);
+  const now = new Date();
+  const exchanges = trackedExchanges(activeExchanges, user?.id, now, activeDisputes);
+  const firstExchange = exchanges[0];
+  const featuredExchange = nextHomeAction(activeExchanges, activeDisputes, user?.id, now) || (firstExchange && {
+    title: firstExchange.title,
+    label: firstExchange.status,
+    icon: listingIcon(firstExchange.transaction),
+    destination: firstExchange.destination,
+  });
 
   const onEndReached = () => {
     if (!feedInFlight.current && !feedError && hasMore) {
@@ -549,25 +555,30 @@ export default function FeedScreen({ navigation, route }) {
     </LayeredCard>
   );
 
-  const renderBanners = () => homeAction || exchanges.length ? (
-    <View>
-      <ExchangeOverviewLink testID="Feed.exchanges.overview" count={exchanges.length || undefined}
-        needsYou={exchanges.filter(exchange => exchange.section === 'needs-you').length}
-        onPress={() => navigation.navigate('Exchanges')} />
-      {!!homeAction && <LayeredCard style={{ marginBottom: SPACING.md }}>
+  const renderBanners = () => featuredExchange ? (
+    <LayeredCard style={{ marginBottom: SPACING.md }}>
+      <View style={styles.exchangeCard}>
         <HapticPressable pressedBackgroundColor={COLORS.cardHover} testID="Feed.exchanges" accessibilityRole="button"
-          accessibilityLabel={`${homeAction.title}. ${homeAction.label}`}
-          onPress={() => navigation.navigate(homeAction.destination.name, homeAction.destination.params)}
-          style={styles.exchangeCard}>
-          <Ionicons name={homeAction.icon} size={22}  color={COLORS.primary} />
+          accessibilityLabel={`${featuredExchange.title}. ${featuredExchange.label}`}
+          onPress={() => navigation.navigate(featuredExchange.destination.name, featuredExchange.destination.params)}
+          style={styles.exchangeDetail}>
+          <Ionicons name={featuredExchange.icon} size={22} color={COLORS.primary} />
           <View style={styles.exchangeContent}>
-            <Text style={styles.exchangeSummary}>{homeAction.title}</Text>
-            <Text maxFontSizeMultiplier={1.4} style={styles.exchangeActionText}>{homeAction.label}</Text>
+            <Text style={styles.exchangeSummary}>{featuredExchange.title}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.exchangeActionText}>{featuredExchange.label}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />
+          {exchanges.length <= 1 && <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />}
         </HapticPressable>
-      </LayeredCard>}
-    </View>
+        {exchanges.length > 1 && (
+          <HapticPressable testID="Feed.exchanges.overview" accessibilityRole="button"
+            accessibilityLabel={`View all ${exchanges.length} active exchanges`}
+            pressedBackgroundColor={COLORS.cardHover} style={styles.exchangeViewAll}
+            onPress={() => navigation.navigate('Exchanges')}>
+            <Text style={styles.exchangeActionText}>View all {exchanges.length}</Text>
+          </HapticPressable>
+        )}
+      </View>
+    </LayeredCard>
   ) : null;
 
   const carouselRequests = !search.trim() && activeFilters.length === 0
@@ -575,7 +586,7 @@ export default function FeedScreen({ navigation, route }) {
   const availableFeed = feed.filter(item => item.type !== 'listing' || listingAvailability(item).available);
   const verticalFeed = carouselRequests.length ? availableFeed.filter(item => item.type !== 'request') : availableFeed;
   const displayFeed = [
-    ...((homeAction || exchanges.length) && (feed.length || carouselRequests.length) ? [{ id:'banners',type:'feed-banners' }] : []),
+    ...(featuredExchange && (feed.length || carouselRequests.length) ? [{ id:'banners',type:'feed-banners' }] : []),
     ...(carouselRequests.length ? [{ id:'request-carousel', type:'request-carousel' }] : []),
     ...(carouselRequests.length && verticalFeed.length ? [{ id:'available-heading',type:'listing-heading' }] : []), ...verticalFeed,
   ];
@@ -1060,14 +1071,20 @@ const styles = StyleSheet.create({
   },
   exchangeCard: {
     flexDirection: 'row',
+    borderRadius: RADIUS.lg,
+    overflow: 'hidden',
+    backgroundColor: COLORS.primaryMuted,
+  },
+  exchangeDetail: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.md,
     minHeight: 60,
-    borderRadius: RADIUS.lg,
-    backgroundColor: COLORS.primaryMuted,
   },
+  exchangeViewAll: { justifyContent: 'center', paddingHorizontal: SPACING.md, minHeight: 44, maxWidth: '40%' },
   exchangeContent: { flex: 1, minWidth: 0, gap: SPACING.xs },
   exchangeSummary: {
     ...TYPOGRAPHY.subheadline,
