@@ -37,8 +37,8 @@ export default function OnboardingIntroScreen({ navigation }) {
   return (
     <OnboardingLayout
       step={page + 1}
-      title={page === 0 ? 'Good things.\nCloser to home.' : 'Your things.\nYour choice.'}
-      description={page === 0 ? 'Borrow what you need. Share what you have.' : 'Choose friends, your neighborhood, or town. Keep other items private.'}
+      title={page === 0 ? 'Good things.\nCloser to home.' : 'You’re in control.'}
+      description={page === 0 ? 'Borrow what you need. Share what you have.' : 'Choose who sees each listing. Your pickup address stays private until you’re ready to share it.'}
       buttonLabel={page === 0 ? 'Continue' : 'Choose your town'}
       onContinue={next} busy={busy} error={error}
       note="Get started now. Verify your identity later."

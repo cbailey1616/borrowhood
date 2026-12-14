@@ -59,6 +59,9 @@ export default function ListingDetailScreen({ route, navigation }) {
   const [isSaved, setIsSaved] = useState(false);
   const [deleteSheetVisible, setDeleteSheetVisible] = useState(false);
   const [messageLoading, setMessageLoading] = useState(false);
+  const [changingStatus, setChangingStatus] = useState(false);
+  const statusUpdate = useRef(null);
+  const listingRead = useRef(0);
 
   const heartScale = useSharedValue(1);
   const heartAnimStyle = useAnimatedStyle(() => ({
@@ -68,9 +71,17 @@ export default function ListingDetailScreen({ route, navigation }) {
   const hasMounted = useRef(false);
 
   useEffect(() => {
+    setIsLoading(true);
+    setListing(null);
+    setChangingStatus(false);
+    setDeleteSheetVisible(false);
     fetchListing();
     checkIfSaved();
     hasMounted.current = true;
+    return () => {
+      listingRead.current += 1;
+      statusUpdate.current = null;
+    };
   }, [id]);
 
   // Re-fetch listing when returning from edit screen
@@ -128,13 +139,41 @@ export default function ListingDetailScreen({ route, navigation }) {
   };
 
   const fetchListing = async () => {
+    const read = ++listingRead.current;
     try {
       const data = await api.getListing(id);
-      setListing(data);
+      if (read === listingRead.current) setListing(data);
     } catch (error) {
       console.error('Failed to fetch listing:', error);
     } finally {
-      setIsLoading(false);
+      if (read === listingRead.current) setIsLoading(false);
+    }
+  };
+
+  const canChangeStatus = listing?.isOwner && listing.id === id && ['active', 'paused'].includes(listing.status);
+  const paused = listing?.status === 'paused';
+  const statusAction = paused ? 'Resume listing' : 'Pause listing';
+  const toggleStatus = async () => {
+    if (!canChangeStatus || statusUpdate.current) return;
+    const isCurrent = startNavigationTask();
+    statusUpdate.current = isCurrent;
+    setChangingStatus(true);
+    const status = paused ? 'active' : 'paused';
+    try {
+      await api.updateListing(id, { status });
+      if (statusUpdate.current !== isCurrent) return;
+      // PATCH confirms the change without returning the full listing. Keep the
+      // confirmed status if refreshing the queue or exchange details fails.
+      setListing(current => ({ ...current, status, availabilityStatus: paused ? undefined : 'paused' }));
+      if (isCurrent()) showToast(paused ? 'Listing resumed' : 'Listing paused', 'success');
+      await fetchListing();
+    } catch (error) {
+      if (isCurrent()) showError({ message: error.message || 'Couldn’t update your listing. Please try again.' });
+    } finally {
+      if (statusUpdate.current === isCurrent) {
+        statusUpdate.current = null;
+        setChangingStatus(false);
+      }
     }
   };
 
@@ -264,9 +303,21 @@ export default function ListingDetailScreen({ route, navigation }) {
               <Text style={styles.description}>{listing.description}</Text>
             </View>}
 
-            {!availability.available && <View accessibilityLiveRegion="polite" style={styles.availabilitySection}>
-              <Text style={styles.sectionTitle}>{availability.label}</Text>
-              <Text style={styles.availabilityDetail}>{availability.detail}</Text>
+            {(canChangeStatus || !availability.available) && <View style={[styles.availabilitySection, canChangeStatus && styles.statusRow]}>
+              <View accessibilityLiveRegion="polite" style={canChangeStatus && styles.statusCopy}>
+                <Text style={styles.sectionTitle}>{availability.available ? 'Active' : availability.label}</Text>
+                {!availability.available && <Text style={styles.availabilityDetail}>
+                  {canChangeStatus && paused ? 'New requests are on hold.' : availability.detail}
+                </Text>}
+              </View>
+              {canChangeStatus && <HapticPressable
+                accessibilityRole="button" accessibilityLabel={statusAction}
+                accessibilityHint={paused ? 'Allows new requests when the item is available.' : 'Stops new requests and keeps current exchanges.'}
+                accessibilityState={{ disabled: changingStatus, busy: changingStatus }}
+                disabled={changingStatus} onPress={toggleStatus}
+                style={styles.statusButton} pressedBackgroundColor={COLORS.cardHover}>
+                <Text style={styles.statusLabel}>{changingStatus ? 'Updating…' : statusAction}</Text>
+              </HapticPressable>}
             </View>}
           </View>
 
@@ -430,6 +481,7 @@ export default function ListingDetailScreen({ route, navigation }) {
               style={styles.deleteButton}
               accessibilityRole="button"
               accessibilityLabel="Delete item"
+              disabled={changingStatus}
               onPress={() => setDeleteSheetVisible(true)}
               haptic={null}
             >
@@ -438,6 +490,7 @@ export default function ListingDetailScreen({ route, navigation }) {
             <HapticPressable scaleDown={0.97}
               accessibilityRole="button"
               accessibilityLabel="Edit item"
+              disabled={changingStatus}
               style={[styles.borrowButton, styles.editButton, listing.activeTransaction && !pending && styles.editSecondary]}
               onPress={() => navigation.navigate('EditListing', { listing })}
               haptic={null}
@@ -553,6 +606,11 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { ...TYPOGRAPHY.headline, color: COLORS.text, marginBottom: SPACING.xs , },
   availabilityDetail: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary },
+  statusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: SPACING.md },
+  statusCopy: { flexGrow: 1, flexBasis: 120 },
+  statusButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
+    borderColor: COLORS.borderGreen, borderWidth: 1, borderRadius: RADIUS.md, maxWidth: '100%' },
+  statusLabel: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, textAlign: 'center' },
   transactionDepth: { marginBottom: SPACING.lg },
   queueButton: { minHeight: 48, padding: SPACING.md, marginBottom: SPACING.sm, borderWidth: 1, borderColor: COLORS.primary,
     borderRadius: RADIUS.md, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },

@@ -25,17 +25,17 @@ it('selecting Town keeps Friends without adding Neighborhood', () => {
   expect(onChange).toHaveBeenCalledWith({ visibility: ['close_friends', 'town'], circleId: null });
 });
 
-it('returns to private when the final audience is unchecked', () => {
+it('clears the audience instead of creating a private post when the last choice is unchecked', () => {
   const { getByLabelText } = render(<SharingPicker value={['close_friends']} onChange={onChange} />);
   fireEvent.press(getByLabelText('Friends'));
-  expect(onChange).toHaveBeenCalledWith({ visibility: ['private'], circleId: null });
+  expect(onChange).toHaveBeenCalledWith({ visibility: [], circleId: null });
 });
 
-it('defaults to private and does not publish on mount', () => {
-  const { getByLabelText, getByText, queryByLabelText } = render(<SharingPicker onChange={onChange} />);
-  expect(getByLabelText('Only me').props.accessibilityState.checked).toBe(true);
+it.each(['lend', 'sell', 'giveaway'])('offers three audiences and does not publish on mount for %s', listingType => {
+  const { getByLabelText, getAllByRole, queryByLabelText } = render(<SharingPicker listingType={listingType} onChange={onChange} />);
+  expect(queryByLabelText('Only me')).toBeNull();
   expect(queryByLabelText('Change who can see this item')).toBeNull();
-  expect(getByText('Only you can see this item.')).toBeTruthy();
+  expect(getAllByRole('checkbox')).toHaveLength(3);
   for (const label of ['Friends', 'Neighborhood', 'Town']) {
     expect(getByLabelText(label).props.accessibilityState.checked).toBe(false);
   }
@@ -139,10 +139,11 @@ it('dismissing the neighborhood prompt leaves the selection alone and can reopen
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it('makes Only me exclusive even when a group is selected', () => {
+it('lets an owner remove a previously shared group without losing Town', () => {
   const screen = render(<SharingPicker value={['circle', 'town']} circleId="circle-1" onChange={onChange} />);
-  fireEvent.press(screen.getByLabelText('Only me'));
-  expect(onChange).toHaveBeenCalledWith({ visibility: ['private'], circleId: null });
+  expect(screen.queryByLabelText('Only me')).toBeNull();
+  fireEvent.press(screen.getByLabelText('Private group'));
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['town'], circleId: null });
 });
 
 it('never offers Only me on a Wanted post and allows clearing the final audience', () => {

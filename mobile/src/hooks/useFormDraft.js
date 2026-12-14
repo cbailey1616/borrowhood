@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { readDraft, saveDraft, deleteDraft } from '../utils/draftStorage';
 
-export default function useFormDraft(scope, initial, { restoreAutomatically = true } = {}) {
+export default function useFormDraft(scope, initial, { restoreAutomatically = true, hasContent } = {}) {
   const [value, setValue] = useState(initial);
   const [ready, setReady] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -14,12 +14,13 @@ export default function useFormDraft(scope, initial, { restoreAutomatically = tr
   const latestInitial = useRef(initial);
   latestInitial.current = initial;
   const mounted = useRef(true);
-  const persist = useCallback(async () => {
+  const persist = useCallback(async ({ explicit = false } = {}) => {
     const snapshot = state.current;
     if (!snapshot.scope || !snapshot.ready || snapshot.cleared) return false;
-    if (!snapshot.changed) return true;
+    if (snapshot.persisted || (!snapshot.changed && !explicit)) return true;
     try {
       await saveDraft(snapshot.scope, snapshot.value);
+      snapshot.persisted = true;
       if (mounted.current && state.current === snapshot) { setError(false); setSaved(true); }
       return true;
     } catch { if (mounted.current && state.current === snapshot) { setError(true); setSaved(false); } return false; }
@@ -58,11 +59,14 @@ export default function useFormDraft(scope, initial, { restoreAutomatically = tr
   const update = useCallback((next, { markChanged = true } = {}) => {
     if (state.current.scope !== scope) return;
     const updated = typeof next === 'function' ? next(state.current.value) : next;
-    // Defaults loaded in the background must not overwrite a pending saved draft.
-    state.current = { ...state.current, value: updated, changed: state.current.changed || markChanged, cleared: markChanged ? false : state.current.cleared };
+    // Defaults and audience-only selections on a blank form must not
+    // replace a saved item's text or photos.
+    const changed = (state.current.changed || markChanged) && (!hasContent || hasContent(updated));
+    state.current = { ...state.current, value: updated, persisted: false, changed, cleared: changed ? false : state.current.cleared };
     setValue(updated);
-    if (markChanged) { setSaved(false); setPendingDraft(null); }
-  }, [scope]);
+    if (markChanged) setSaved(false);
+    if (changed) setPendingDraft(null);
+  }, [scope, hasContent]);
   const resume = useCallback(() => {
     if (!pendingDraft || state.current.scope !== scope || !state.current.ready || state.current.changed) return;
     const restoredValue = { ...latestInitial.current, ...pendingDraft };
@@ -84,10 +88,18 @@ export default function useFormDraft(scope, initial, { restoreAutomatically = tr
   }, [scope]);
   const discard = useCallback(async () => {
     if (!await clear() || state.current.scope !== scope || state.current.changed) return;
-    state.current = { ...state.current, value: latestInitial.current, changed: false, cleared: true };
+    state.current = { scope, value: latestInitial.current, ready: true, changed: false, cleared: false };
     setValue(latestInitial.current); setError(false);
   }, [clear, scope]);
   const retry = useCallback(() => state.current.scope === scope ? persist() : Promise.resolve(false), [scope, persist]);
+  // A prefilled relist can be saved without typing. Leave any unresumed
+  // draft alone and never close over edits made while storage was busy.
+  const save = useCallback(async () => {
+    const snapshot = state.current;
+    if (!mounted.current || snapshot.scope !== scope || pendingDraft) return false;
+    const success = await persist({ explicit: true });
+    return success && mounted.current && state.current === snapshot;
+  }, [scope, pendingDraft, persist]);
   const prepareSubmission = useCallback(async (input, buildPayload) => {
     const assertScope = () => {
       if (!mounted.current || state.current.scope !== scope || !scope || !state.current.ready) {
@@ -110,5 +122,5 @@ export default function useFormDraft(scope, initial, { restoreAutomatically = tr
     assertScope();
     return pending.payload;
   }, [scope, persist, update]);
-  return [value, update, { ready, restored, error, saved, hasPendingDraft: Boolean(pendingDraft), resume, retry, clear, discard, prepareSubmission }];
+  return [value, update, { ready, restored, error, saved, hasPendingDraft: Boolean(pendingDraft), resume, retry, save, clear, discard, prepareSubmission }];
 }

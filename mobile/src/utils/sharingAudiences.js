@@ -1,13 +1,12 @@
 // Town always requires a tap, even when it is the only reachable audience.
-export function initialVisibility({ community, friends, request }) {
+export function initialVisibility({ community, friends }) {
   if (community?.id) return ['neighborhood'];
   if (friends.count > 0) return ['close_friends'];
-  return request ? [] : ['private'];
+  return [];
 }
 
 export function audienceNames(visibility, communityName, townName) {
   const labels = {
-    private: 'Only me',
     close_friends: 'Friends',
     neighborhood: communityName || 'Neighborhood',
     town: townName ? `Town (${townName})` : 'Town',

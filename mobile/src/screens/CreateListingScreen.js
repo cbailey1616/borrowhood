@@ -35,10 +35,11 @@ import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
 
 const CONDITIONS = ['like_new', 'good', 'fair', 'worn'];
+const hasItemContent = item => Boolean(item.title.trim() || item.description.trim() || item.photos.length
+  || item.categoryId || item.salePrice || item.directFeeAmount);
 
 export default function CreateListingScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
-  const startNavigationTask = useNavigationTask(navigation);
   const { user, refreshUser } = useAuth();
   const { showError, showToast } = useError();
   const scrollRef = useRef(null);
@@ -50,14 +51,16 @@ export default function CreateListingScreen({ navigation, route }) {
   const requestMatch = route?.params?.requestMatch;
   const requestMatchId = requestMatch?.id || null;
 
-  const [formData, setFormData, draft] = useFormDraft(user?.id ? `${user.id}.item.${requestMatchId || route?.params?.relistFrom?.id || 'new'}` : null, {
+  const draftScope = user?.id ? `${user.id}.item.${requestMatchId || route?.params?.relistFrom?.id || 'new'}` : null;
+  const startNavigationTask = useNavigationTask(navigation, draftScope);
+  const [formData, setFormData, draft] = useFormDraft(draftScope, {
     listingType: 'lend',
     salePrice: '',
     title: '',
     description: '',
     condition: 'good',
     categoryId: null,
-    visibility: ['private'],
+    visibility: requestMatchId ? ['private'] : [],
     circleId: null,
     isFree: true,
     chargeFee: false,
@@ -68,12 +71,13 @@ export default function CreateListingScreen({ navigation, route }) {
     minDuration: '1',
     maxDuration: '14',
     photos: [],
-  }, { restoreAutomatically: false });
+  }, { restoreAutomatically: false, hasContent: hasItemContent });
   const listingType = formData.listingType;
   const isGiveaway = ['giveaway', 'sell'].includes(listingType);
   const isSale = listingType === 'sell';
   const setListingType = value => setFormData(prev => ({ ...prev, listingType: value }));
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [failedPhotos, setFailedPhotos] = useState({});
   const [showPhotoActionSheet, setShowPhotoActionSheet] = useState(false);
@@ -94,7 +98,7 @@ export default function CreateListingScreen({ navigation, route }) {
         description: relistFrom.description || '',
         condition: relistFrom.condition || 'good',
         categoryId: relistFrom.categoryId || null,
-        visibility: ['private'],
+        visibility: [],
         circleId: null,
         isFree: relistFrom.isFree ?? true,
         pricePerDay: relistFrom.pricePerDay?.toString() || '',
@@ -137,7 +141,9 @@ export default function CreateListingScreen({ navigation, route }) {
     keepPrivate: Boolean(requestMatchId || route?.params?.relistFrom) });
   const { communityId } = audience;
   const submitLabel = requestMatchId ? 'Send private offer' : audience.label;
-  const disabled = isSubmitting || !draft.ready || (!requestMatchId && Boolean(audience.problem));
+  const busy = isSubmitting || isSavingDraft || !draft.ready;
+  const disabled = busy || (!requestMatchId && Boolean(audience.problem));
+  const draftDisabled = busy || draft.hasPendingDraft || !hasItemContent(formData);
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -207,6 +213,26 @@ export default function CreateListingScreen({ navigation, route }) {
   };
 
   const submitting = useRef(false);
+  const handleSaveDraft = async () => {
+    if (draftDisabled || submitting.current || requestMatchId) return;
+    const isCurrent = startNavigationTask();
+    submitting.current = true;
+    setIsSavingDraft(true);
+    Keyboard.dismiss();
+    try {
+      const saved = await draft.save();
+      if (!isCurrent()) return;
+      if (!saved) {
+        showToast('Couldn’t save this draft. Keep the form open and try again.', 'error');
+        return;
+      }
+      showToast('Draft saved on this device.', 'success');
+      navigation.goBack();
+    } finally {
+      submitting.current = false;
+      setIsSavingDraft(false);
+    }
+  };
   const handleSubmit = async (overrideData) => {
     if (disabled || submitting.current) return;
     const isCurrent = startNavigationTask();
@@ -537,7 +563,7 @@ export default function CreateListingScreen({ navigation, route }) {
       </View>}
       <View style={styles.section}>
         {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
-          <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={isSubmitting} />
+          <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={busy} />
         )}
       </View>
 
@@ -546,7 +572,7 @@ export default function CreateListingScreen({ navigation, route }) {
         testID="CreateListing.button.submit"
         accessibilityLabel={submitLabel}
         accessibilityRole="button"
-        style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+        style={[styles.submitButton, disabled && styles.submitButtonDisabled]}
         onPress={() => handleSubmit()}
         disabled={disabled}
         haptic="light"
@@ -557,6 +583,20 @@ export default function CreateListingScreen({ navigation, route }) {
           <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{submitLabel}</Text>
         )}
       </HapticPressable>
+      {!requestMatchId && (
+        <HapticPressable
+          testID="CreateListing.button.saveDraft"
+          accessibilityLabel="Save as draft"
+          accessibilityHint="Save this unfinished item on this device and close the form."
+          style={styles.saveDraft}
+          onPress={handleSaveDraft}
+          disabled={draftDisabled}
+          haptic="light"
+        >
+          {isSavingDraft ? <ActivityIndicator color={COLORS.primary} />
+            : <Text style={styles.saveDraftText}>Save as draft</Text>}
+        </HapticPressable>
+      )}
 
     </KeyboardAwareScrollView>
 
@@ -925,10 +965,11 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     alignItems: 'center',
     marginTop: SPACING.sm,
-    marginBottom: SPACING.xxl,
   },
+  saveDraft: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: SPACING.xs },
+  saveDraftText: { ...TYPOGRAPHY.button, color: COLORS.primary },
   submitButtonDisabled: {
-    opacity: 0.7,
+    opacity: 0.5,
   },
   submitButtonText: {
     textAlign: 'center', paddingHorizontal: SPACING.md,

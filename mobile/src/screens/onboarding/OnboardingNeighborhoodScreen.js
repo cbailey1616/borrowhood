@@ -177,7 +177,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
           {!!selected && !selected.isMember && !selected.rejoinStatus && (
             <View style={styles.visibility} accessibilityLiveRegion="polite">
               <Ionicons name="people" illustrated={false} color={COLORS.primary} size={21} />
-              <Text style={[styles.detail, styles.notice]}>Joining lets other members see you in the group. Your items stay private until you share them.</Text>
+              <Text style={[styles.detail, styles.notice]}>Joining lets other members see you in the group. Your pickup address stays private.</Text>
             </View>
           )}
           {selected?.rejoinStatus === 'pending' && <Text style={styles.detail} accessibilityLiveRegion="polite">Waiting for a neighborhood steward. You can continue setting up your account.</Text>}

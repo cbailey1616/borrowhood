@@ -584,7 +584,7 @@ router.patch('/:id', authenticate, freeListingOnly,
       }
 
       // Validate status
-      if (req.body.status && !validStatuses.includes(req.body.status)) {
+      if (req.body.status !== undefined && !validStatuses.includes(req.body.status)) {
         return res.status(400).json({ error: 'Invalid status value' });
       }
 
@@ -631,8 +631,27 @@ router.patch('/:id', authenticate, freeListingOnly,
       }
 
       await withTransaction(async client => {
-        const current = (await client.query('SELECT id, moderation_removed_at FROM listings WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
-        if (current?.moderation_removed_at) throw Object.assign(new Error('This post was removed by Borrowhood.'), { status: 403 });
+        const current = (await client.query('SELECT id, status, is_available, moderation_removed_at FROM listings WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
+        if (!current) throw Object.assign(new Error('Listing not found.'), { status: 404 });
+        if (current.moderation_removed_at) throw Object.assign(new Error('This post was removed by Borrowhood.'), { status: 403 });
+        // A stale owner screen must never reopen a deleted or handed-off item.
+        if (req.body.status !== undefined && !validStatuses.includes(current.status)) {
+          throw Object.assign(new Error('This listing has ended. Refresh your items.'), { status: 409 });
+        }
+        if (req.body.status === 'active' && current.status === 'paused' && !current.is_available) {
+          // Returns and cancellations deliberately leave paused items unavailable.
+          // On resume, release only a finished reservation, never an outstanding loan.
+          updates.push(`is_available = EXISTS (
+            SELECT 1 FROM borrow_transactions t WHERE t.listing_id = listings.id
+              AND (t.status = 'cancelled' OR (listings.listing_type = 'lend'
+                AND t.status IN ('returned','completed') AND t.actual_return_at IS NOT NULL))
+          ) AND NOT EXISTS (
+            SELECT 1 FROM borrow_transactions t WHERE t.listing_id = listings.id
+              AND (t.status IN ('approved','paid','picked_up','return_pending','closed_not_returned','disputed','account_deleted')
+                OR (t.status = 'pending' AND t.stripe_payment_intent_id IS NOT NULL)
+                OR (listings.listing_type IN ('sell','giveaway') AND t.actual_pickup_at IS NOT NULL))
+          )`);
+        }
         if (updates.length > 0) {
           values.push(req.params.id);
           await client.query(

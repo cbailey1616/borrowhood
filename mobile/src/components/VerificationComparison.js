@@ -33,7 +33,7 @@ export default function VerificationComparison() {
         </>}
       </View>)}
     </View>
-    <Text style={styles.note}>Town borrow previews hide lenders’ identities unless they’ve already shared with your circles. Private posts stay private.</Text>
+    <Text style={styles.note}>Town borrow previews hide lenders’ identities unless they’ve already shared with your circles.</Text>
   </>;
 }
 const styles = StyleSheet.create({

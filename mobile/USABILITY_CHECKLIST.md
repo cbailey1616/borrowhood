@@ -9,11 +9,13 @@ and two consenting testers; do not use anyone's real inventory or address.
 1. Start with a fresh unverified account and no friends. Finish onboarding.
    Ask: “What can people in town see about your belongings?” The answer should
    be “nothing unless I share an item,” not “everything once verified.”
-2. Add a drill. Check that Only me is obvious, optional details are optional,
-   and Save to my inventory feels different from publishing to town.
-3. Leave an unfinished item/request, close and reopen the app. Confirm its draft
-   returns, another account cannot see it, and Discard starts a fresh private form.
-   Check cached photos after restarting; replace missing previews if necessary.
+2. Add a drill. Check the three sharing choices (Friends, Neighborhood and Town).
+   Clear all selections and confirm you can’t publish. Tap Save as draft with
+   optional details blank. Confirm the drill stays off the feed.
+3. Close and reopen the app. Resume the drill draft, check its photo and confirm
+   Town is still unchecked. Verify another account cannot see the draft.
+   Discard it and check that the next item starts with a blank form. Also test
+   reopening an unfinished request.
 4. Ask for a ladder. With no friends, the explanation and invite/verify choices
    should make sense. A connection error must not imply there are zero friends.
    Never silently switch the audience to town to get around the warning.

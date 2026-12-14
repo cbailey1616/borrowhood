@@ -111,7 +111,9 @@ describe('WelcomeScreen', () => {
     await screen.findByTestId('Auth.apple');
     const link = screen.getByRole('button', {name: 'Sharing and ID checks'});
     fireEvent.press(link);
-    expect(await screen.findByText(/To keep an item private, choose Only me/)).toBeTruthy();
+    expect(await screen.findByRole('header', { name: 'You’re in control.' })).toBeTruthy();
+    expect(screen.getByText('Choose who sees each listing. Your pickup address stays private until you’re ready to share it.')).toBeTruthy();
+    expect(screen.queryByText(/Only me\b/i)).toBeNull();
     expect(screen.getByText(/Stripe verified their identity/)).toBeTruthy();
     expect(screen.getByText(/You approve requests for your items/)).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Close guide'));

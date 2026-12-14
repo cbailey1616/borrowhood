@@ -345,7 +345,7 @@ export default function CommunitySettingsScreen({ route, navigation }) {
       </View>
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Your sharing choices</Text>
-        <Text style={styles.settingDescription}>Choose the audience for each item when you post or edit it. Items you keep private stay in your inventory.</Text>
+        <Text style={styles.settingDescription}>To share a listing with members, select this neighborhood when you post or edit it.</Text>
       </View>
 
       {/* Actions */}

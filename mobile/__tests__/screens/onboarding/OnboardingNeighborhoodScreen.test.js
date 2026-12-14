@@ -53,7 +53,7 @@ it('joins only the selected neighborhood before advancing', async () => {
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(await screen.findByRole('radio', { name: 'Oak Street, 12 neighbors' }));
   expect(screen.queryByLabelText('Search neighborhoods')).toBeNull();
-  expect(screen.getByText(/Joining lets other members see you/)).toBeTruthy();
+  expect(screen.getByText('Joining lets other members see you in the group. Your pickup address stays private.')).toBeTruthy();
   expect(api.joinCommunity).not.toHaveBeenCalled();
   await press(screen, 'Join Oak Street');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);

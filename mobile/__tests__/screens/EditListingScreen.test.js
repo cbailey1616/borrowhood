@@ -63,6 +63,34 @@ describe('EditListingScreen', () => {
     expect(api.updateListing).toHaveBeenCalledWith(listing.id, expect.objectContaining({ visibility: ['town'] }));
   });
 
+  it('does not turn the last unchecked audience into a private post', async () => {
+    const Screen = require('../../src/screens/EditListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await act(async () => {});
+    fireEvent.press(screen.getByLabelText('Friends'));
+    expect(screen.queryByLabelText('Only me')).toBeNull();
+    const save = screen.getByLabelText('Choose an audience');
+    expect(save).toBeDisabled();
+    fireEvent.press(save);
+    expect(api.updateListing).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('preserves private offers and unreviewed listings on unrelated edits (review=%s)', async review => {
+    api.getCommunities.mockResolvedValueOnce([{ id: 'comm-1', name: 'Maplewood Estates' }]);
+    const Screen = require('../../src/screens/EditListingScreen').default;
+    const item = { ...listing, visibility: review ? 'town' : 'private', sharingReviewRequired: review };
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: item } }} />);
+    await act(async () => {});
+    expect(screen.queryByLabelText('Only me')).toBeNull();
+    expect(screen.getByText(/This item stays private/)).toBeTruthy();
+    for (const choice of screen.getAllByRole('checkbox')) expect(choice.props.accessibilityState.checked).toBe(false);
+    fireEvent.changeText(screen.getByDisplayValue('My Drill'), 'Updated drill');
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
+    expect(api.updateListing).toHaveBeenCalledWith(item.id, expect.objectContaining({
+      visibility: ['private'], townPreviewEnabled: false,
+    }));
+  });
+
   it('saves giveaways as free even with a legacy price', async () => {
     const Screen = require('../../src/screens/EditListingScreen').default;
     const saleRoute = { params: { listing: { ...listing, listingType: 'giveaway', directFee: { amount: 25, unit: 'flat', currency: 'USD' } } } };

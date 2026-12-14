@@ -14,11 +14,31 @@ it('leaves photos out of a new form until the saved draft is explicitly resumed'
   // Automatic audience defaults must not overwrite an unfinished item's photos.
   act(() => result.current[1](previous => ({ ...previous, visibility: ['town'] }), { markChanged: false }));
   await act(async () => result.current[2].retry());
+  await act(async () => { expect(await result.current[2].save()).toBe(false); });
   expect(saveDraft).not.toHaveBeenCalled();
   act(() => result.current[2].resume());
   expect(result.current[0]).toEqual(savedDraft);
   expect(result.current[2].restored).toBe(true);
   expect(result.current[2].hasPendingDraft).toBe(false);
+  unmount();
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+it('does not report an outdated save as complete or rewrite the latest draft on close', async () => {
+  let finish;
+  saveDraft.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { result, unmount } = renderHook(() => useFormDraft('a.item', { title: '' }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  act(() => result.current[1]({ title: 'Saw' }));
+  const pending = result.current[2].save();
+  act(() => result.current[1]({ title: 'Tile saw' }));
+  await act(async () => {
+    finish();
+    expect(await pending).toBe(false);
+    expect(await result.current[2].save()).toBe(true);
+  });
+  expect(saveDraft).toHaveBeenLastCalledWith('a.item', { title: 'Tile saw' });
+  saveDraft.mockClear();
   unmount();
   expect(saveDraft).not.toHaveBeenCalled();
 });
@@ -59,6 +79,7 @@ it('flushes the latest input before leaving and does not re-save a cleared draft
   expect(saveDraft).toHaveBeenCalledWith('a.item', { title: 'Saved' });
   await act(async () => { await result.current[2].clear(); });
   saveDraft.mockClear();
+  await act(async () => { expect(await result.current[2].save()).toBe(false); });
   unmount();
   expect(deleteDraft).toHaveBeenCalledWith('a.item');
   expect(saveDraft).not.toHaveBeenCalled();
@@ -93,6 +114,7 @@ it('ignores updates and cleanup callbacks belonging to a previous account', asyn
   await waitFor(() => expect(result.current[2].ready).toBe(true));
   act(() => result.current[1]({ title: 'Account B draft' }));
   act(() => old[1]({ title: 'Late account A edit' }));
+  await act(async () => { expect(await old[2].save()).toBe(false); });
   await act(async () => old[2].clear());
   expect(deleteDraft).not.toHaveBeenCalledWith('b.item');
   expect(result.current[0].title).toBe('Account B draft');

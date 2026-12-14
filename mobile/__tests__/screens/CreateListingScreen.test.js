@@ -9,9 +9,10 @@ import { useFocusEffect } from '@react-navigation/native';
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null, onboardingCompleted: true, rating: 4.5, ratingCount: 10, totalTransactions: 5 };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
 const mockShowError = jest.fn();
+const mockShowToast = jest.fn();
 
 jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true, refreshUser: jest.fn() }) }));
-jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: jest.fn() }) }));
+jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: mockShowToast }) }));
 jest.mock('../../src/utils/draftStorage', () => ({ readDraft: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn().mockResolvedValue() }));
 
 beforeEach(() => {
@@ -26,7 +27,7 @@ beforeEach(() => {
   api.createListing.mockResolvedValue({ id: 'new-listing-1' });
   api.checkSubscriptionAccess.mockResolvedValue({ canAccess: true, nextStep: null });
   api.getCommunities.mockResolvedValue([]);
-  api.getFriends.mockResolvedValue([]);
+  api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
 });
 
 describe('CreateListingScreen', () => {
@@ -83,16 +84,77 @@ describe('CreateListingScreen', () => {
     await act(async () => fireEvent.press(screen.getByText('Camera')));
     expect(photos()).toHaveLength(1);
   });
-  it.each([true, false])('keeps a listing private until Town is selected with isVerified=%s', async isVerified => {
+  it.each([true, false])('requires a deliberate Town selection without friends or a neighborhood (verified=%s)', async isVerified => {
+    api.getFriends.mockResolvedValue([]);
     mockUser.isVerified = isVerified;
     mockUser.city = 'Upton'; mockUser.state = 'MA';
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await waitFor(() => expect(screen.getByTestId('CreateListing.button.submit')).toBeEnabled());
-    expect(screen.getByLabelText('Only me').props.accessibilityState.checked).toBe(true);
+    await waitFor(() => expect(screen.getByLabelText('Town')).toBeEnabled());
+    expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
+    expect(screen.queryByLabelText('Only me')).toBeNull();
     expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
     fireEvent.press(screen.getByLabelText('Town'));
     expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
+    fireEvent.press(screen.getByLabelText('Town'));
+    expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
+  });
+  it('saves an unfinished item locally, then resumes it without adding any audience', async () => {
+    api.getFriends.mockResolvedValue([]);
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const first = render(<Screen navigation={mockNavigation} route={route} />);
+    await waitFor(() => expect(first.getByLabelText('Town')).toBeEnabled());
+    expect(first.getByLabelText('Save as draft')).toBeDisabled();
+    fireEvent.changeText(first.getByLabelText('Listing title'), '   ');
+    expect(first.getByLabelText('Save as draft')).toBeDisabled();
+    fireEvent.changeText(first.getByLabelText('Listing title'), 'Saw');
+    expect(first.getByTestId('CreateListing.button.submit')).toBeDisabled();
+    await act(async () => fireEvent.press(first.getByLabelText('Save as draft')));
+    expect(saveDraft).toHaveBeenCalledWith('user-1.item.new', expect.objectContaining({ title: 'Saw', visibility: [], photos: [] }));
+    expect(mockShowToast).toHaveBeenCalledWith('Draft saved on this device.', 'success');
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+    expect(api.uploadImages).not.toHaveBeenCalled();
+    expect(api.createListing).not.toHaveBeenCalled();
+    first.unmount();
+
+    api.getFriends.mockResolvedValue([{ id: 'new-friend' }]);
+    readDraft.mockResolvedValueOnce(saveDraft.mock.calls.at(-1)[1]);
+    const second = render(<Screen navigation={mockNavigation} route={route} />);
+    const resume = await second.findByText('Resume unfinished item');
+    expect(second.getByLabelText('Save as draft')).toBeDisabled();
+    fireEvent.press(resume);
+    expect(second.getByDisplayValue('Saw')).toBeTruthy();
+    expect(second.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
+    expect(second.getByTestId('CreateListing.button.submit')).toBeDisabled();
+    fireEvent.press(second.getByLabelText('Friends'));
+    expect(second.getByLabelText('Post to Friends')).toBeEnabled();
+  });
+  it('keeps the form open on a storage error and allows a second save without publishing', async () => {
+    saveDraft.mockRejectedValue(new Error('Device full'));
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Post to Friends');
+    fireEvent.changeText(screen.getByLabelText('Listing description'), 'In the shed');
+    await act(async () => fireEvent.press(screen.getByLabelText('Save as draft')));
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('Couldn’t save'), 'error');
+    expect(mockNavigation.goBack).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('In the shed')).toBeTruthy();
+    saveDraft.mockResolvedValue();
+    await act(async () => fireEvent.press(screen.getByLabelText('Save as draft')));
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+    expect(api.createListing).not.toHaveBeenCalled();
+  });
+  it('preserves a pending draft through audience changes on an otherwise empty form', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'My drill', photos: ['file:///tool.jpg'], visibility: [] });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Post to Friends');
+    fireEvent.press(screen.getByLabelText('Friends'));
+    fireEvent.changeText(screen.getByLabelText('Listing title'), '   ');
+    expect(screen.getByLabelText('Save as draft')).toBeDisabled();
+    expect(screen.getByText('Resume unfinished item')).toBeTruthy();
+    screen.unmount();
+    expect(saveDraft).not.toHaveBeenCalled();
   });
   it('uses neighborhood when town is not available', async () => {
     api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);
@@ -137,17 +199,26 @@ describe('CreateListingScreen', () => {
     for (const [value, label] of [['close_friends', 'Friends'], ['neighborhood', 'Neighborhood'], ['town', 'Town']]) {
       expect(screen.getByLabelText(label).props.accessibilityState.checked).toBe(value === scope);
     }
+    if (scope === 'private') {
+      expect(screen.queryByLabelText('Only me')).toBeNull();
+      expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
+      fireEvent.press(screen.getByLabelText('Friends'));
+      expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+    }
   });
-  it.each(['requestMatch', 'relistFrom'])('keeps %s listings private when Town is available', async flow => {
+  it('leaves a relist unshared and saves its prefilled details even before editing', async () => {
     mockUser.city = 'Upton'; mockUser.state = 'MA';
     api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
     api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);
     const Screen = require('../../src/screens/CreateListingScreen').default;
-    const screen = render(<Screen navigation={mockNavigation} route={{ params: { [flow]: { id: 'source-1', title: 'Private ladder' } } }} />);
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { relistFrom: { id: 'source-1', title: 'Private ladder' } } }} />);
     await screen.findByDisplayValue('Private ladder');
     await waitFor(() => expect(api.getFriends).toHaveBeenCalled());
-    if (flow === 'relistFrom') expect(screen.getByText('Only you can see this item.')).toBeTruthy();
-    expect(screen.getByText(flow === 'requestMatch' ? 'Send private offer' : 'Save privately')).toBeTruthy();
+    expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
+    await act(async () => fireEvent.press(screen.getByLabelText('Save as draft')));
+    expect(saveDraft).toHaveBeenCalledWith('user-1.item.source-1', expect.objectContaining({ title: 'Private ladder', visibility: [] }));
+    expect(api.createListing).not.toHaveBeenCalled();
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
   });
   it('reveals offline pricing without payout setup', async () => {
     const Screen = require('../../src/screens/CreateListingScreen').default;
@@ -275,6 +346,7 @@ it('sends a private offer without publishing to any audience', async () => {
   }} />);
   await screen.findByDisplayValue('Tile saw');
   expect(screen.queryByLabelText('Town')).toBeNull();
+  expect(screen.queryByLabelText('Save as draft')).toBeNull();
   await act(async () => fireEvent.press(screen.getByText('Camera')));
   await act(async () => fireEvent.press(screen.getByLabelText('Send private offer')));
   expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({

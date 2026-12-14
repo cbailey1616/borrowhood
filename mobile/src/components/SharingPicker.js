@@ -5,7 +5,7 @@ import { Ionicons } from './Icon';
 import ActionSheet from './ActionSheet';
 import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 
-export default function SharingPicker({ value = ['private'], onChange, request = false, listingType = 'lend',
+export default function SharingPicker({ value = [], onChange, request = false, listingType = 'lend',
   neighborhoodAvailable = true, communityName, onJoinNeighborhood, onCreateNeighborhood,
   townName, onAddTown, circleId, friendsAvailable = true, onInviteFriends, audienceProblem,
   audienceLoading = false, onRetryAudience, disabled = false }) {
@@ -20,15 +20,11 @@ export default function SharingPicker({ value = ['private'], onChange, request =
   ];
   // A pre-existing group can be removed without losing it on unrelated changes.
   if (!request && value.includes('circle')) options.push(['circle', 'Private group', 'people']);
-  if (!request) options.push(['private', 'Only me', 'lock-closed']);
 
   const toggle = scope => {
     let next;
-    if (scope === 'private') {
-      next = ['private'];
-    } else if (value.includes(scope)) {
+    if (value.includes(scope)) {
       next = value.filter(item => item !== scope && item !== 'private');
-      if (!next.length && !request) next = ['private'];
     } else {
       if (scope === 'neighborhood' && !neighborhoodAvailable) return setNeighborhoodPrompt(true);
       if (scope === 'close_friends' && !friendsAvailable) return onInviteFriends?.();
@@ -64,8 +60,8 @@ export default function SharingPicker({ value = ['private'], onChange, request =
       {!audienceProblem && value.includes('town') && <Text style={styles.caption}>{townHint}</Text>}
       {request && !audienceProblem && value.length === 1 && value.includes('neighborhood') && !!communityName &&
         <Text style={styles.caption}>Only members of {communityName} can see this request.</Text>}
-      {!request && !audienceProblem && <Text style={styles.caption}>{value.includes('private')
-        ? 'Only you can see this item.' : 'Your other items and pickup address stay private.'}</Text>}
+      {!request && !audienceProblem && value.length > 0 && <Text style={styles.caption}>{value.includes('private')
+        ? 'This item stays private unless you choose an audience.' : 'Your other items and pickup address stay private.'}</Text>}
       {onRetryAudience && <HapticPressable accessibilityRole="button" onPress={onRetryAudience} style={styles.option}>
         <Text style={styles.label}>Couldn’t check all audiences. Try again</Text>
       </HapticPressable>}

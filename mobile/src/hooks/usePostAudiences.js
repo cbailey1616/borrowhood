@@ -34,11 +34,11 @@ export default function usePostAudiences({ user, navigation, formData, setFormDa
   useEffect(() => {
     if (!draft?.ready || draft.restored || loading || chosen.current || keepPrivate) return;
     chosen.current = true;
-    const next = initialVisibility({ community, friends, request });
+    const next = initialVisibility({ community, friends });
     setFormData(previous => ({
       ...previous, visibility: next, audienceCommunityId: community?.id,
     }), { markChanged: false });
-  }, [draft?.ready, draft?.restored, loading, keepPrivate, community, friends, request, setFormData]);
+  }, [draft?.ready, draft?.restored, loading, keepPrivate, community, friends, setFormData]);
 
   const townName = user?.city?.trim() && user?.state?.trim() ? user.city.trim() : '';
   const town = townName ? `${townName}, ${user.state.trim()}` : '';
@@ -60,7 +60,12 @@ export default function usePostAudiences({ user, navigation, formData, setFormDa
     }));
   };
 
-  const names = audienceNames(visibility, communityName, townName);
+  // An existing private offer can be edited without publishing it. A new
+  // listing (including a restored draft) always needs a real audience.
+  const existingPrivate = editing && !request && visibility.length === 1 && visibility[0] === 'private';
+  const selected = visibility.filter(scope => ['close_friends', 'neighborhood', 'town'].includes(scope)
+    || (editing && !request && scope === 'circle'));
+  const names = audienceNames(selected, communityName, townName);
   let problem;
   if (loading && ((!editing && !keepPrivate) || hasNeighborhood)) problem = 'Checking your audience…';
   else if (changedNeighborhood) problem = 'Your neighborhood changed. Deselect Neighborhood and choose who can see this post.';
@@ -68,20 +73,20 @@ export default function usePostAudiences({ user, navigation, formData, setFormDa
   else if (hasTown && formData.audienceTown && formData.audienceTown !== town) {
     problem = 'Your town changed. Deselect Town and choose who can see this post.';
   } else if (hasTown && !townName && !editing) problem = 'Add your town and state in Profile or deselect Town.';
-  else if (!visibility.length || (request && visibility.some(scope => !['close_friends', 'neighborhood', 'town'].includes(scope)))) {
+  else if (!existingPrivate && (!selected.length || selected.length !== visibility.length)) {
     problem = 'Choose who can see your post.';
-  } else if (request && (!editing || chosen.current)) problem = requestAudienceProblem(visibility, friends);
+  } else if (!editing || chosen.current) problem = requestAudienceProblem(visibility, friends);
 
-  const label = !names ? 'Choose an audience'
+  const label = existingPrivate ? 'Save changes'
+    : !names ? 'Choose an audience'
     : editing ? `Save changes · ${names}`
-    : visibility.includes('private') ? 'Save privately'
     : `Post to ${names}`;
 
   return {
     communityId: editing && !audienceCommunityId ? undefined : community?.id || null,
     problem, label,
     pickerProps: {
-      request, value: visibility, onChange, circleId: formData.circleId,
+      request, value: existingPrivate ? visibility : selected, onChange, circleId: formData.circleId,
       communityName, neighborhoodAvailable: Boolean(community?.id),
       townName, friendsAvailable: friends.count > 0, audienceProblem: problem, audienceLoading: loading,
       onRetryAudience: friends.error || communityError ? () => setRetry(index => index + 1) : undefined,

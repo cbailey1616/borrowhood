@@ -15,6 +15,8 @@ describe('Current workflow failure and retry behavior on PostgreSQL', () => {
   const createListing = body => request(app).post('/listings').set(auth(ownerToken)).send({
     title: 'Atomic item', condition: 'good', isFree: true, visibility: ['private'], listingType: 'lend', ...body,
   });
+  const changeStatus = (id, status, token = ownerToken) =>
+    request(app).patch(`/listings/${id}`).set(auth(token)).send({ status });
   const seedExchange = async (type = 'lend', status = 'paid', listingId) => {
     const listing = listingId || (await query(`INSERT INTO listings(owner_id,title,condition,is_free,visibility,privacy_version,listing_type,is_available)
       VALUES($1,'Atomic item','good',true,'private',1,$2,false) RETURNING id`, [owner,type])).rows[0].id;
@@ -79,6 +81,54 @@ describe('Current workflow failure and retry behavior on PostgreSQL', () => {
     const created = await createListing({ photos:[ownedPhoto('remove')] });
     expect((await request(app).patch(`/listings/${created.body.id}`).set(auth(ownerToken)).send({ photos:[] })).status).toBe(200);
     expect((await query('SELECT id FROM listing_photos WHERE listing_id=$1',[created.body.id])).rows).toHaveLength(0);
+  });
+  it('pauses requests and resumes the same audience without deleting an item', async () => {
+    const created = await createListing({ photos: [ownedPhoto('pause')], visibility: ['town'], sharingConfirmed: true });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+    const listed = async () => {
+      const result = await request(app).get('/listings').set(auth(neighborToken));
+      expect(result.status).toBe(200);
+      return result.body.some(item => item.id === id);
+    };
+    expect(await listed()).toBe(true);
+    expect((await changeStatus(id, 'paused', neighborToken)).status).toBe(403);
+    expect((await changeStatus(id, 'paused')).status).toBe(200);
+    expect(await listed()).toBe(false);
+    const detail = await request(app).get(`/listings/${id}`).set(auth(ownerToken));
+    expect(detail.body).toMatchObject({ status: 'paused', visibility: 'town', availabilityStatus: 'paused' });
+    expect((await changeStatus(id, 'active')).status).toBe(200);
+    expect(await listed()).toBe(true);
+  });
+  it('resumes a paused reservation only when the borrowed item has actually returned', async () => {
+    const { listing, exchange } = await seedExchange('lend', 'picked_up');
+    // An older cancellation is no reason to release the current loan.
+    await seedExchange('lend', 'cancelled', listing);
+    const state = async () => (await query('SELECT status,is_available FROM listings WHERE id=$1', [listing])).rows[0];
+    expect((await changeStatus(listing, 'paused')).status).toBe(200);
+    expect((await changeStatus(listing, 'active')).status).toBe(200);
+    expect(await state()).toEqual({ status: 'active', is_available: false });
+    expect((await changeStatus(listing, 'paused')).status).toBe(200);
+    const returned = await request(app).post(`/rentals/${exchange}/return`).set(auth(ownerToken)).send({ condition: 'good' });
+    expect(returned.status).toBe(200);
+    expect(await state()).toEqual({ status: 'paused', is_available: false });
+    expect((await changeStatus(listing, 'active')).status).toBe(200);
+    expect(await state()).toEqual({ status: 'active', is_available: true });
+  });
+  it('releases a cancelled reservation on resume without changing visibility', async () => {
+    const { listing, exchange } = await seedExchange();
+    expect((await changeStatus(listing, 'paused')).status).toBe(200);
+    expect((await request(app).post(`/rentals/${exchange}/cancel`).set(auth(ownerToken)).send({})).status).toBe(200);
+    expect((await changeStatus(listing, 'active')).status).toBe(200);
+    expect((await query('SELECT status,is_available,visibility FROM listings WHERE id=$1', [listing])).rows[0])
+      .toEqual({ status: 'active', is_available: true, visibility: 'private' });
+  });
+  it.each(['deleted', 'given_away'])('rejects stale pause and resume after the listing is %s', async status => {
+    const { listing } = await seedExchange('sell', 'returned');
+    await query('UPDATE listings SET status=$2 WHERE id=$1', [listing, status]);
+    expect((await changeStatus(listing, 'paused')).status).toBe(409);
+    expect((await changeStatus(listing, 'active')).status).toBe(409);
+    expect((await query('SELECT status FROM listings WHERE id=$1', [listing])).rows[0].status).toBe(status);
   });
   it('rolls back a new item if its requested private offer cannot save', async () => {
     const needed = (await query(`INSERT INTO item_requests(user_id,title,visibility,status,expires_at)

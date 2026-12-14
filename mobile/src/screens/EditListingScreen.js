@@ -424,15 +424,13 @@ export default function EditListingScreen({ navigation, route }) {
       </View>}
 
       <View style={styles.section}>
-        {listing.sharingReviewRequired && <Text maxFontSizeMultiplier={1.4} style={styles.label}>This item is private until you review its audience.</Text>}
-
         <SharingPicker {...audience.pickerProps} listingType={listing.listingType} disabled={isSubmitting} />
       </View>
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         haptic="light"
-        style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+        style={[styles.submitButton, (isSubmitting || Boolean(audience.problem)) && styles.submitButtonDisabled]}
         onPress={handleSubmit}
         disabled={isSubmitting || Boolean(audience.problem)}
         accessibilityLabel={audience.label}

@@ -4,9 +4,11 @@ import api from '../../src/services/api';
 
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null, onboardingCompleted: true, rating: 4.5, ratingCount: 10, totalTransactions: 5 };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
+const mockShowError = jest.fn();
+const mockShowToast = jest.fn();
 
 jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }) }));
-jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: jest.fn(), showToast: jest.fn() }) }));
+jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: mockShowToast }) }));
 
 const mockListing = {
   id: 'listing-1', title: 'Camping Tent', description: 'Great 4-person tent', condition: 'good',
@@ -161,6 +163,95 @@ describe('ListingDetailScreen', () => {
     const { findByText, queryByText } = render(<ListingDetailScreen navigation={mockNavigation} route={route} />);
     await findByText('Camping Tent');
     expect(queryByText('Request to Borrow')).toBeNull();
+  });
+
+  it.each([
+    [false, 'active'], [false, 'paused'], [true, 'given_away'], [true, 'deleted'],
+  ])('hides status controls for owner=%s and status=%s', async (isOwner, status) => {
+    api.getListing.mockResolvedValue({ ...mockListing, isOwner, status });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Camping Tent');
+    expect(screen.queryByLabelText(/^(Pause|Resume) listing$/)).toBeNull();
+  });
+
+  it('pauses once, refreshes, and resumes without changing the audience or interrupting an exchange', async () => {
+    const active = { ...mockListing, isOwner: true, status: 'active', isAvailable: false, availabilityStatus: 'borrowed',
+      activeTransaction: { id: 'loan-1', status: 'picked_up', isBorrower: false } };
+    api.getListing.mockResolvedValueOnce(active)
+      .mockResolvedValueOnce({ ...active, status: 'paused', availabilityStatus: 'paused', pendingRequests: 1 })
+      .mockResolvedValueOnce(active);
+    let resolvePause;
+    api.updateListing.mockImplementationOnce(() => new Promise(resolve => { resolvePause = resolve; }))
+      .mockResolvedValueOnce({ success: true });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const pause = await screen.findByRole('button', { name: 'Pause listing' });
+    fireEvent.press(pause);
+    fireEvent.press(pause);
+    expect(api.updateListing).toHaveBeenCalledTimes(1);
+    expect(api.updateListing).toHaveBeenCalledWith('listing-1', { status: 'paused' });
+    expect(pause.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+    await act(async () => resolvePause({ success: true }));
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.getByLabelText('View request queue')).toBeTruthy();
+    expect(screen.getByLabelText('View active exchange')).toBeTruthy();
+    expect(screen.getByLabelText('Delete item')).toBeTruthy();
+    expect(screen.getByLabelText('Edit item')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Resume listing' })));
+    expect(api.updateListing).toHaveBeenLastCalledWith('listing-1', { status: 'active' });
+    expect(screen.getByText('Borrowed')).toBeTruthy();
+    expect(screen.getByLabelText('Pause listing')).toBeTruthy();
+    expect(mockShowToast).toHaveBeenCalledWith('Listing resumed', 'success');
+  });
+
+  it('keeps the previous status and allows retrying an unsuccessful change', async () => {
+    api.getListing.mockResolvedValue({ ...mockListing, isOwner: true, status: 'paused' });
+    api.updateListing.mockRejectedValueOnce(new Error('Connection lost'));
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const resume = await screen.findByLabelText('Resume listing');
+    await act(async () => fireEvent.press(resume));
+    expect(mockShowError).toHaveBeenCalledWith({ message: 'Connection lost' });
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(resume.props.accessibilityState.disabled).toBe(false);
+  });
+
+  it('keeps a confirmed pause when the following refresh fails', async () => {
+    api.getListing.mockResolvedValueOnce({ ...mockListing, isOwner: true, status: 'active', availabilityStatus: 'available' })
+      .mockRejectedValueOnce(new Error('Offline'));
+    api.updateListing.mockResolvedValueOnce({ success: true });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const pause = await screen.findByLabelText('Pause listing');
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await act(async () => fireEvent.press(pause));
+      expect(screen.getByText('New requests are on hold.')).toBeTruthy();
+      expect(screen.getByLabelText('Resume listing').props.accessibilityState.disabled).toBe(false);
+      expect(mockShowToast).toHaveBeenCalledWith('Listing paused', 'success');
+      expect(mockShowError).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('does not apply a late pause response to a different listing', async () => {
+    api.getListing.mockResolvedValueOnce({ ...mockListing, isOwner: true, status: 'active' })
+      .mockResolvedValueOnce({ ...mockListing, id: 'listing-2', title: 'Camp stove', isOwner: true, status: 'active' });
+    let resolvePause;
+    api.updateListing.mockImplementationOnce(() => new Promise(resolve => { resolvePause = resolve; }));
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByLabelText('Pause listing'));
+    screen.rerender(<Screen navigation={mockNavigation} route={{ params: { id: 'listing-2' } }} />);
+    await screen.findByText('Camp stove');
+    await act(async () => resolvePause({ success: true }));
+    expect(screen.getByText('Camp stove')).toBeTruthy();
+    expect(screen.getByLabelText('Pause listing')).toBeTruthy();
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(api.getListing).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the owner’s active exchange in the footer even when more requests are waiting', async () => {

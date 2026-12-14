@@ -12,8 +12,8 @@ import SheetDismissArea from './SheetDismissArea';
 const details = [
   {
     icon: 'people',
-    title: 'Choose who sees your post',
-    body: 'Share with friends, your neighborhood or your town. To keep an item private, choose Only me.',
+    title: 'You’re in control.',
+    body: 'Choose who sees each listing. Your pickup address stays private until you’re ready to share it.',
   },
   {
     icon: 'identity-seal',

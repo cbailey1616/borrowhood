@@ -28,7 +28,8 @@ describe('private-first onboarding', () => {
   it('explains friends, neighborhoods, town and identity verification', () => {
     const { getByLabelText, getByText } = render(<Screen navigation={navigation} />);
     fireEvent.press(getByLabelText('Continue'));
-    expect(getByText('Your things.\nYour choice.')).toBeTruthy();
+    expect(getByText('You’re in control.')).toBeTruthy();
+    expect(getByText(/Your pickup address stays private/)).toBeTruthy();
     expect(getByText('Friends')).toBeTruthy();
     expect(getByText('Neighborhood')).toBeTruthy();
     expect(getByText('Town')).toBeTruthy();
