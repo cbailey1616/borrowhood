@@ -25,6 +25,14 @@ import { PLATFORM_FEE_PERCENT } from '../utils/constants.js';
 
 const router = Router();
 
+// SQL DATE stores the written day. Accept older clients' timestamps too,
+// using that same day for duration, owner blocks and the saved request.
+const borrowDate = field => body(field).optional()
+  .isString().bail()
+  .matches(/^(?!0000)\d{4}-\d{2}-\d{2}(?:$|[T ]\d)/)
+  .isISO8601({ strict: true }).bail()
+  .customSanitizer(value => value.slice(0, 10));
+
 // ============================================
 // POST /api/transactions
 // Request to borrow an item
@@ -32,8 +40,8 @@ const router = Router();
 router.post('/', authenticate,
   body('listingId').isUUID(),
   body('projectItemId').optional().isUUID(),
-  body('startDate').optional().isISO8601({ strict: true }),
-  body('endDate').optional().isISO8601({ strict: true }),
+  borrowDate('startDate'),
+  borrowDate('endDate'),
   body('message').optional().isLength({ max: 500 }),
   async (req, res) => {
     const errors = validationResult(req);
@@ -93,10 +101,8 @@ router.post('/', authenticate,
       let totalChargeCents = 0;
 
       if (!isGiveaway) {
-        // Calculate rental days
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        rentalDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
+        // ISO date-only strings parse at UTC midnight, even across clock changes.
+        rentalDays = (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
 
         if (!Number.isFinite(rentalDays) || rentalDays < 1 || rentalDays < item.min_duration || rentalDays > item.max_duration) {
           return res.status(400).json({

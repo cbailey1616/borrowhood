@@ -74,7 +74,7 @@ describe('MyItemsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     for (const tab of [0, 1, 2]) {
       await act(async () => fireEvent.press(screen.getByTestId(`MyItems.segment.${tab}`)));
-      fireEvent.press(await screen.findByRole('button', { name: 'Your exchanges. 2 active' }));
+      fireEvent.press(await screen.findByRole('button', { name: 'All exchanges. 2 active' }));
       expect(mockNavigation.navigate).toHaveBeenLastCalledWith('Exchanges');
     }
   });
@@ -142,7 +142,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Extension ladder');
-    expect(screen.getByRole('button', { name: 'Your exchanges' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'All exchanges' })).toBeTruthy();
     expect(screen.getByText('Borrowed')).toBeTruthy();
     expect(screen.getByText('Exchange details couldn’t load. Pull to refresh.')).toBeTruthy();
     expect(screen.queryByText('Your listings start here')).toBeNull();
@@ -205,11 +205,13 @@ describe('MyItemsScreen', () => {
     expect(Image.loadAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('renders SegmentedControl', async () => {
+  it('distinguishes Wanted posts from Requests sent and leaves room for wider labels', async () => {
     const MyItemsScreen = require('../../src/screens/MyItemsScreen').default;
-    const { findByTestId } = render(<MyItemsScreen navigation={mockNavigation} />);
-    const segment = await findByTestId('MyItems.segment');
-    expect(segment).toBeTruthy();
+    const screen = render(<MyItemsScreen navigation={mockNavigation} />);
+    for (const name of ['Items', 'Wanted posts', 'Requests sent', 'Saved']) {
+      expect(await screen.findByRole('tab', { name })).toBeTruthy();
+    }
+    expect(screen.queryByTestId('Header.artworkBand', { includeHiddenElements: true })).toBeNull();
   });
 
   // My Items opens the owner's inventory, with exchanges and requests secondary.
@@ -294,7 +296,7 @@ describe('MyItemsScreen', () => {
     await selectTab(screen, 2);
     await screen.findByText('Cabinet glue');
     expect(screen.getByText('Sep 17 – Sep 18')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Cabinet glue, Being reviewed' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Cabinet glue, Waiting for Chris, Sep 17 – Sep 18' }));
     expect(mockNavigation.navigate).toHaveBeenLastCalledWith('TransactionDetail', { id: postedRequest.id });
     expect(screen.queryByText('Need a ladder')).toBeNull();
     expect(screen.queryByTestId('post-swipe')).toBeNull();
@@ -317,7 +319,7 @@ describe('MyItemsScreen', () => {
     api.getTransactions.mockResolvedValue([
       sentRequest,
       { ...sentRequest, id: 'ready', status: 'approved', listingType: 'giveaway', startDate: null, endDate: null, listing: { title: 'Free books' } },
-      { ...sentRequest, id: 'borrowed', status: 'picked_up', endDate: '2099-12-31', listing: { title: 'Borrowed drill' } },
+      { ...sentRequest, id: 'borrowed', status: 'picked_up', endDate: '2099-12-31', actualPickupAt: '2026-12-12T11:00:00Z', listing: { title: 'Borrowed drill' } },
       { ...sentRequest, id: 'return', status: 'return_pending', listing: { title: 'Ladder to return' } },
       { ...sentRequest, id: 'incoming', isBorrower: false, listing: { title: 'Someone wants my bike' } },
       ...['completed', 'returned', 'cancelled', 'declined', 'expired'].map(status => ({ ...sentRequest, id: status, status, listing: { title: `${status} item` } })),
@@ -327,7 +329,12 @@ describe('MyItemsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     await selectTab(screen, 2);
     await screen.findByText('Cabinet glue');
-    for (const label of ['Being reviewed', 'Ready for pickup', 'Currently borrowing', 'Waiting for return confirmation']) expect(screen.getByText(label)).toBeTruthy();
+    for (const name of ['Ready for pickup', 'Borrowing', 'Waiting']) {
+      expect(screen.getByRole('header', { name })).toBeTruthy();
+    }
+    for (const label of ['Waiting for Chris', 'Arrange pickup with Chris', 'Free to keep', 'Return to Chris by Dec 31', 'Picked up Dec 12', 'Waiting for Chris to confirm the return']) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
     for (const label of ['Someone wants my bike', 'completed item', 'returned item', 'cancelled item', 'declined item', 'expired item', 'Books already collected', 'Invalid Date']) expect(screen.queryByText(label)).toBeNull();
   });
 

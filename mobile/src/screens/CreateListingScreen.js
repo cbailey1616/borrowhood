@@ -1,13 +1,12 @@
 import useReduceMotion from '../hooks/useReduceMotion';
-import ListingTypeIcon from '../components/ListingTypeIcon';
 import TextInput from '../components/AppTextInput';
 import GiveawayOptions from '../components/GiveawayOptions';
 import SalePriceInput from '../components/SalePriceInput';
+import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
-import { availableSharingAudiences } from '../utils/sharingAudiences';
 import DirectFeePicker from '../components/DirectFeePicker';
 import { directFeePayload } from '../utils/directFee';
-import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/config';
+import { ENABLE_PAYMENTS } from '../utils/config';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import useFormDraft from '../hooks/useFormDraft';
 import useNavigationTask from '../hooks/useNavigationTask';
@@ -30,39 +29,24 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import { useFocusEffect } from '@react-navigation/native';
-import { CARD_SURFACE, COLORS, CONDITION_LABELS, VISIBILITY_LABELS, SPACING, RADIUS, TYPOGRAPHY, ANIMATION, ENABLE_PAID_TIERS } from '../utils/config';
+import { CARD_SURFACE, COLORS, CONDITION_LABELS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
 
 const CONDITIONS = ['like_new', 'good', 'fair', 'worn'];
-const VISIBILITIES = ['close_friends', 'neighborhood', 'town'];
 
 export default function CreateListingScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
   const startNavigationTask = useNavigationTask(navigation);
-  const { user, refreshUser, isGracePeriodActive } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { showError, showToast } = useError();
   const scrollRef = useRef(null);
+  const titleRef = useRef(null);
   const fieldPositions = useRef({});
 
-  // Refresh user + communities when returning from gate flow or JoinCommunity
-  useFocusEffect(
-    useCallback(() => {
-      refreshUser();
-      // Re-fetch communities in case user just joined one
-      const fetchCommunity = async () => {
-        try {
-          const communities = await api.getCommunities({ member: true });
-          setCommunityId(communities?.[0]?.id || null);
-        } catch (e) {}
-      };
-      fetchCommunity();
-    }, [])
-  );
-  const [communityId, setCommunityId] = useState(null);
+  useFocusEffect(useCallback(() => { refreshUser(); }, [refreshUser]));
   const [categories, setCategories] = useState([]);
-  const isVerifiedOrPlus = user?.isVerified || isGracePeriodActive || user?.subscriptionTier === 'plus';
   const requestMatch = route?.params?.requestMatch;
   const requestMatchId = requestMatch?.id || null;
 
@@ -73,7 +57,7 @@ export default function CreateListingScreen({ navigation, route }) {
     description: '',
     condition: 'good',
     categoryId: null,
-    visibility: requestMatchId ? ['private'] : ['close_friends'],
+    visibility: ['private'],
     circleId: null,
     isFree: true,
     chargeFee: false,
@@ -92,26 +76,16 @@ export default function CreateListingScreen({ navigation, route }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [failedPhotos, setFailedPhotos] = useState({});
-  const [hasFriends, setHasFriends] = useState(false);
   const [showPhotoActionSheet, setShowPhotoActionSheet] = useState(false);
   const [showCategorySheet, setShowCategorySheet] = useState(false);
   const [removePhotoIndex, setRemovePhotoIndex] = useState(null);
-  const [isRelist, setIsRelist] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({ title: false, photos: false, categoryId: false, pricePerDay: false });
-  const keyboardOpen = useRef(false);
-
-  useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => { keyboardOpen.current = true; });
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => { keyboardOpen.current = false; });
-    return () => { showSub.remove(); hideSub.remove(); };
-  }, []);
 
   // Pre-populate from relist data
   useEffect(() => {
     if (!draft.ready || draft.restored) return;
     const relistFrom = route?.params?.relistFrom;
     if (relistFrom) {
-      setIsRelist(true);
       setFormData(prev => ({
         ...prev,
         listingType: relistFrom.listingType || 'lend',
@@ -144,61 +118,26 @@ export default function CreateListingScreen({ navigation, route }) {
     }
   }, [requestMatch, draft.ready, draft.restored]);
 
-  // Fetch user's community and friends on mount
   useEffect(() => {
-    const fetchData = async () => {
+    let active = true;
+    let retry;
+    const fetchCategories = async (canRetry = true) => {
       try {
-        // Fetch communities
-        const communities = await api.getCommunities({ member: true });
-        const hasCommunity = communities && communities.length > 0;
-        if (hasCommunity) {
-          setCommunityId(communities[0].id);
-        }
-
-        // Fetch categories
-        try {
-          const cats = await api.getCategories();
-          setCategories(cats || []);
-        } catch (e) {
-          console.log('Failed to fetch categories:', e);
-          // Retry once after a short delay
-          setTimeout(async () => {
-            try {
-              const cats = await api.getCategories();
-              setCategories(cats || []);
-            } catch (e2) {
-              console.log('Category retry also failed:', e2);
-            }
-          }, 2000);
-        }
-
-        // Fetch friends count
-        const friends = await api.getFriends();
-        setHasFriends(friends && friends.length > 0);
-      } catch (err) {
-        console.log('Failed to fetch data:', err);
-      } finally {
-        setDataLoaded(true);
+        const rows = await api.getCategories();
+        if (active) setCategories(rows || []);
+      } catch {
+        if (active && canRetry) retry = setTimeout(() => fetchCategories(false), 2000);
       }
     };
-    fetchData();
+    fetchCategories();
+    return () => { active = false; clearTimeout(retry); };
   }, []);
 
-  // Once async data loads, strip visibilities that have no audience
-  // and prompt the user if they have no reachable audience at all
-  const [dataLoaded, setDataLoaded] = useState(false);
-  const sharingChosen = useRef(false);
-  useEffect(() => {
-    // Never widen restored drafts, relists, private offers, or a user's choice.
-    if (!dataLoaded || !draft.ready || draft.restored || requestMatchId || route?.params?.relistFrom || sharingChosen.current) return;
-    const visibility = availableSharingAudiences({
-      friendsAvailable: hasFriends,
-      neighborhoodAvailable: Boolean(communityId),
-      townAvailable: Boolean(user?.city?.trim() && user?.state?.trim()),
-    });
-    setFormData(previous => ({ ...previous, visibility: visibility.length ? visibility : ['close_friends'] }), { markChanged: false });
-    sharingChosen.current = true;
-  }, [dataLoaded, draft.ready, draft.restored, requestMatchId, communityId, hasFriends, user?.city, user?.state]);
+  const audience = usePostAudiences({ user, navigation, formData, setFormData, draft,
+    keepPrivate: Boolean(requestMatchId || route?.params?.relistFrom) });
+  const { communityId } = audience;
+  const submitLabel = requestMatchId ? 'Send private offer' : audience.label;
+  const disabled = isSubmitting || !draft.ready || (!requestMatchId && Boolean(audience.problem));
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -269,7 +208,7 @@ export default function CreateListingScreen({ navigation, route }) {
 
   const submitting = useRef(false);
   const handleSubmit = async (overrideData) => {
-    if (!draft.ready || submitting.current) return;
+    if (disabled || submitting.current) return;
     const isCurrent = startNavigationTask();
     const data = overrideData || formData;
     let directFee;
@@ -294,27 +233,9 @@ export default function CreateListingScreen({ navigation, route }) {
         scrollRef.current.scrollToPosition(0, Math.max(0, y - SPACING.xl), !reduceMotion);
       }
 
-      // Build a specific message listing what's missing
-      const missing = [];
-      if (errors.photos) missing.push('photos');
-      if (errors.title) missing.push('a title with at least 3 characters');
-      if (errors.categoryId) missing.push('a category');
-      showError({
-        type: 'validation',
-        title: 'Almost There',
-        message: `Please add ${missing.join(' and ')} before listing your item.`,
-      });
+      if (errors.title && !errors.photos) titleRef.current?.focus();
       return;
     }
-
-    // Check if selected visibilities have an actual audience — warn but don't block
-    const hasAudience = data.visibility.some(v => {
-      if (v === 'close_friends') return hasFriends;
-      if (v === 'neighborhood') return !!communityId;
-      if (v === 'town') return !!user?.city;
-      return false;
-    });
-    const shouldShowAudienceTip = !hasAudience && !data.visibility.includes('private') && !requestMatchId;
 
     // Validate rental fee when charging
     if (ENABLE_PAYMENTS && !isGiveaway && !data.isFree && !(parseFloat(data.pricePerDay) >= 5)) {
@@ -352,9 +273,9 @@ export default function CreateListingScreen({ navigation, route }) {
           categoryId: data.categoryId || undefined,
           visibility: requestMatchId ? ['private'] : data.visibility,
           sharingConfirmed: true,
-          townPreviewEnabled: true,
+          townPreviewEnabled: !requestMatchId && data.visibility.includes('town'),
           directFee,
-          circleId: data.circleId || undefined,
+          circleId: !requestMatchId && data.visibility.includes('circle') ? data.circleId : undefined,
           isFree: !ENABLE_PAYMENTS || isGiveaway ? true : data.isFree,
           pricePerDay: (!ENABLE_PAYMENTS || isGiveaway || data.isFree) ? undefined : parseFloat(data.pricePerDay) || 0,
           depositAmount: (!ENABLE_PAYMENTS || isGiveaway || !data.requireDeposit) ? 0 : parseFloat(data.depositAmount) || 0,
@@ -362,7 +283,7 @@ export default function CreateListingScreen({ navigation, route }) {
           maxDuration: isGiveaway ? undefined : parseInt(data.maxDuration) || 14,
           listingType,
           photos: photoUrls.length > 0 ? photoUrls : undefined,
-          communityId: communityId || undefined, // Always send communityId (required by DB)
+          communityId: communityId || undefined,
           requestMatchId: requestMatchId || undefined,
         };
       });
@@ -374,10 +295,7 @@ export default function CreateListingScreen({ navigation, route }) {
       if (!isCurrent()) return;
       navigation.goBack();
 
-      // Show toasts after navigating back so they appear on the previous screen
-      if (shouldShowAudienceTip) {
-        setTimeout(() => showToast('Tip: Add friends or join a neighborhood so people can find your listing.', 'info'), 500);
-      } else if (result?.pricingDowngraded) {
+      if (result?.pricingDowngraded) {
         setTimeout(() => showToast('Your item was listed for free. Upgrade to Plus to charge borrow fees.', 'success'), 500);
       }
     } catch (error) {
@@ -416,9 +334,9 @@ export default function CreateListingScreen({ navigation, route }) {
       {/* Request Match Banner */}
       {requestMatch && (
         <View style={styles.requestMatchBanner}>
-          <Ionicons name="sparkles" size={18} color={COLORS.primary} />
+          <Ionicons name="request-note" size={18} color={COLORS.primary} />
           <Text style={styles.requestMatchText} numberOfLines={2}>
-            Posting for {requestMatch.requesterName ? `${requestMatch.requesterName}'s` : 'a'} request: {requestMatch.title}
+            Private offer for {requestMatch.requesterName || 'a neighbor'} · {requestMatch.title}
           </Text>
         </View>
       )}
@@ -462,24 +380,28 @@ export default function CreateListingScreen({ navigation, route }) {
             )}
           </View>
         </ScrollView>
+        {fieldErrors.photos && <Text accessibilityRole="alert" style={styles.errorText}>Add at least one photo.</Text>}
       </View>
 
       {/* Title */}
       <View onLayout={(e) => { fieldPositions.current.title = e.nativeEvent.layout.y; }} style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>Title *</Text>
         <TextInput
+          ref={titleRef}
           testID="CreateListing.input.title"
           accessibilityLabel="Listing title"
           style={[styles.input, fieldErrors.title && styles.fieldError]}
           value={formData.title}
           onChangeText={(v) => updateField('title', v)}
-          placeholder="e.g., DeWalt Cordless Drill"
+          placeholder="Cordless drill"
           placeholderTextColor={COLORS.textMuted}
           maxLength={255}
           autoCapitalize="sentences"
           autoCorrect={true}
           spellCheck={true}
         />
+        {fieldErrors.title && <Text accessibilityRole="alert" style={styles.errorText}>{formData.title.trim()
+          ? 'Use at least 3 characters for the title.' : 'Give this item a title.'}</Text>}
       </View>
 
       {/* Description */}
@@ -491,7 +413,7 @@ export default function CreateListingScreen({ navigation, route }) {
           style={[styles.input, styles.textArea]}
           value={formData.description}
           onChangeText={(v) => updateField('description', v)}
-          placeholder="Add details about your item..."
+          placeholder="What’s included? Anything to know before using it?"
           placeholderTextColor={COLORS.textMuted}
           multiline
           numberOfLines={4}
@@ -514,8 +436,7 @@ export default function CreateListingScreen({ navigation, route }) {
             <HapticPressable key={value} style={[styles.typeChoice, listingType === value && styles.typeChoiceSelected]}
               accessibilityRole="radio" accessibilityLabel={title} accessibilityState={{ checked: listingType === value }}
               onPress={() => { setListingType(value); haptics.selection(); }} haptic={null}>
-              <ListingTypeIcon listing={{ listingType: value }} size={32} />
-              <Text style={styles.typeTitle}>{title}</Text>
+              <Text style={[styles.typeTitle, listingType === value && styles.activeTitle]}>{title}</Text>
               <Text style={styles.typeHint}>{hint}</Text>
             </HapticPressable>
           ))}
@@ -523,18 +444,6 @@ export default function CreateListingScreen({ navigation, route }) {
         {listingType === 'giveaway' && <GiveawayOptions />}
         {isSale && <SalePriceInput amount={formData.salePrice || ''} onChange={value => updateField('salePrice', value)} />}
 
-      </View>
-
-      <View style={styles.section}>
-
-        {requestMatchId ? <Text style={styles.hint}>Private offer: only this requester can see this item for up to 14 days while their request is open. Your other items stay private.</Text> : (
-        <SharingPicker value={formData.visibility} circleId={formData.circleId} listingType={formData.listingType}
-          friendsAvailable={hasFriends}
-          neighborhoodAvailable={Boolean(communityId)}
-          onJoinNeighborhood={() => navigation.navigate('JoinCommunity', { fromPosting: true })}
-          onCreateNeighborhood={() => navigation.navigate('JoinCommunity', { create: true, fromPosting: true })}
-          onChange={sharing => { sharingChosen.current = true; setFormData(previous => ({ ...previous, ...sharing })); }} />
-        )}
       </View>
 
       {/* Any fee is arranged directly between neighbors. */}
@@ -626,20 +535,26 @@ export default function CreateListingScreen({ navigation, route }) {
       </View>
 
       </View>}
+      <View style={styles.section}>
+        {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
+          <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={isSubmitting} />
+        )}
+      </View>
+
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         testID="CreateListing.button.submit"
-        accessibilityLabel="List item"
+        accessibilityLabel={submitLabel}
         accessibilityRole="button"
         style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
         onPress={() => handleSubmit()}
-        disabled={isSubmitting || !draft.ready}
+        disabled={disabled}
         haptic="light"
       >
         {isSubmitting ? (
           <ActivityIndicator color={COLORS.white} />
         ) : (
-          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{requestMatchId ? 'Send private offer' : formData.visibility.includes('private') ? 'Save to my inventory' : 'Save shared item'}</Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{submitLabel}</Text>
         )}
       </HapticPressable>
 
@@ -687,9 +602,10 @@ export default function CreateListingScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   resumeDraft: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   resumeDraftText: { ...TYPOGRAPHY.subheadline, color: COLORS.primary },
-  typeChoice: { flexGrow: 1, flexBasis: 85, padding: SPACING.sm, gap: 6, alignItems: 'center', borderRadius: RADIUS.lg, backgroundColor: COLORS.surface, borderWidth: 2, borderColor: COLORS.border },
-  typeChoiceSelected: { backgroundColor: COLORS.primaryMuted, borderColor: COLORS.primary },
-  typeTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  typeChoice: { flexGrow: 1, flexBasis: 85, padding: SPACING.sm, gap: 4, alignItems: 'center', borderBottomWidth: 2, borderColor: COLORS.border },
+  typeChoiceSelected: { borderColor: COLORS.primary },
+  activeTitle: { color: COLORS.primary },
+  typeTitle: { ...TYPOGRAPHY.headline, color: COLORS.textSecondary },
   typeHint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   container: {
     flex: 1,
@@ -1015,6 +931,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   submitButtonText: {
+    textAlign: 'center', paddingHorizontal: SPACING.md,
     ...TYPOGRAPHY.button,
     color: COLORS.white,
   },
@@ -1080,6 +997,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.subheadline,
     color: COLORS.textSecondary,
   },
+  errorText: { ...TYPOGRAPHY.bodySmall, color: COLORS.danger, marginTop: SPACING.sm },
   fieldError: {
     borderColor: COLORS.danger,
     borderWidth: 1.5,

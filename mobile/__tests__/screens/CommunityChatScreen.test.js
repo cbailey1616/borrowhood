@@ -23,13 +23,16 @@ beforeEach(()=>{
 });
 it('opens the requested channel and acknowledges its loaded snapshot',async()=>{
  const screen=render(<Screen navigation={navigation} route={route}/>);
- await screen.findByText('Say hi to your neighbors 👋');
+ await screen.findByText('No messages yet.');
+ expect(screen.queryByLabelText(/Use starter/)).toBeNull();
+ expect(await screen.findByText('Men of Mendon St')).toBeTruthy();
+ expect(screen.getByLabelText('Message').props.placeholder).toBe('Message group…');
  expect(api.getCommunityChat).toHaveBeenCalledWith('hood',{});
  expect(api.markCommunityChatRead).toHaveBeenCalledWith('hood','0');
 });
 it('keeps text and retry key after send failure and clears on success',async()=>{
  api.sendCommunityMessage.mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({id:'sent'});
- const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('Say hi to your neighbors 👋');
+ const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('No messages yet.');
  fireEvent.changeText(screen.getByLabelText('Message'),'Hello neighbors');
  fireEvent.press(screen.getByLabelText('Send message'));await screen.findByText('Offline');
  expect(screen.getByLabelText('Message').props.value).toBe('Hello neighbors');
@@ -44,7 +47,7 @@ it('opens profiles and threaded replies from a message',async()=>{
  fireEvent.press(screen.getByLabelText('Reply to Sam'));
  await waitFor(()=>expect(api.getCommunityChat).toHaveBeenCalledWith('hood',{parentId:'m'}));
 });
-it('shows chronological left/right bubbles and keeps earlier pages above the conversation',async()=>{
+it('shows chronological incoming and outgoing messages and keeps earlier pages above the conversation',async()=>{
  const older={id:'older',sequence:'1',content:'Earlier hello',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-10-02T08:00:00Z'};
  const own={id:'own',sequence:'2',content:'I can help',sender:{id:'me',name:'Chris Bailey'},createdAt:'2026-10-02T10:00:00Z'};
  const incoming={id:'incoming',sequence:'3',content:'Thank you',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-10-02T10:01:00Z'};
@@ -60,11 +63,11 @@ it('shows chronological left/right bubbles and keeps earlier pages above the con
 });
 it.each(['channel','account'])('clears the draft when the %s changes',async kind=>{
  const screen=render(<Screen navigation={navigation} route={route}/>);
- await screen.findByText('Say hi to your neighbors 👋');
+ await screen.findByText('No messages yet.');
  fireEvent.changeText(screen.getByLabelText('Message'),'Private draft');
  if(kind==='account')mockUser.id='other';
  screen.rerender(<Screen navigation={navigation} route={kind==='channel'?{params:{communityId:'second'}}:route}/>);
- await screen.findByText('Say hi to your neighbors 👋');
+ await screen.findByText('No messages yet.');
  expect(screen.getByLabelText('Message').props.value).toBe('');
 });
 
@@ -81,12 +84,12 @@ it('reacts to both a neighborhood thread root and its reply through long press',
  fireEvent(screen.getByText(root.content),'longPress');fireEvent.press(screen.getByLabelText('Add reaction'));expect(await screen.findByLabelText('React: Love')).toBeTruthy();
 });
 
-it('uses one group header and keeps actions behind long press, even for a message without replies',async()=>{
+it('offers an inline reply for a new post and keeps other actions under long press',async()=>{
  const message={id:'m',sequence:'1',content:'Hello everyone',sender:{id:'neighbor',name:'Sam'},createdAt:new Date().toISOString(),replyCount:0};
  api.getCommunityChat.mockResolvedValue({messages:[message],readSequence:'1',role:'member'});
  const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText(message.content);
  expect(await screen.findByText('12 neighbors')).toBeTruthy();
- expect(screen.queryByText('Chat')).toBeNull();expect(screen.queryByText('Reply')).toBeNull();
+ expect(screen.queryByText('Chat')).toBeNull();expect(screen.getByText('Reply')).toBeTruthy();
  expect(screen.queryByLabelText('Add reaction')).toBeNull();expect(screen.queryByLabelText('Message options')).toBeNull();
  fireEvent(screen.getByText(message.content),'longPress');
  expect(screen.getByLabelText('Add reaction')).toBeTruthy();expect(screen.getByLabelText('Copy text')).toBeTruthy();
@@ -94,7 +97,7 @@ it('uses one group header and keeps actions behind long press, even for a messag
  await waitFor(()=>expect(api.getCommunityChat).toHaveBeenCalledWith('hood',{parentId:'m'}));
 });
 
-it('groups consecutive incoming messages across pauses and offers starters without posting them',async()=>{
+it('keeps a quiet chat focused on the existing conversation with no suggested greetings',async()=>{
  const messages=[
   {id:'a',sequence:'1',content:'Hello',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-09-18T08:00:00Z'},
   {id:'b',sequence:'2',content:'Anyone around?',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-09-18T08:30:00Z'},
@@ -103,8 +106,32 @@ it('groups consecutive incoming messages across pauses and offers starters witho
  const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('Anyone around?');
  expect(screen.UNSAFE_getAllByType(MessageBubble).map(b=>b.props.startsGroup)).toEqual([true,false]);
  expect(screen.getAllByLabelText("View Sam's profile")).toHaveLength(1);
- fireEvent.press(screen.getByLabelText('Use starter: Hi, neighbors! 👋'));
- expect(screen.getByLabelText('Message').props.value).toBe('Hi, neighbors! 👋');
+ expect(screen.queryByLabelText(/Use starter/)).toBeNull();
+ expect(screen.queryByText('Anyone up for a walk?')).toBeNull();
+ expect(screen.getByLabelText('Message').props.value).toBe('');
+ expect(api.sendCommunityMessage).not.toHaveBeenCalled();
+});
+
+it('keeps separate drafts when moving between a quiet channel and replies',async()=>{
+ const root = {id:'root',sequence:'1',content:'Can I borrow a tile saw?',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-09-18',replyCount:0};
+ api.getCommunityChat.mockImplementation((_id,params) => Promise.resolve({
+  messages:params.parentId ? [] : [root], parent:params.parentId ? root : null, readSequence:'1', role:'member',
+ }));
+ const screen=render(<Screen navigation={navigation} route={route}/>);
+ await screen.findByText(root.content);
+ const composer=()=>screen.queryByLabelText('Thread reply') || screen.getByLabelText('Message');
+ fireEvent.changeText(composer(),'Has anyone got a ladder?');
+ fireEvent.press(screen.getByText('Reply'));
+ await screen.findByText('No replies yet.');
+ expect(composer().props.placeholder).toBe('Reply in thread…');
+ expect(composer().props.value).toBe('');
+ fireEvent.changeText(composer(),'I can drop mine off.');
+ fireEvent.press(screen.getByLabelText('Back to neighborhood chat'));
+ await screen.findByLabelText('Reply to Sam');
+ expect(composer().props.value).toBe('Has anyone got a ladder?');
+ fireEvent.press(screen.getByLabelText('Reply to Sam'));
+ await screen.findByText('No replies yet.');
+ expect(composer().props.value).toBe('I can drop mine off.');
  expect(api.sendCommunityMessage).not.toHaveBeenCalled();
 });
 
@@ -112,7 +139,7 @@ it('uploads a photo once and keeps its caption and request ID through a send ret
  const url='https://borrowhood-uploads.s3.us-east-1.amazonaws.com/messages/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222.jpg';
  ImagePicker.launchImageLibraryAsync.mockResolvedValue({canceled:false,assets:[{uri:'file://chat.jpg'}]});
  api.uploadImage.mockResolvedValue(url);api.sendCommunityMessage.mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({id:'photo'});
- const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('Say hi to your neighbors 👋');
+ const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('No messages yet.');
  fireEvent.press(screen.getByLabelText('Add attachment'));fireEvent.press(screen.getByLabelText('Choose a photo'));
  await screen.findByText('Photo selected');fireEvent.changeText(screen.getByLabelText('Message'),'The spare ladder');
  fireEvent.press(screen.getByLabelText('Send message'));await screen.findByText('Offline');
@@ -129,12 +156,42 @@ it('uploads a photo once and keeps its caption and request ID through a send ret
 it('does not send a photo after the account or channel has unmounted',async()=>{
  let uploaded;api.uploadImage.mockImplementation(()=>new Promise(resolve=>{uploaded=resolve;}));
  ImagePicker.launchImageLibraryAsync.mockResolvedValue({canceled:false,assets:[{uri:'file://chat.jpg'}]});
- const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('Say hi to your neighbors 👋');
+ const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('No messages yet.');
  fireEvent.press(screen.getByLabelText('Add attachment'));fireEvent.press(screen.getByLabelText('Choose a photo'));
  await screen.findByText('Photo selected');fireEvent.press(screen.getByLabelText('Send message'));
  await waitFor(()=>expect(api.uploadImage).toHaveBeenCalled());
  screen.rerender(<Screen navigation={navigation} route={{params:{communityId:'second'}}}/>);
- await screen.findByText('Say hi to your neighbors 👋');
+ await screen.findByText('No messages yet.');
  uploaded('https://example.com/photo.jpg');await waitFor(()=>expect(screen.queryByText('Photo selected')).toBeNull());
  expect(api.sendCommunityMessage).not.toHaveBeenCalled();
+});
+
+it('keeps one reply action per run of messages, plus links to existing threads', async () => {
+ const messages = ['a', 'b', 'c'].map((id, index) => ({
+   id, sequence: String(index + 1), content: id, sender: {id:'neighbor',name:'Sam'},
+   createdAt: new Date(2026,8,18,8,index).toISOString(), replyCount: index === 0 ? 2 : 0,
+ }));
+ api.getCommunityChat.mockResolvedValue({messages:[...messages].reverse(),readSequence:'3',role:'member'});
+ const screen = render(<Screen navigation={navigation} route={route}/>);
+ expect(await screen.findByText('2 replies')).toBeTruthy();
+ expect(screen.getAllByText('Reply')).toHaveLength(1);
+ fireEvent(screen.getByText('b'), 'longPress');
+ expect(screen.getByLabelText('Reply in thread')).toBeTruthy();
+});
+
+it('names the thread, avoids nested reply actions and sends to the selected post', async () => {
+ const root = {id:'root',sequence:'1',content:'Need a saw?',sender:{id:'neighbor', name:'Sam'},createdAt:'2026-09-18',replyCount:0};
+ api.getCommunityChat.mockImplementation((_id,params) => Promise.resolve({
+  messages:params.parentId ? [] : [root], parent:params.parentId ? root : null, readSequence:'1', role:'member',
+ }));
+ const screen=render(<Screen navigation={navigation} route={route}/>);
+ fireEvent.press(await screen.findByText('Reply'));
+ expect(await screen.findByText('Replies to Sam')).toBeTruthy();
+ await screen.findByText('No replies yet.');
+ fireEvent.changeText(screen.getByLabelText('Thread reply'),'Yes, this weekend.');
+ fireEvent.press(screen.getByLabelText('Send reply'));
+ await waitFor(() => expect(api.sendCommunityMessage).toHaveBeenCalledWith('hood',expect.objectContaining({parentId:'root',content:'Yes, this weekend.'})));
+ await waitFor(() => expect(screen.getByLabelText('Thread reply').props.value).toBe(''));
+ fireEvent(screen.getByText(root.content),'longPress');
+ expect(screen.queryByLabelText('Reply in thread')).toBeNull();
 });

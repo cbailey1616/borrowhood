@@ -1,5 +1,4 @@
 import ShimmerImage from '../components/ShimmerImage';
-import LayeredCard from '../components/LayeredCard';
 import BiometricIcon from '../components/BiometricIcon';
 import { useState, useEffect, useContext } from 'react';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
@@ -165,58 +164,48 @@ export default function ProfileScreen({ navigation, route }) {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarHeight + SPACING.lg }]}
         showsVerticalScrollIndicator={false}
       >
-        {__DEV__ && (
-          <View style={styles.previewBanner} testID="Profile.localPreview">
-            <Text maxFontSizeMultiplier={1.4} style={styles.previewTitle}>Local preview · UI 05</Text>
-            <Text style={styles.previewDescription}>Private inventory, clearer requests & saved drafts</Text>
-          </View>
-        )}
-        {/* Profile Header */}
-        <LayeredCard style={styles.header} radius={RADIUS.lg}>
-          <View style={styles.headerInner}>
-            <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleChangePhoto} disabled={uploadingPhoto} haptic={null} accessibilityLabel="Change profile photo">
-              <View style={styles.avatarContainer}>
-                <ShimmerImage placeholderIcon="person"
-                  source={{ uri: user?.profilePhotoUrl || null }}
-                  style={styles.avatar}
-                />
-                {uploadingPhoto ? (
-                  <View style={styles.avatarOverlay}>
-                    <ActivityIndicator color={COLORS.white} />
-                  </View>
-                ) : (
-                  <View style={styles.avatarBadge}>
-                    <Ionicons name="create-outline" size={14} color={COLORS.white} />
-                  </View>
-                )}
-              </View>
-            </HapticPressable>
-            <View style={styles.headerInfo}>
-              <MemberSummary user={user || {}} profileHeader badgeSize={18} openRating={route?.params?.openRating === true}
-                onRatingClose={() => { if (route?.params?.openRating) navigation.setParams({ openRating: false }); }}>
-                <Text style={[styles.name,{flexShrink:1}]} testID="Profile.header.name" accessibilityLabel="User name" accessibilityRole="header">{user?.displayName || `${user?.firstName} ${user?.lastName}`}</Text>
-                {user?.isVerified === true && <VerifiedBadge size={18} interactive />}
-              </MemberSummary>
+        <View style={styles.header}>
+          <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleChangePhoto} disabled={uploadingPhoto} haptic={null} accessibilityLabel="Change profile photo">
+            <View style={styles.avatarContainer}>
+              <ShimmerImage placeholderIcon="person"
+                source={{ uri: user?.profilePhotoUrl || null }}
+                style={styles.avatar}
+              />
+              {uploadingPhoto ? (
+                <View style={styles.avatarOverlay}>
+                  <ActivityIndicator color={COLORS.white} />
+                </View>
+              ) : (
+                <View style={styles.avatarBadge}>
+                  <Ionicons name="create-outline" size={14} color={COLORS.white} />
+                </View>
+              )}
             </View>
-          </View>
-        </LayeredCard>
+          </HapticPressable>
+          <MemberSummary user={user || {}} profileHeader centered openRating={route?.params?.openRating === true}
+            onRatingClose={() => { if (route?.params?.openRating) navigation.setParams({ openRating: false }); }}>
+            <Text style={styles.name} testID="Profile.header.name" accessibilityRole="header">
+              {user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
+            </Text>
+            {user?.isVerified === true && <VerifiedBadge size={18} interactive />}
+          </MemberSummary>
+        </View>
 
-        {/* Verification Banner */}
         {!user?.isVerified && (
           <HapticPressable pressedBackgroundColor={COLORS.cardHover}
             style={styles.verifyBanner}
             onPress={() => navigation.navigate('IdentityVerification', { source: 'profile' })}
             haptic={null}
             testID="Profile.verifyBanner"
-            accessibilityLabel="Verify Your Identity"
+            accessibilityLabel="Verify your identity"
+            accessibilityHint="Use Stripe Identity to borrow across Town"
           >
             <View style={styles.verifyBannerIcon}>
-              <Ionicons name="shield-outline" size={22} color={COLORS.warning} />
+              <Ionicons name="shield-outline" size={22} color={COLORS.primary} />
             </View>
             <View style={styles.verifyBannerText}>
-              <Text style={styles.verifyBannerTitle}>Verify Your Identity</Text>
-              <Text style={styles.verifyBannerSubtitle}>See verification options</Text>
-              <Text style={styles.verifyBannerSubtitle}>Powered by Stripe Identity</Text>
+              <Text style={styles.verifyBannerTitle}>Verify your identity</Text>
+              <Text style={styles.verifyBannerSubtitle}>Use Stripe Identity to borrow across Town.</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
           </HapticPressable>
@@ -398,19 +387,11 @@ export default function ProfileScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  previewBanner: {
-    backgroundColor: COLORS.primaryMuted,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  previewTitle: { ...TYPOGRAPHY.buttonSmall,  color: COLORS.primaryDark , },
-  previewDescription: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: 2 },
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
-  sections: { gap: SPACING.lg },
+  sections: { marginTop: SPACING.xl, gap: SPACING.lg },
   sectionsWide: { flexDirection: 'row', alignItems: 'flex-start' },
   sectionColumn: { minWidth: 0 },
   scrollView: {
@@ -418,16 +399,13 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     width: '100%', alignSelf: 'center',
-    paddingTop: SPACING.md,
-    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xl,
+    paddingHorizontal: SPACING.xl,
     paddingBottom: 120,
   },
   header: {
-    marginBottom: SPACING.xl,
-    padding: SPACING.lg,
-  },
-  headerInner: {
-    flexDirection: 'row',
+    width: '100%',
+    alignSelf: 'center',
     alignItems: 'center',
     gap: SPACING.md,
   },
@@ -461,24 +439,18 @@ const styles = StyleSheet.create({
     borderColor: COLORS.card,
     zIndex: 10,
   },
-  headerInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
   name: {
-    ...TYPOGRAPHY.h2,
-    letterSpacing: 0,
+    ...TYPOGRAPHY.title2,
+    flexShrink: 1,
+    textAlign: 'center',
     color: COLORS.text,
   },
   verifyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.warningMuted,
-    borderWidth: 1,
-    borderColor: COLORS.goldBorder,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    marginBottom: SPACING.md,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+    paddingVertical: SPACING.lg,
     gap: SPACING.md,
   },
   verifyBannerIcon: {
@@ -490,10 +462,7 @@ const styles = StyleSheet.create({
   verifyBannerText: {
     flex: 1,
   },
-  verifyBannerTitle: { ...TYPOGRAPHY.headline,
-    color: COLORS.text,
-    fontSize: TYPOGRAPHY.subheadline.fontSize,
-  },
+  verifyBannerTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
   verifyBannerSubtitle: {
     ...TYPOGRAPHY.caption1,
     color: COLORS.textSecondary,

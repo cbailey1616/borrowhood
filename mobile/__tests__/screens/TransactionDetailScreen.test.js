@@ -33,6 +33,20 @@ describe('TransactionDetailScreen', () => {
     expect(await screen.findByTestId('Transaction.button.message', {}, { timeout: 10000 })).toBeTruthy();
     expect(screen.queryByTestId('Transaction.button.returnHelp')).toBeNull();
   });
+  it.each([true, false])('shows the due date once while on loan (borrower=%s)', async isBorrower => {
+    api.getTransaction.mockResolvedValue({ ...mockTransaction, status: 'picked_up', isBorrower, isLender: !isBorrower,
+      startDate: '2026-10-01', endDate: '2026-10-06', actualPickupAt: '2026-10-01T12:00:00Z' });
+    const Screen = require('../../src/screens/TransactionDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const due = new Date(2026, 9, 6).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    await screen.findByTestId('Transaction.button.confirmReturn');
+    expect(screen.getAllByText(new RegExp(due))).toHaveLength(1);
+    fireEvent.press(screen.getByLabelText('Exchange details'));
+    expect(screen.getByText('Picked up')).toBeTruthy();
+    expect(screen.getAllByText(new RegExp(due))).toHaveLength(1);
+    fireEvent.press(screen.getByLabelText('View listing'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDetail', { id: 'l-1' });
+  });
   it('keeps real return options for the owner of an item still out on loan', async () => {
     api.getTransaction.mockResolvedValue({ ...mockTransaction, status:'picked_up', isBorrower:false, isLender:true, actualPickupAt:'2026-09-25T12:00:00Z' });
     const Screen=require('../../src/screens/TransactionDetailScreen').default;
@@ -241,11 +255,34 @@ describe('TransactionDetailScreen', () => {
     expect(matches.length).toBeGreaterThan(0);
   });
 
+  it('shows the requested dates, agreed fee, note and owner together', async () => {
+    api.getTransaction.mockResolvedValue({ ...mockTransaction, startDate: '2026-10-01', endDate: '2026-10-06',
+      directFee: { amount: 12, unit: 'flat' } });
+    const Screen = require('../../src/screens/TransactionDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Waiting for Alice');
+    expect(screen.getByText('Oct 1 – Oct 6 · $12.00 flat fee')).toBeTruthy();
+    expect(screen.getByText('Your note')).toBeTruthy();
+    expect(screen.getByText('Message Alice')).toBeTruthy();
+    expect(screen.getByLabelText('Cancel request')).not.toHaveStyle({ backgroundColor: COLORS.danger });
+    fireEvent.press(screen.getByLabelText("View Alice's profile"));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('UserProfile', { id: 'user-2' });
+    fireEvent.press(screen.getByLabelText('View listing'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDetail', { id: 'l-1' });
+  });
+  it('offers support without contact actions for an unavailable owner', async () => {
+    api.getTransaction.mockResolvedValue({ ...mockTransaction, contactUnavailable: true });
+    const Screen = require('../../src/screens/TransactionDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByTestId('Transaction.button.support');
+    expect(screen.queryByTestId('Transaction.button.message')).toBeNull();
+    expect(screen.queryByLabelText("View Alice's profile")).toBeNull();
+  });
   it('keeps the item context when messaging from the neighbor card', async () => {
     api.getConversations.mockResolvedValueOnce([{ id: 'chat-1', otherUser: { id: 'user-2' } }]);
     const Screen = require('../../src/screens/TransactionDetailScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    fireEvent.press(await screen.findByLabelText('Message owner'));
+    fireEvent.press(await screen.findByLabelText('Message Alice privately'));
     await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith('Chat', expect.objectContaining({ conversationId: 'chat-1', listingId: 'l-1', threadContext: { id: 'l-1', title: 'Camera', type: 'listing' } })));
   });
 
@@ -291,15 +328,15 @@ it.each([[true, 'Waiting for Alice to confirm'], [false, 'Your turn: confirm the
   await screen.findByText(title);
   expect(!!screen.queryByTestId('Transaction.button.confirmReturn')).toBe(!isBorrower);
 });
-it.each(['lend', 'giveaway', 'sell'])('shows one cancel request action above details for a pending %s', async listingType => {
+it.each(['lend', 'giveaway', 'sell'])('shows a single quiet cancel action for a pending %s', async listingType => {
   api.getTransaction.mockResolvedValue({ ...mockTransaction, listingType, borrowerMessage: 'Private pickup notes' });
   api.cancelRental.mockResolvedValue({ success: true });
   const Screen = require('../../src/screens/TransactionDetailScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'txn-1' } }} />);
-  await screen.findByText('Request sent');
+  await screen.findByText('Waiting for Alice');
   const nextActions = screen;
   expect(nextActions.getByLabelText('Cancel request')).toBeTruthy();
-  expect(nextActions.getByLabelText('Message owner')).toBeTruthy();
+  expect(nextActions.getByLabelText('Message Alice privately')).toBeTruthy();
   expect(screen.queryByText('Leave queue')).toBeNull();
   expect(screen.getByText('Private pickup notes')).toBeTruthy();
   expect(screen.getAllByTestId('Transaction.button.cancel')).toHaveLength(1);
@@ -445,8 +482,8 @@ it.each([
  api.getTransaction.mockResolvedValue({ ...mockTransaction, queue: { ...queue, waiting: false } });
  const Screen = require('../../src/screens/TransactionDetailScreen').default;
  const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'txn-1' } }} />);
- await screen.findByText('Your request is being reviewed.');
- expect(!!screen.queryByText('Multiple people have submitted a request. Some may be ahead of you.')).toBe(hasOtherRequests);
+ await screen.findByText('Waiting for Alice');
+ expect(!!screen.queryByText('Other neighbors have requested this item too.')).toBe(hasOtherRequests);
  expect(screen.queryByText(/first in line|\d+ (person|people).*ahead of you/)).toBeNull();
  expect(screen.queryByTestId('Transaction.button.queue')).toBeNull();
 });

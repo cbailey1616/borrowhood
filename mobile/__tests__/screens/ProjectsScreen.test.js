@@ -18,7 +18,7 @@ it('shows an approved reserved leaf blower as ready for pickup instead of unavai
  api.getProject.mockResolvedValue({id:'project',name:'Garden or yard overhaul',items:[{...item,label:'Leaf blower',matches:[],nearbyCount:0,transactionId:'blower-borrow',transactionStatus:'approved'}]});
  const s=render(<ProjectsScreen route={{params:{id:'project'}}} navigation={navigation}/>);
  expect(await s.findByText('Waiting for pickup')).toBeTruthy();
- expect(s.getByText('1 ready · 0 to find')).toBeTruthy();
+ expect(s.getByText('1 item ready')).toBeTruthy();
  expect(s.queryByText('No nearby items yet')).toBeNull();
  expect(s.queryByText('Ask neighbors')).toBeNull();
  fireEvent.press(s.getByLabelText('View exchange for Leaf blower'));
@@ -52,18 +52,18 @@ it('keeps an active exchange intact when its checklist row is removed',async()=>
 });
 it('keeps the end of Ideas above the measured bottom ribbon',async()=>{
  const s=render(<BottomTabBarHeightContext.Provider value={110}><ProjectsScreen route={{}} navigation={navigation} embedded/></BottomTabBarHeightContext.Provider>);
- await s.findByText('Make a plan. Borrow from neighbors.');
+ await s.findByText('Borrow nearby');
  expect(s.getByTestId('Projects.scroll').props.contentContainerStyle.paddingBottom).toBe(134);
 });
 it('removes an item through its tap menu without swiping',async()=>{
  const s=render(<ProjectsScreen route={{params:{id:'project'}}} navigation={navigation}/>);
- fireEvent.press(await s.findByLabelText('Edit or remove Folding table'));
+ fireEvent.press(await s.findByLabelText('Options for Folding table'));
  fireEvent.press(await s.findByText('Remove item'));
  await waitFor(()=>expect(api.deleteProjectItem).toHaveBeenCalledWith('project','slot'));
 });
 it('edits a saved item through its tap menu',async()=>{
  const s=render(<ProjectsScreen route={{params:{id:'project'}}} navigation={navigation}/>);
- fireEvent.press(await s.findByLabelText('Edit or remove Folding table'));
+ fireEvent.press(await s.findByLabelText('Options for Folding table'));
  fireEvent.press(await s.findByText('Edit item'));
  fireEvent.changeText(await s.findByLabelText('Checklist item name'),'Picnic blanket');
  fireEvent.press(s.getByText('Save item'));
@@ -81,10 +81,12 @@ it('keeps preview item edits local until saving the plan',async()=>{
 it('keeps linked exchanges intact and prevents relabeling their checklist slots',async()=>{
  api.getProject.mockResolvedValue({id:'project',name:'Party',items:[{...item,transactionId:'exchange',transactionStatus:'pending'}]});
  const s=render(<ProjectsScreen route={{params:{id:'project'}}} navigation={navigation}/>);
- fireEvent.press(await s.findByLabelText('Edit or remove Folding table'));
+ fireEvent.press(await s.findByLabelText('Options for Folding table'));
  expect(s.queryByText('Edit item')).toBeNull();
  expect(s.getByText(/Removing this item keeps its request or exchange active/)).toBeTruthy();
  fireEvent.press(s.getByText('Remove item'));
+ expect(api.deleteProjectItem).not.toHaveBeenCalled();
+ fireEvent.press(await s.findByText('Remove from checklist'));
  await waitFor(()=>expect(api.deleteProjectItem).toHaveBeenCalledWith('project','slot'));
  expect(api.updateProjectItem).not.toHaveBeenCalled();
 });
@@ -110,12 +112,12 @@ it('refreshes a preview into its saved plan after requesting an item',async()=>{
  await act(async()=>{await navigation.addListener.mock.calls.find(([name])=>name==='focus')[1]();});
  expect(await s.findByText('Waiting for pickup')).toBeTruthy();
  expect(s.queryByText('Save plan')).toBeNull();
- expect(s.getByText('1 ready · 0 to find')).toBeTruthy();
+ expect(s.getByText('1 item ready')).toBeTruthy();
 });
 it('links an existing approved borrow and shows it as ready even with no nearby inventory',async()=>{
  api.getTransactions.mockResolvedValue([{id:'exchange',isBorrower:true,status:'approved',listing:{title:'Folding table'}}]);
  const s=render(<ProjectsScreen route={{params:{id:'project'}}} navigation={navigation}/>);
- fireEvent.press(await s.findByLabelText('Edit or remove Folding table'));
+ fireEvent.press(await s.findByLabelText('Options for Folding table'));
  fireEvent.press(await s.findByText('Use an existing exchange'));
  api.getProject.mockResolvedValue({id:'project',name:'Party',items:[{...item,matches:[],nearbyCount:0,transactionId:'exchange',transactionStatus:'approved'}]});
  fireEvent.press(await s.findByText('Folding table · Waiting for pickup'));
@@ -133,13 +135,13 @@ it('promotes an unsaved custom plan after linking without a stale preview overwr
  fireEvent.changeText(await s.findByLabelText('Plan name'),'Dinner party');
  fireEvent.changeText(await s.findByLabelText('Add a checklist item'),'Folding table');
  fireEvent.press(s.getByText('Add item'));
- fireEvent.press(await s.findByLabelText('Edit or remove Folding table'));
+ fireEvent.press(await s.findByLabelText('Options for Folding table'));
  fireEvent.press(await s.findByText('Use an existing exchange'));
  fireEvent.press(await s.findByText('Folding table · Waiting for pickup'));
  expect(await s.findByText('Waiting for pickup')).toBeTruthy();
  await act(async()=>{});
  expect(s.getByText('Dinner party')).toBeTruthy();
- expect(s.getByText('1 ready · 0 to find')).toBeTruthy();
+ expect(s.getByText('1 item ready')).toBeTruthy();
  expect(s.queryByText('Save plan')).toBeNull();
  expect(api.linkProjectExchange).toHaveBeenCalledWith('saved','slot','exchange');
 });
@@ -169,4 +171,55 @@ it('saves the item being typed along with the rest of a custom checklist',async(
  fireEvent.press(s.getByText('Save plan'));
  await waitFor(()=>expect(api.createProject).toHaveBeenCalledWith({templateId:'custom',name:'Cookout',items:[{label:'Cooler',owned:false}]}));
  expect(navigation.replace).toHaveBeenCalledWith('Projects',{id:'saved'});
+});
+
+it('names actual matches, prioritizes coverage over season and skips promotional copy', async () => {
+  const unmatched = { label: 'Tent', matches: [] };
+  api.getProjectIdeas.mockResolvedValue([
+    { id: 'camp', name: 'Camping', description: 'An unforgettable trip', items: [item, unmatched] },
+    { id: 'party', name: 'Cookout', items: [item] },
+  ]);
+  const s = render(<ProjectsScreen route={{}} navigation={navigation} />);
+  await s.findByText('Borrow nearby');
+  expect(s.getAllByLabelText(/^View /).map(row => row.props.accessibilityLabel)).toEqual(['View Cookout', 'View Camping']);
+  expect(s.getByText('1 of 2 items nearby')).toBeTruthy();
+  expect(s.queryByText(/Tent|An unforgettable trip/)).toBeNull();
+  fireEvent.press(s.getByLabelText('New plan'));
+  expect(navigation.push).toHaveBeenCalledWith('Projects', { custom: true });
+});
+
+it('shows unfinished plans first, hides duplicate ideas and makes older plans reachable', async () => {
+  api.getProjects.mockResolvedValue([
+    { id: 'done', name: 'Ready to go', progress: { covered: 2, total: 2, waiting: 0 } },
+    { id: 'saved', name: 'My cookout', templateId: 'party', progress: { covered: 2, total: 4, waiting: 1 } },
+    { id: 'old', name: 'Earlier plan' },
+    { id: 'blank', name: 'Empty plan', progress: { covered: 0, total: 0, waiting: 0 } },
+  ]);
+  const s = render(<ProjectsScreen route={{}} navigation={navigation} />);
+  expect(await s.findByText('2 ready · 1 waiting · 1 to find')).toBeTruthy();
+  expect(s.queryByText('Backyard party')).toBeNull();
+  expect(s.queryByText('Ready to go')).toBeNull();
+  expect(s.getAllByText('No items yet')).toHaveLength(1);
+  fireEvent.press(s.getByText('Show all 4 plans'));
+  expect(await s.findByText('All 2 items ready')).toBeTruthy();
+  fireEvent.press(s.getByLabelText('My cookout'));
+  expect(navigation.push).toHaveBeenCalledWith('Projects', { id: 'saved' });
+});
+
+it('keeps saved plans accessible if nearby checklists fail', async () => {
+  api.getProjects.mockResolvedValue([{ id: 'existing', name: 'My weekend' }]);
+  api.getProjectIdeas.mockRejectedValueOnce(new Error('not available'));
+  const s = render(<ProjectsScreen route={{}} navigation={navigation} />);
+  expect(await s.findByText('My weekend')).toBeTruthy();
+  fireEvent.press(s.getByText('Retry nearby checklists'));
+  expect(await s.findByText('Backyard party')).toBeTruthy();
+});
+
+it('refreshes matches when returning to a preview without losing local items', async () => {
+  const s = render(<ProjectsScreen route={{params:{templateId:'party'}}} navigation={navigation} />);
+  await s.findByText('1 nearby');
+  api.getProjectIdeas.mockResolvedValue([{ id:'party', name:'Party', items:[{...item,matches:[]}]}]);
+  await act(async () => { await navigation.addListener.mock.calls.find(([event]) => event === 'focus')[1](); });
+  expect(await s.findByText('Ask neighbors')).toBeTruthy();
+  expect(s.queryByText('1 nearby')).toBeNull();
 });

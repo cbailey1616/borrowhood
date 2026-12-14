@@ -33,8 +33,23 @@ router.get('/ideas', wrap(async (req,res) => {
   res.json(ideas.sort((a,b)=>b.seasonPriority-a.seasonPriority || b.items.filter(i=>i.matches.length).length/b.items.length-a.items.filter(i=>i.matches.length).length/a.items.length));
 }));
 router.get('/', wrap(async(req,res)=> {
-  const {rows}=await query(`SELECT p.id,p.name,p.template_id AS "templateId",p.target_date::text AS "targetDate"
-    FROM borrow_projects p WHERE p.user_id=$1 ORDER BY p.created_at DESC LIMIT 50`,[req.user.id]);
+  // Summarize only this member's checklists, without a separate detail fetch for
+  // every plan. Keep these statuses in sync with mobile projectItemState.
+  const { rows } = await query(`
+    SELECT p.id, p.name, p.template_id AS "templateId", p.target_date::text AS "targetDate",
+      json_build_object(
+        'total', COUNT(i.id),
+        'covered', COUNT(i.id) FILTER (WHERE (i.owned AND i.transaction_id IS NULL)
+          OR t.status IN ('approved', 'paid', 'picked_up')),
+        'waiting', COUNT(i.id) FILTER (WHERE t.status = 'pending')
+      ) AS progress
+    FROM borrow_projects p
+    LEFT JOIN borrow_project_items i ON i.project_id = p.id
+    LEFT JOIN borrow_transactions t ON t.id = i.transaction_id AND t.borrower_id = p.user_id
+    WHERE p.user_id = $1
+    GROUP BY p.id
+    ORDER BY p.created_at DESC, p.id
+    LIMIT 50`, [req.user.id]);
   res.json(rows);
 }));
 router.post('/', wrap(async(req,res)=> {

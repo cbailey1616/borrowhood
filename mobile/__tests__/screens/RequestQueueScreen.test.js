@@ -1,7 +1,7 @@
 import React from 'react';
 import { RefreshControl, StyleSheet } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { render,fireEvent,waitFor,within,act } from '@testing-library/react-native';
+import { render,fireEvent,waitFor,act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import Screen from '../../src/screens/RequestQueueScreen';
 const navigation={navigate:jest.fn(),replace:jest.fn()};
@@ -20,33 +20,32 @@ beforeEach(()=>{
  api.getRequestQueue=jest.fn().mockResolvedValue({listing:{id:'item-1',title:'Drill',isAvailable:true,status:'active'},requests:[item]});
  api.approveRental.mockResolvedValue({});
 });
-it('reviews and messages without approving, then approves from the queue',async()=>{
+async function review(screen, name = 'Alex') {
+ fireEvent.press(await screen.findByLabelText(`Review ${name}'s request`));
+}
+it('opens a single review sheet for the request and keeps messaging and profile separate from approval',async()=>{
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- await screen.findByLabelText('Neighbor rating: Great, Ranger');
- expect(screen.queryByText('Verified identity')).toBeNull();
- expect(screen.getByLabelText("View Alex's profile, verified identity")).toBeTruthy();
- expect(screen.queryByText('100 completed exchanges')).toBeNull();
+ await screen.findByText('Alex');
  expect(screen.getByText('1 waiting')).toBeTruthy();
  expect(screen.queryByText('Oldest first')).toBeNull();
  expect(screen.queryByText('#1')).toBeNull();
- expect(screen.getByText('Approve request')).toBeTruthy();
- expect(screen.getByText('Details')).toBeTruthy();
- const identity=within(screen.getByTestId('MemberSummary.identity'));
- expect(identity.getByText('Alex')).toBeTruthy();
- expect(identity.getByLabelText('Neighbor rating: Great, Ranger')).toBeTruthy();
+ expect(screen.queryByText('Approve request')).toBeNull();
+ expect(screen.queryByText('Details')).toBeNull();
+ await review(screen);
+ expect(screen.getByText('Alex’s request')).toBeTruthy();
+ expect(screen.getByText(/Verified identity · Great rating · 100 completed exchanges/)).toBeTruthy();
+ expect(screen.getByText(/Drill · Oct 1 – Oct 3/)).toBeTruthy();
  expect(screen.queryByText('Ranger')).toBeNull();
- expect(screen.queryByText('Rank')).toBeNull();
- fireEvent.press(screen.getByLabelText('Neighbor rating: Great, Ranger'));
- expect(screen.getByText('Neighbor rating')).toBeTruthy();
  expect(navigation.navigate).not.toHaveBeenCalled();
- fireEvent.press(screen.getByLabelText('Close rank explanation'));
  fireEvent.press(screen.getByLabelText("View Alex's profile, verified identity"));
  expect(navigation.navigate).toHaveBeenCalledWith('UserProfile',{id:'neighbor'});
+ await review(screen);
  fireEvent.press(screen.getByLabelText('Message Alex'));
- expect(navigation.navigate).toHaveBeenCalledWith('Chat',expect.objectContaining({recipientId:'neighbor',listingId:'item-1'}));
- fireEvent.press(screen.getByLabelText("View Alex's request"));
- expect(navigation.navigate).toHaveBeenCalledWith('TransactionDetail',{id:'request-1'});
+ expect(navigation.navigate).toHaveBeenCalledWith('Chat',expect.objectContaining({
+   recipientId:'neighbor',listingId:'item-1',threadContext:{id:'item-1',type:'listing',title:'Drill'},
+ }));
  expect(api.approveRental).not.toHaveBeenCalled();
+ await review(screen);
  fireEvent.press(screen.getByLabelText("Approve Alex's request"));
  await waitFor(()=>expect(api.approveRental).toHaveBeenCalledWith('request-1'));
  await waitFor(()=>expect(navigation.replace).toHaveBeenCalledWith('TransactionDetail',{id:'request-1'}));
@@ -54,7 +53,9 @@ it('reviews and messages without approving, then approves from the queue',async(
 it('keeps everyone visible but prevents choosing while reserved',async()=>{
  api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',availabilityStatus:'reserved'},activeTransactionId:'current',requests:[item]});
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- await screen.findByText('Alex');expect(screen.getByLabelText("Approve Alex's request")).toBeDisabled();
+ await review(screen);
+ expect(screen.getByLabelText("Approve Alex's request")).toBeDisabled();
+ fireEvent.press(screen.getByLabelText('Close Alex’s request'));
  fireEvent.press(screen.getByText('View current exchange'));
  expect(navigation.replace).toHaveBeenCalledWith('TransactionDetail',{id:'current'});
  expect(api.approveRental).not.toHaveBeenCalled();
@@ -67,20 +68,33 @@ it.each([false, undefined])('omits the verification badge and label for %s', asy
  api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',isAvailable:true,status:'active'},requests:[{...item,borrower:{...item.borrower,isVerified}}]});
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
  await screen.findByText('Alex');
+ await review(screen);
  expect(screen.queryByLabelText('Verified identity')).toBeNull();
  expect(screen.queryByText(/Not verified|Verification unavailable|Verified identity/)).toBeNull();
  expect(screen.getByLabelText("View Alex's profile")).toBeTruthy();
 });
 
+it('respects an individual approval restriction on an available listing', async () => {
+ api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',isAvailable:true,status:'active'},requests:[{...item,canChoose:false}]});
+ const screen=render(queueElement('item-1'));
+ await review(screen);
+ const approve=screen.getByTestId('Queue.approve.request-1');
+ expect(approve).toBeDisabled();
+ fireEvent.press(approve);
+ expect(api.approveRental).not.toHaveBeenCalled();
+ expect(screen.getByLabelText('Message Alex')).not.toBeDisabled();
+});
 it('declines a waiting request only after confirmation, even when reserved', async () => {
  const payload={listing:{id:'item-1',title:'Drill',availabilityStatus:'reserved'},activeTransactionId:'current',requests:[item]};
  api.getRequestQueue.mockResolvedValue(payload);
  api.declineRental.mockResolvedValue({});
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- fireEvent.press(await screen.findByLabelText("Decline Alex's request"));
+ await review(screen);
+ fireEvent.press(screen.getByLabelText("Decline Alex's request"));
  expect(api.declineRental).not.toHaveBeenCalled();
  fireEvent.press(screen.getByLabelText('Close confirmation'));
  expect(api.declineRental).not.toHaveBeenCalled();
+ await review(screen);
  fireEvent.press(screen.getByLabelText("Decline Alex's request"));
  api.getRequestQueue.mockResolvedValue({...payload,requests:[]});
  fireEvent.press(screen.getByTestId('Queue.confirmDecline'));
@@ -95,7 +109,8 @@ it('ignores repeated approval taps and advances straight to the exchange', async
  let finish;
  api.approveRental.mockImplementationOnce(() => new Promise(resolve => {finish=resolve;}));
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- const approve=await screen.findByLabelText("Approve Alex's request");
+ await review(screen);
+ const approve=screen.getByLabelText("Approve Alex's request");
  act(() => {fireEvent.press(approve);fireEvent.press(approve);});
  expect(api.approveRental).toHaveBeenCalledTimes(1);
  await act(async () => finish({}));
@@ -106,11 +121,14 @@ it('ignores repeated approval taps and advances straight to the exchange', async
 it('refreshes an approval conflict, keeps waiting requests visible and disables approval', async () => {
  api.approveRental.mockRejectedValueOnce(new Error('Already reserved'));
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- const approve=await screen.findByLabelText("Approve Alex's request");
+ await review(screen);
+ const approve=screen.getByLabelText("Approve Alex's request");
  api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',availabilityStatus:'reserved'},requests:[{...item,canChoose:false}],activeTransactionId:'other'});
  fireEvent.press(approve);
- await waitFor(() => expect(screen.getByLabelText("Approve Alex's request")).toBeDisabled());
+ await screen.findByText('View current exchange');
  expect(screen.getByText('Alex')).toBeTruthy();
+ await review(screen);
+ expect(screen.getByLabelText("Approve Alex's request")).toBeDisabled();
  expect(screen.getByLabelText("Decline Alex's request")).not.toBeDisabled();
  expect(navigation.replace).not.toHaveBeenCalled();
 });
@@ -118,7 +136,8 @@ it('refreshes an approval conflict, keeps waiting requests visible and disables 
 it('retains a successful decline when the following refresh fails', async () => {
  api.declineRental.mockResolvedValue({});
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
- fireEvent.press(await screen.findByLabelText("Decline Alex's request"));
+ await review(screen);
+ fireEvent.press(screen.getByLabelText("Decline Alex's request"));
  api.getRequestQueue.mockRejectedValueOnce(new Error('offline'));
  fireEvent.press(screen.getByTestId('Queue.confirmDecline'));
  await screen.findByText('Couldn’t refresh. Pull down to try again.');
@@ -141,15 +160,20 @@ it('keeps multiple requestors in queue order with compact actions and their mess
  await screen.findByText('2 waiting');
  expect(screen.getByText('Oldest first')).toBeTruthy();
  expect(screen.getByText('Could I collect in the morning?')).toBeTruthy();
- expect(screen.getAllByText('Approve request')).toHaveLength(2);
- expect(screen.getAllByText('Details')).toHaveLength(2);
- expect(screen.getAllByTestId('MemberSummary.identity').map(node=>within(node).queryByText('Alex') ? 'Alex' : 'Bea')).toEqual(['Alex','Bea']);
+ expect(screen.queryByText('Approve request')).toBeNull();
+ expect(screen.getAllByLabelText(/^Review /).map(node => node.props.testID)).toEqual(['Queue.review.request-1','Queue.review.request-2']);
+ await review(screen);
+ expect(screen.getByText(/Drill · .*Could I collect in the morning/s)).toBeTruthy();
+ expect(screen.getAllByText('Approve request')).toHaveLength(1);
+ expect(screen.getByTestId('Queue.approve.request-1')).toBeTruthy();
+ expect(screen.queryByTestId('Queue.approve.request-2')).toBeNull();
 });
 
 it.each(['sell','giveaway'])('does not show borrowing dates for %s requests', async listingType => {
  api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',listingType,isAvailable:true,status:'active'},requests:[item]});
  const screen=render(queueElement('item-1'));
  await screen.findByText('Alex');
+ await review(screen);
  expect(screen.queryByText(/Oct/)).toBeNull();
  expect(screen.getByText('Approve request')).toBeTruthy();
 });
@@ -157,7 +181,7 @@ it.each(['sell','giveaway'])('does not show borrowing dates for %s requests', as
 it('hides the previous item immediately when another queue is loading or unavailable', async () => {
  const next=deferred();
  const screen=render(queueElement('item-1'));
- await screen.findByText('Alex');
+ await review(screen);
  api.getRequestQueue.mockReturnValueOnce(next.promise);
  screen.rerender(queueElement('item-2'));
  expect(screen.queryByText('Drill')).toBeNull();
@@ -168,7 +192,8 @@ it('hides the previous item immediately when another queue is loading or unavail
  expect(screen.queryByText('Alex')).toBeNull();
  api.getRequestQueue.mockResolvedValueOnce(anotherQueue);
  fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
- fireEvent.press(await screen.findByLabelText('Message Bea'));
+ await review(screen, 'Bea');
+ fireEvent.press(screen.getByLabelText('Message Bea'));
  expect(navigation.navigate).toHaveBeenCalledWith('Chat',expect.objectContaining({recipientId:'neighbor-2',listingId:'item-2',listing:anotherQueue.listing}));
 });
 
@@ -183,6 +208,7 @@ it.each(['resolve','reject'])('ignores an old queue load that later %ss after sw
  expect(screen.getByText('Ladder')).toBeTruthy();
  expect(screen.queryByText('Alex')).toBeNull();
  expect(screen.queryByRole('alert')).toBeNull();
+ await review(screen, 'Bea');
  expect(screen.getByLabelText("Approve Bea's request")).not.toBeDisabled();
 });
 
@@ -212,6 +238,7 @@ it('ignores a blurred focus session even after returning to the same queue', asy
  await screen.findByText('Bea');
  await act(async()=>old.reject(new Error('old focus failed')));
  expect(screen.queryByRole('alert')).toBeNull();
+ await review(screen, 'Bea');
  expect(screen.getByLabelText("Approve Bea's request")).not.toBeDisabled();
 });
 
@@ -219,12 +246,14 @@ it.each(['resolve','reject'])('does not change another queue when an earlier dec
  const old=deferred();
  api.approveRental.mockReturnValueOnce(old.promise);
  const screen=render(queueElement('item-1'));
- fireEvent.press(await screen.findByLabelText("Approve Alex's request"));
+ await review(screen);
+ fireEvent.press(screen.getByLabelText("Approve Alex's request"));
  api.getRequestQueue.mockResolvedValueOnce(anotherQueue);
  screen.rerender(queueElement('item-2'));
  await screen.findByText('Bea');
  await act(async()=>old[outcome](outcome==='resolve' ? {} : new Error('old approval failed')));
  expect(screen.getByText('Ladder')).toBeTruthy();
+ await review(screen, 'Bea');
  expect(screen.getByLabelText("Approve Bea's request")).not.toBeDisabled();
  expect(api.getRequestQueue.mock.calls).toEqual([['item-1'],['item-2']]);
  expect(navigation.replace).not.toHaveBeenCalled();
@@ -232,18 +261,31 @@ it.each(['resolve','reject'])('does not change another queue when an earlier dec
  expect(mockShowError).not.toHaveBeenCalled();
 });
 
-it.each([[320,1,'column'],[390,2,'column'],[834,2,'row'],[1024,1,'row']])('keeps queue actions usable at width %s and text scale %s',async(width,fontScale,direction)=>{
+it('removes a stale review when its request disappears on refresh', async () => {
+ const screen=render(queueElement('item-1'));
+ await review(screen);
+ expect(screen.getByTestId('Queue.approve.request-1')).toBeTruthy();
+ api.getRequestQueue.mockResolvedValueOnce({listing:{id:'item-1',title:'Drill',isAvailable:true,status:'active'},requests:[]});
+ act(()=>screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+ await screen.findByText('No requests waiting.');
+ expect(screen.queryByTestId('Queue.approve.request-1')).toBeNull();
+ expect(api.approveRental).not.toHaveBeenCalled();
+});
+
+it.each([[320,1],[390,2],[834,2],[1024,1]])('keeps queue actions usable at width %s and text scale %s',async(width,fontScale)=>{
  mockWidth=width;mockFontScale=fontScale;
  const name='Alexandra Montgomery-Wellington';
  api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Extra-long extension ladder',isAvailable:true,status:'active'},requests:[{...item,borrower:{...item.borrower,firstName:name}}]});
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
  await screen.findByText(name);
- expect(StyleSheet.flatten(screen.getByTestId('Queue.actions.request-1').props.style).flexDirection).toBe(direction);
- for(const label of [`Message ${name}`,`View ${name}'s request`,`Decline ${name}'s request`]) {
+ expect(StyleSheet.flatten(screen.getByTestId('Queue.review.request-1').props.style).minHeight).toBeGreaterThanOrEqual(44);
+ await review(screen,name);
+ for(const label of [`Message ${name}`,`Approve ${name}'s request`,`Decline ${name}'s request`]) {
    const button=screen.getByRole('button',{name:label});
    expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44);
    expect(button).not.toBeDisabled();
  }
- fireEvent.press(screen.getByLabelText(`View ${name}'s request`));
- expect(navigation.navigate).toHaveBeenCalledWith('TransactionDetail',{id:item.id});
+ fireEvent.press(screen.getByLabelText(`Close ${name}’s request`));
+ expect(navigation.navigate).not.toHaveBeenCalled();
+ expect(api.approveRental).not.toHaveBeenCalled();
 });

@@ -7,9 +7,10 @@ import RequestTypeIcon from '../components/RequestTypeIcon';
 import { activeLendingExchange, listingSharingDetails, lendingDetails } from '../utils/ownerListingSummary';
 import { randomUUID } from 'expo-crypto';
 import { listingAvailability } from '../utils/listingAvailability';
-import { isTransferListing } from '../utils/directFee';
-import { exchangeIsActive, exchangeStatus, isBorrower } from '../utils/homeAction';
-import { trackedExchanges } from '../utils/exchangeTracking';
+import { directFeeLabel, isTransferListing } from '../utils/directFee';
+import { isBorrower } from '../utils/homeAction';
+import { formatCalendarDate } from '../utils/calendarDate';
+import { trackedExchanges, exchangeRows } from '../utils/exchangeTracking';
 import ExchangeOverviewLink from '../components/ExchangeOverviewLink';
 import { useState, useEffect, useCallback, useRef, useContext } from 'react';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
@@ -17,7 +18,8 @@ import {
   View,
   Text,
   StyleSheet,
-  } from 'react-native';
+  ScrollView,
+} from 'react-native';
 import ShimmerImage from '../components/ShimmerImage';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import LayeredCard from '../components/LayeredCard';
@@ -29,7 +31,6 @@ import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
 import SegmentedControl from '../components/SegmentedControl';
 import SavedScreen from './SavedScreen';
-import WoodlandBackdrop from '../components/WoodlandBackdrop';
 import WoodlandHeader from '../components/WoodlandHeader';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import ActionSheet from '../components/ActionSheet';
@@ -39,13 +40,14 @@ import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
-const shortDate = value => {
-  if (!value) return '';
-  const date = new Date(`${value.slice(0, 10)}T12:00:00`);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const REQUEST_SECTIONS = ['needs-you', 'pickup', 'waiting', 'in-use'];
+const shortDate = value => formatCalendarDate(value, { month: 'short', day: 'numeric' });
+const requestTiming = item => {
+  if (isTransferListing(item)) return directFeeLabel(item);
+  const pickedUp = item.status === 'picked_up' && item.actualPickupAt && shortDate(new Date(item.actualPickupAt));
+  if (pickedUp) return `Picked up ${pickedUp}`;
+  return [shortDate(item.startDate), shortDate(item.endDate)].filter(Boolean).join(' – ');
 };
-const requestDateRange = item => isTransferListing(item) ? ''
-  : [shortDate(item.startDate), shortDate(item.endDate)].filter(Boolean).join(' – ');
 
 function SwipeDeleteAction({ translation, onDelete, reduceMotion }) {
   const reveal = useAnimatedStyle(() => ({
@@ -101,8 +103,11 @@ export default function MyItemsScreen({ navigation }) {
     }
     const exchangeData = exchangeRequest.current.promise.then(rows => {
       if (currentFetch === fetchId.current) {
-        const count = Array.isArray(rows) ? trackedExchanges(rows, user?.id).length : undefined;
-        setExchangeSummary({ userId: user?.id, count });
+        const tracked = Array.isArray(rows) ? trackedExchanges(rows, user?.id) : null;
+        setExchangeSummary({ userId: user?.id, count: tracked?.length });
+        if (activeTab === 2 && tracked) {
+          setSentRequests(tracked.filter(({ transaction }) => isBorrower(transaction, user?.id)));
+        }
       }
       return rows;
     });
@@ -126,11 +131,7 @@ export default function MyItemsScreen({ navigation }) {
       } else {
         const data = await exchangeData;
         if (currentFetch !== fetchId.current) return;
-        if (!data) {
-          setLoadError('Couldn’t load your requests.');
-          return;
-        }
-        setSentRequests(data.filter(item => isBorrower(item, user?.id) && exchangeIsActive(item)));
+        if (!Array.isArray(data)) setLoadError('Couldn’t load your requests.');
       }
     } catch (error) {
       if (currentFetch === fetchId.current) setLoadError(activeTab === 0
@@ -377,37 +378,47 @@ export default function MyItemsScreen({ navigation }) {
     </View>
   );
 
-  const renderSentRequest = item => {
-    const status = item.status === 'pending' ? 'Being reviewed' : exchangeStatus(item, user?.id);
-    const dates = requestDateRange(item);
+  const renderSentRequest = row => {
+    if (row.type === 'section') return (
+      <Text accessibilityRole="header" style={styles.requestSection}>
+        {row.key === 'in-use' ? 'Borrowing' : row.title}
+      </Text>
+    );
+
+    const { transaction, title, destination, due } = row;
+    const { listing, lender } = transaction;
+    const pickup = row.section === 'pickup' && !transaction.actualPickupAt && !transaction.hasDispute && !transaction.contactUnavailable;
+    const status = pickup ? `Arrange pickup with ${lender?.firstName || 'your neighbor'}`
+      : due && !due.soon && lender?.firstName ? `Return to ${lender.firstName} by ${shortDate(transaction.endDate)}`
+      : due?.label || row.status;
+    const showPerson = lender?.firstName && !pickup && (row.section === 'in-use' && !due || due?.soon || transaction.status === 'disputed');
+    const detail = [showPerson && row.person, requestTiming(transaction)].filter(Boolean).join(' · ');
+
     return (
-      <LayeredCard style={styles.cardDepth}>
-        <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-          style={styles.sentRequestCard} scaleDown={item.listing.photoUrl ? 0.97 : 1}
-          accessibilityLabel={`${item.listing.title}, ${status}`}
-          onPress={() => navigation.navigate('TransactionDetail', { id: item.id })}
-          haptic={null}
-        >
-          {item.listing.photoUrl ? (
-            <ShimmerImage source={{ uri: item.listing.photoUrl }} placeholderIcon={listingIcon(item)} category={item.listing.category} title={item.listing.title} style={styles.sentRequestImage} />
-          ) : (
-            <ItemPhotoPlaceholder category={item.listing.category} title={item.listing.title} style={styles.sentRequestImage} />
-          )}
-          <View style={styles.sentRequestInfo}>
-            <Text style={styles.cardTitle} numberOfLines={2}>{item.listing.title}</Text>
-            <View style={styles.sentRequestStatus}>
-              <Text maxFontSizeMultiplier={1.4} style={styles.sentRequestStatusText}>{status}</Text>
-            </View>
-            {!!item.lender?.firstName && <Text style={styles.sentRequestMeta} numberOfLines={1}>From {item.lender.firstName}</Text>}
-            {!!dates && <Text style={styles.sentRequestMeta}>{dates}</Text>}
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-        </HapticPressable>
-      </LayeredCard>
+      <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.sentRequestCard}
+        scaleDown={listing?.photoUrl ? 0.97 : 1}
+        accessibilityRole="button" accessibilityLabel={[title, status, detail].filter(Boolean).join(', ')}
+        onPress={() => navigation.navigate(destination.name, destination.params)}
+        haptic={null}
+      >
+        {listing?.photoUrl ? (
+          <ShimmerImage source={{ uri: listing.photoUrl }} placeholderIcon={listingIcon(transaction)} category={listing.category} title={title} style={styles.sentRequestImage} />
+        ) : (
+          <ItemPhotoPlaceholder category={listing?.category} title={title} style={styles.sentRequestImage} />
+        )}
+        <View style={styles.sentRequestInfo}>
+          <Text style={styles.cardTitle} numberOfLines={2}>{title}</Text>
+          <Text style={[styles.sentRequestStatusText, due?.overdue && styles.overdueText]}>{status}</Text>
+          {!!detail && <Text style={styles.sentRequestMeta}>{detail}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+      </HapticPressable>
     );
   };
 
-  const visibleItems = activeTab === 0 ? listings : activeTab === 1 ? requests : sentRequests;
+  // Keep tablet grids evenly sized. The status on each row stands on its own there.
+  const visibleItems = activeTab === 0 ? listings : activeTab === 1 ? requests
+    : columns === 1 ? exchangeRows(sentRequests, REQUEST_SECTIONS) : sentRequests;
   const browseItems = () => navigation.navigate('Feed', { browseItems: randomUUID() });
   const emptyState = activeTab === 0
     ? { title: 'Your listings start here', subtitle: 'List an item and choose who can see it.', action: 'Add an item', route: 'CreateListing' }
@@ -431,23 +442,25 @@ export default function MyItemsScreen({ navigation }) {
 
   return (
     <View testID="MyItems.page" style={styles.container}>
-      {activeTab!==3 && !isLoading && !loadError && visibleItems.length === 0 && <WoodlandBackdrop fullScreen />}
-      <WoodlandHeader title="My items" titleStyle={{ flexShrink: 1 }} rightElement={activeTab < 2 &&
+      <WoodlandHeader title="My items" artwork={false} backgroundColor={COLORS.surface} style={styles.header}
+        titleRowStyle={styles.headerTitleRow} rightElement={activeTab < 2 &&
         <HapticPressable pressedBackgroundColor={COLORS.cardHover} accessibilityRole="button" accessibilityLabel={activeTab === 0 ? 'Add an item' : 'Post in Wanted'}
           onPress={() => navigation.navigate(activeTab === 0 ? 'CreateListing' : 'CreateRequest')} style={styles.compactAdd}>
           <Ionicons name='add' size={20} color={COLORS.surface} />
           <Text style={styles.headerButtonText}>Add</Text>
         </HapticPressable>
       }>
-        <SegmentedControl
-          testID="MyItems.segment"
-          variant="underline"
-          segments={['Items', 'Wanted', 'Requests', {label:'Saved',icon:'heart',color:COLORS.savedOutline,fillColor:COLORS.saved}]}
-          selectedIndex={activeTab}
-          onIndexChange={setActiveTab}
-          style={styles.segmented}
-        />
-
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}
+          style={styles.tabScroll} contentContainerStyle={styles.tabContent}>
+          <SegmentedControl
+            testID="MyItems.segment"
+            variant="underline"
+            fitContent
+            segments={['Items', 'Wanted posts', 'Requests sent', { label: 'Saved', icon: 'heart', color: COLORS.savedOutline, fillColor: COLORS.saved }]}
+            selectedIndex={activeTab}
+            onIndexChange={setActiveTab}
+          />
+        </ScrollView>
       </WoodlandHeader>
 
       {activeTab===3?<SavedScreen navigation={navigation} embedded/>:<>
@@ -467,7 +480,7 @@ export default function MyItemsScreen({ navigation }) {
         refreshing={isRefreshing}
         onRefresh={onRefresh}
         ListEmptyComponent={emptyContent}
-        ListHeaderComponent={<ExchangeOverviewLink testID="MyItems.exchanges"
+        ListHeaderComponent={<ExchangeOverviewLink flat testID="MyItems.exchanges"
           count={exchangeSummary?.userId === user?.id ? exchangeSummary?.count : undefined} onPress={() => navigation.navigate('Exchanges')} />}
       />
       </>}
@@ -493,16 +506,17 @@ export default function MyItemsScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
-  segmented: {
-    marginTop: SPACING.sm,
-  },
+  header: { paddingHorizontal: SPACING.lg, paddingBottom: 0 },
+  headerTitleRow: { marginBottom: SPACING.xs },
+  tabScroll: { flexGrow: 0, flexShrink: 0 },
+  tabContent: { flexGrow: 1 },
   listContent: {
     padding: SPACING.lg,
     paddingBottom: 100,
   },
-  compactAdd: { minHeight: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.primary },
+  compactAdd: { minHeight: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: RADIUS.md, backgroundColor: COLORS.primary },
   requestReview: { marginHorizontal: SPACING.sm, marginBottom: SPACING.sm, padding: SPACING.md, minHeight: 48, borderRadius: RADIUS.md, backgroundColor: COLORS.primaryMuted, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   requestReviewText: { ...TYPOGRAPHY.subheadline, flex: 1, color: COLORS.primary },
   headerButton: {
@@ -522,7 +536,6 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.headline,
     color: COLORS.background,
   },
-  cardDepth: { marginBottom: SPACING.xl },
   swipeRow: { marginBottom: SPACING.xl },
   swipeContainer: { borderRadius: RADIUS.lg, overflow: 'hidden' },
   cardImageWide: { width: 104, height: 104 },
@@ -747,17 +760,21 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     ...TYPOGRAPHY.headline,
   },
+  requestSection: {
+    ...TYPOGRAPHY.subheadline, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text,
+    marginTop: SPACING.lg,
+  },
   sentRequestCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.separator,
+    paddingVertical: SPACING.lg,
     gap: SPACING.md,
   },
   sentRequestImage: {
-    width: 64,
-    height: 64,
+    width: 72,
+    height: 72,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surfaceElevated,
   },
@@ -770,16 +787,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.footnote,
     color: COLORS.textSecondary,
   },
-  sentRequestStatus: {
-    alignSelf: 'flex-start',
-    backgroundColor: COLORS.primaryMuted,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: RADIUS.xs,
-  },
-  sentRequestStatusText: { ...TYPOGRAPHY.label,
-    color: COLORS.primary,
-  },
+  sentRequestStatusText: { ...TYPOGRAPHY.bodySmall, color: COLORS.primary },
   deleteAction: {
     backgroundColor: COLORS.danger,
     justifyContent: 'center',

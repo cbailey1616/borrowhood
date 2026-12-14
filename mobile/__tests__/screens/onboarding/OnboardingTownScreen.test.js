@@ -45,8 +45,9 @@ describe('town setup', () => {
     expect(screen.getByLabelText('Your first name').props.value).toBe('Chris');
   });
   it('does not request device location without a tap', () => {
-    const { getByText } = render(<Screen navigation={navigation} />);
-    expect(getByText('See what’s being shared near you.')).toBeTruthy();
+    const screen = render(<Screen navigation={navigation} />);
+    expect(screen.getByRole('header', { name: 'Where do you live?' })).toBeTruthy();
+    expect(screen.getByRole('progressbar').props.accessibilityValue.text).toBe('Step 1 of 2');
     expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   });
   it('requires town and state and does not finish an empty form', () => {
@@ -93,7 +94,7 @@ describe('town setup', () => {
     Location.requestForegroundPermissionsAsync.mockResolvedValueOnce({ status: 'denied' });
     const screen = render(<Screen navigation={navigation} />);
     fireEvent.press(screen.getByText('Use my current location'));
-    await screen.findByText('Enter your town below to continue without location access.');
+    await screen.findByText('Enter your town and state manually to continue without location access.');
     fireEvent.changeText(screen.getByLabelText('Town or city'), 'Upton');
     chooseState(screen);
     fireEvent.press(screen.getByText('Continue'));

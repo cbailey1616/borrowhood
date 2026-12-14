@@ -8,6 +8,9 @@ import ShimmerImage from '../components/ShimmerImage';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import { inboxActivity } from '../utils/inboxActivity';
 import { publicReplyRoute, messagePresentation } from '../utils/conversationContext';
+import { communityMessageContent } from '../utils/communityChatPhoto';
+import { discussionInitials } from '../utils/discussionThread';
+import { formatChatDay, formatChatTime } from '../utils/chatPresentation';
 import { notificationDestination } from '../utils/notificationDestination';
 import { readActivity } from '../utils/requestActivity';
 import VerifiedBadge from '../components/VerifiedBadge';
@@ -26,26 +29,38 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
-import LayeredCard from '../components/LayeredCard';
 import SegmentedControl from '../components/SegmentedControl';
-import WoodlandBackdrop from '../components/WoodlandBackdrop';
 import WoodlandHeader from '../components/WoodlandHeader';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import ExchangeOverviewLink from '../components/ExchangeOverviewLink';
 import ActionButton from '../components/ActionButton';
 import ActionSheet from '../components/ActionSheet';
 import { SkeletonListItem } from '../components/SkeletonLoader';
-import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
-
-
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
 const PAGE_SIZE = 50;
 const HIDDEN_ACTIVITY_TYPES = new Set(['item_match', 'new_message', 'new_rating', 'rating_received', 'referral_reward', 'subscription_expired', 'verification_expiring']);
 const visibleActivity = item => !HIDDEN_ACTIVITY_TYPES.has(item.type);
+
+// A DM may cover several listings. Only show the subject attached to this message.
+function conversationPreview(item) {
+  if (typeof item.lastMessage !== 'string' || !item.lastMessage) return 'No messages yet';
+  if (item.kind === 'community') {
+    const { text, photoUrl } = communityMessageContent(item.lastMessage);
+    return [photoUrl && 'Photo', text].filter(Boolean).join(' · ');
+  }
+  const { context, text } = messagePresentation(item.lastMessage);
+  return [context?.title, text].filter(Boolean).join(' · ');
+}
+
+function conversationTime(value) {
+  if (!value) return '';
+  const day = formatChatDay(value);
+  return day === 'Today' ? formatChatTime(value) : day;
+}
 
 export default function InboxScreen({ navigation, route, onRead }) {
   const { width, fontScale } = useContentDimensions();
@@ -282,81 +297,82 @@ export default function InboxScreen({ navigation, route, onRead }) {
     }
   };
 
-  const renderNotification = ({ item, index }) => (
-    <LayeredCard style={styles.cardDepth}>
-      <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-        style={[styles.card, !item.isRead && styles.cardUnread]}
-        onPress={() => handleNotificationPress(item)}
-        accessibilityRole="button"
-        accessibilityLabel={item.exchange ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
-        haptic={null}
-      >
-        <View style={styles.iconContainer}>
-          {item.exchange ? (
-            <ShimmerImage source={item.exchange.listing?.photoUrl ? { uri: item.exchange.listing.photoUrl } : null}
-              placeholderIcon={listingIcon(item.exchange)}
-              category={item.exchange.listing?.category} title={item.exchange.listing?.title}
-              style={styles.notifAvatar} />
-          ) : item.fromUser?.profilePhotoUrl ? (
-            <Image
-              source={{ uri: item.fromUser.profilePhotoUrl }}
-              style={styles.notifAvatar}
-            />
-          ) : (
-            <NotificationIcon notification={item} size={22} />
-          )}
+  const renderNotification = ({ item }) => (
+    <HapticPressable pressedBackgroundColor={COLORS.cardHover}
+      style={styles.row}
+      onPress={() => handleNotificationPress(item)}
+      accessibilityRole="button"
+      accessibilityLabel={item.exchange ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
+      haptic={null}
+    >
+      <View style={styles.iconContainer}>
+        {item.exchange ? (
+          <ShimmerImage source={item.exchange.listing?.photoUrl ? { uri: item.exchange.listing.photoUrl } : null}
+            placeholderIcon={listingIcon(item.exchange)}
+            category={item.exchange.listing?.category} title={item.exchange.listing?.title}
+            style={styles.notifAvatar} />
+        ) : item.fromUser?.profilePhotoUrl ? (
+          <Image
+            source={{ uri: item.fromUser.profilePhotoUrl }}
+            style={styles.notifAvatar}
+          />
+        ) : (
+          <NotificationIcon notification={item} size={22} />
+        )}
+      </View>
+      <View style={styles.content}>
+        <View style={styles.rowHeader}>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.activityTitle, !item.isRead && styles.nameUnread]} numberOfLines={2}>
+            {item.title}
+          </Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.time}>{getTimeAgo(item.createdAt)}</Text>
+          {!item.isRead && <View style={styles.unreadDot} />}
         </View>
-        <View style={styles.cardContent}>
-          <View style={styles.cardHeader}>
-            <Text maxFontSizeMultiplier={1.4} style={[styles.name, !item.isRead && styles.nameUnread]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <Text maxFontSizeMultiplier={1.4} style={styles.time}>{getTimeAgo(item.createdAt)}</Text>
-          </View>
-          <Text style={[styles.lastMessage, item.queueListingId && { fontFamily: 'DMSans_400Regular',color:COLORS.primary,fontWeight:'400'}]} numberOfLines={3}>{item.body}</Text>
-          {!!publicReplyRoute(item) && <Text style={styles.listingText}>Comment on a post</Text>}
-        </View>
-        {!item.isRead && <View style={styles.unreadDot} />}
-        <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-      </HapticPressable>
-    </LayeredCard>
+        <Text style={[styles.lastMessage, item.queueListingId && styles.queueDescription]} numberOfLines={3}>{item.body}</Text>
+        {!!publicReplyRoute(item) && <Text style={styles.listingText}>Comment on a post</Text>}
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+    </HapticPressable>
   );
 
-  const renderConversation = ({ item, index }) => (
-    <LayeredCard style={styles.cardDepth}>
-      <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-        style={styles.card}
-        onPress={() => item.kind === 'community' ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name }) : nav.navigate('Chat', { conversationId: item.id })}
-        haptic={null}
+  const renderConversation = ({ item }) => {
+    const community = item.kind === 'community';
+    const name = community ? item.name || 'Your neighborhood'
+      : [item.otherUser?.firstName, item.otherUser?.lastName].filter(Boolean).join(' ') || 'Neighbor';
+    const unread = item.unreadCount > 0;
+    const verified = !community && item.otherUser?.isVerified === true;
+    const preview = conversationPreview(item);
+    const time = conversationTime(item.lastMessageAt);
+    return (
+      <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.row}
+        accessibilityRole="button"
+        accessibilityLabel={[unread && 'Unread', name, verified && 'Verified identity', preview, time].filter(Boolean).join('. ')}
+        onPress={() => community
+          ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name })
+          : nav.navigate('Chat', { conversationId: item.id })}
       >
-        <View style={styles.avatarContainer}>
-          <ShimmerImage placeholderIcon={item.kind === 'community' ? 'people' : 'person'}
-            source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }}
-            style={styles.avatar}
-          />
-
-        </View>
-        <View style={styles.cardContent}>
-          <View style={styles.cardHeader}>
-            <View style={{flex:1,minWidth:0,flexDirection:'row',alignItems:'center',gap:5}}>
-              <Text maxFontSizeMultiplier={1.4} style={[styles.name, {flex:undefined,flexShrink:1}, item.unreadCount > 0 && styles.nameUnread]} numberOfLines={1}>
-                {item.kind === 'community' ? item.name : [item.otherUser?.firstName, item.otherUser?.lastName].filter(Boolean).join(' ')}
-              </Text>
-              {item.otherUser?.isVerified === true && <VerifiedBadge size={16} />}
+        <ShimmerImage placeholderIcon="person" source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }}
+          style={styles.avatar}
+          placeholder={<View style={[styles.avatar, community && styles.groupAvatar]}>
+            <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{discussionInitials({ displayName: name })}</Text>
+          </View>}
+        />
+        <View style={styles.content}>
+          <View style={styles.rowHeader}>
+            <View style={styles.identity}>
+              <Text maxFontSizeMultiplier={1.4} style={[styles.name, unread && styles.nameUnread]} numberOfLines={1}>{name}</Text>
+              {verified && <VerifiedBadge size={16} />}
             </View>
-            <Text maxFontSizeMultiplier={1.4} style={styles.time}>{getTimeAgo(item.lastMessageAt)}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.time}>{time}</Text>
+            {unread && <View style={styles.unreadDot} />}
           </View>
-          <Text
-            style={[styles.lastMessage, item.unreadCount > 0 && styles.lastMessageUnread]}
-            numberOfLines={1}
-          >
-            {messagePresentation(item.lastMessage).text || (item.lastMessage ? 'Shared a post' : 'No messages yet')}
+          <Text style={[styles.lastMessage, unread && styles.lastMessageUnread]} numberOfLines={fontScale > 1.2 ? 2 : 1}>
+            {preview}
           </Text>
         </View>
-        {item.unreadCount > 0 && <View style={styles.unreadDot} accessibilityLabel="Unread conversation" />}
       </HapticPressable>
-    </LayeredCard>
-  );
+    );
+  };
 
   const renderRetry = message => (
     <View style={styles.retryNotice} accessibilityLiveRegion="polite">
@@ -369,8 +385,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
 
   return (
     <View style={styles.container}>
-      {!isLoading && (activeTab === 1 ? (unreadOnly ? notifications.filter(item => !item.isRead) : notifications) : (unreadOnly ? conversations.filter(item => item.unreadCount > 0) : conversations)).length === 0 && <WoodlandBackdrop fullScreen />}
-      <WoodlandHeader title="Inbox" rightElement={
+      <WoodlandHeader title="Inbox" artwork={false} style={styles.header} titleRowStyle={styles.titleRow} rightElement={
         <View style={styles.headerActions}>
           {unreadOnly && <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.activeFilter}
             accessibilityLabel="Show all inbox items" onPress={() => selectUnreadOnly(false)}>
@@ -415,7 +430,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
           columnWrapperStyle={columns > 1 ? { gap: SPACING.lg, alignItems: 'flex-start' } : undefined}
           renderItem={renderCell(renderNotification)}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.listContent, { paddingBottom: tabBarHeight + SPACING.lg }]}
+          contentContainerStyle={[styles.listContent, { paddingTop: SPACING.lg, paddingBottom: tabBarHeight + SPACING.lg }]}
           refreshing={isRefreshing}
           onRefresh={onRefresh}
           ListHeaderComponent={
@@ -444,7 +459,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <HeroIcon icon="notifications" size={80} />
-              <Text style={styles.emptyTitle}>{loadError.activity ? 'Activity is unavailable' : unreadOnly ? 'No unread activity' : 'All caught up!'}</Text>
+              <Text style={styles.emptyTitle}>{loadError.activity ? 'Activity is unavailable' : unreadOnly ? 'No unread activity' : 'No activity yet'}</Text>
               {unreadOnly && !loadError.activity ? (
                 <ActionButton label="Show all" onPress={() => selectUnreadOnly(false)} style={styles.showAllButton} />
               ) : <Text style={styles.emptySubtitle}>
@@ -498,8 +513,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
+  header: { backgroundColor: COLORS.surface, paddingBottom: 0, paddingHorizontal: SPACING.lg },
+  titleRow: { marginBottom: SPACING.xs },
   skeletonContainer: {
     padding: SPACING.lg,
   },
@@ -509,7 +526,6 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   optionsButton: {
     width: 44, height: 44, borderRadius: RADIUS.full,
-    borderWidth: 1, borderColor: COLORS.borderGreenStrong, backgroundColor: COLORS.surface,
     alignItems: 'center', justifyContent: 'center',
   },
   activeFilter: {
@@ -527,93 +543,49 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
   },
   listContent: {
-    padding: SPACING.lg,
-    paddingBottom: 100,
+    paddingHorizontal: SPACING.lg,
     flexGrow: 1,
   },
-  cardDepth: { marginBottom: SPACING.md },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    gap: SPACING.md,
-  },
-  cardUnread: {
-    backgroundColor: COLORS.requestSurface,
-  },
-  avatarContainer: {
-    position: 'relative',
-  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
   avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  iconContainer: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: COLORS.primaryMuted,
   },
+  groupAvatar: { backgroundColor: COLORS.infoMuted },
+  initials: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primaryDark },
+  iconContainer: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   notifAvatar: {
     width: 44,
     height: 44,
     borderRadius: 14,
   },
-  unreadBadge: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    minWidth: 20,
-    height: 20,
-    alignItems: 'center',
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.primary },
+  content: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 82,
+    paddingVertical: SPACING.lg,
     justifyContent: 'center',
-    paddingHorizontal: 4,
-    borderWidth: 2,
-    borderColor: COLORS.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
   },
-  unreadBadgeText: { fontFamily: 'DMSans_500Medium',
-    color: COLORS.white,
-    fontSize: TYPOGRAPHY.caption2.fontSize,
-    fontWeight: '500',
-  },
-  unreadDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.primary,
-  },
-  cardContent: {
-    flex: 1,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  name: { ...TYPOGRAPHY.buttonSmall,
-    color: COLORS.text,
-    flex: 1,
-  },
-  nameUnread: {
-    fontFamily: 'DMSans_500Medium',
-    fontWeight: '500',
-  },
-  time: {
-    ...TYPOGRAPHY.caption1,
-    color: COLORS.textMuted,
-  },
+  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  identity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
+  activityTitle: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text, flex: 1 },
+  queueDescription: { color: COLORS.primary },
+  name: { ...TYPOGRAPHY.button, flexShrink: 1, color: COLORS.text },
+  nameUnread: { fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.primaryDark },
+  time: { ...TYPOGRAPHY.caption1, color: COLORS.textMuted },
   listingText: {
     ...TYPOGRAPHY.caption1,
     color: COLORS.textMuted,
   },
   lastMessage: {
-    ...TYPOGRAPHY.footnote,
+    ...TYPOGRAPHY.bodySmall,
     color: COLORS.textSecondary,
     marginTop: SPACING.xs,
   },
@@ -622,10 +594,8 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontWeight: '500',
   },
-  emptyContainer: { ...CARD_SURFACE,
+  emptyContainer: {
     flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
     margin: SPACING.lg,
     alignItems: 'center',
     justifyContent: 'center',

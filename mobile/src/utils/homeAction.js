@@ -25,17 +25,19 @@ const returnTiming = (transaction, now) => {
     priority: due < today ? 0 : 2, time: due * 86400000 };
 };
 
-export function exchangeHomeAction(transaction, userId, now = new Date()) {
+export function exchangeHomeAction(transaction, userId, now = new Date(), { homeReminder = false } = {}) {
   const title = transaction.listing?.title || 'your item';
   const borrower = isBorrower(transaction, userId);
   const lender = isLender(transaction, userId);
   if ((!borrower && !lender) || transaction.hasDispute || transaction.status === 'disputed') return null;
   const base = { id: transaction.id, icon: listingIcon(transaction), destination: { name: 'TransactionDetail', params: { id: transaction.id } }, time: time(transaction.createdAt) };
   if (lender && transaction.pickupReview?.needed && ['approved', 'paid'].includes(transaction.status) && !transaction.actualPickupAt) {
-    return { ...base, title: `Was ${title} picked up?`, label: 'Review pickup', priority: 1 };
+    return { ...base, title: homeReminder ? title : `Was ${title} picked up?`, label: 'Review pickup', priority: 1 };
   }
   if (lender && (transaction.status === 'return_pending' || transaction.status === 'returned' && transaction.paymentStatus === 'authorized')) {
-    return { ...base, title: `Was ${title} returned?`, label: 'Confirm return', priority: 1 };
+    const name = transaction.borrower?.firstName;
+    return { ...base, title: homeReminder ? title : `Was ${title} returned?`,
+      label: homeReminder && name ? `Confirm return from ${name}` : 'Confirm return', priority: 1 };
   }
   if (borrower && transaction.status === 'picked_up') {
     const timing = returnTiming(transaction, now);
@@ -49,13 +51,16 @@ export function exchangeHomeAction(transaction, userId, now = new Date()) {
       destination: listingId ? { name: 'RequestQueue', params: { listingId } } : base.destination };
   }
   if ((borrower || lender) && ['approved', 'paid'].includes(transaction.status) && !transaction.actualPickupAt) {
-    return { ...base, title: `${title} ready for pickup`, label: 'View pickup', priority: 4 };
+    const name = (borrower ? transaction.lender : transaction.borrower)?.firstName;
+    return homeReminder
+      ? { ...base, title, label: name && !transaction.contactUnavailable ? `Arrange pickup with ${name}` : 'View pickup details', priority: 4 }
+      : { ...base, title: `${title} ready for pickup`, label: 'View pickup', priority: 4 };
   }
   return null;
 }
 
 export function nextHomeAction(transactions = [], disputes = [], userId, now = new Date()) {
-  const actions = groupPendingExchanges(transactions, userId).map(t => exchangeHomeAction(t, userId, now)).filter(Boolean);
+  const actions = groupPendingExchanges(transactions, userId).map(t => exchangeHomeAction(t, userId, now, { homeReminder: true })).filter(Boolean);
   for (const dispute of disputes) {
     const needsResponse = dispute.status === 'awaitingResponse' && !dispute.hasResponse && dispute.respondent?.id === userId;
     const needsCounterReview = dispute.status === 'counterPending' && dispute.claimant?.id === userId;

@@ -85,15 +85,19 @@ describe('BlurTabBar', () => {
     expect(screen.getByTestId('TabBar.Activity.badge')).toBeTruthy();
   });
 
-  it.each([0,1])('keeps the original honey Ideas bulb with tab %i active',activeIndex=>{
+  it.each([0,1])('reserves the honey Ideas illustration for the selected tab, active index %i',activeIndex=>{
     const Bar=require('../../../src/components/BlurTabBar').default;
     const screen=render(<Bar {...createTabBarProps(activeIndex)}/>);
     expect(screen.getByLabelText('Ideas')).toBeTruthy();
     const source=screen.getByTestId('TabBar.Ideas.icon').props.source;
     const svg=decodeURIComponent((Array.isArray(source)?source[0]:source).uri);
-    expect(svg).toContain(COLORS.artwork.wood38);
-    expect(svg).toContain('fill-opacity="1"');
-    expect(StyleSheet.flatten(screen.getByTestId('TabBar.Ideas.icon').props.style).opacity).toBe(activeIndex === 1 ? 1 : 0.78);
+    if (activeIndex === 1) {
+      expect(svg).toContain(COLORS.artwork.wood38);
+      expect(svg).toContain('fill-opacity="1"');
+    } else {
+      expect(svg).toContain(COLORS.textSecondary);
+      expect(svg).not.toContain(COLORS.artwork.wood38);
+    }
   });
 
   it('shows badge count on Inbox tab', () => {

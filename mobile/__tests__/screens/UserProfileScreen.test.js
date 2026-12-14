@@ -26,6 +26,26 @@ describe('UserProfileScreen', () => {
     await findByLabelText('Verified identity');
     expect(queryByText('Verified identity')).toBeNull();
   });
+  it('explains the verification marker and uses the public name for photo initials', async () => {
+    api.getUser.mockResolvedValue({ ...mockProfile, displayName: 'Avery Cole', memberSince: '2026-05-23T12:00:00Z' });
+    const Screen = require('../../src/screens/UserProfileScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Avery Cole');
+    expect(screen.getByText('AC')).toBeTruthy();
+    expect(screen.getByText(/Boston, MA.*Joined May 2026/)).toBeTruthy();
+    fireEvent.press(screen.getByText('About identity checks'));
+    expect(screen.getByText('This person verified their identity through Stripe.')).toBeTruthy();
+    fireEvent.press(screen.getByText('Got it'));
+    expect(screen.queryByText('This person verified their identity through Stripe.')).toBeNull();
+  });
+  it('keeps the verification row hidden for unverified members', async () => {
+    api.getUser.mockResolvedValue({ ...mockProfile, isVerified: false });
+    const Screen = require('../../src/screens/UserProfileScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Alice Jones');
+    expect(screen.queryByLabelText('Verified identity')).toBeNull();
+    expect(screen.queryByText('About identity checks')).toBeNull();
+  });
   it('shows Add Friend button for non-friend', async () => {
     const Screen = require('../../src/screens/UserProfileScreen').default;
     const { findByText } = render(<Screen navigation={mockNavigation} route={route} />);
@@ -96,43 +116,46 @@ describe('UserProfileScreen', () => {
     expect(queryByText(/Items \(/)).toBeNull();
     expect(api.getUserListings).not.toHaveBeenCalled();
   });
-  it('keeps the rank and verification beside the name without a separate rating block', async () => {
+  it('keeps verification beside the name and shows real feedback under member details', async () => {
     api.getUser.mockResolvedValue({ ...mockProfile, endorsement: { count: 10, percent: 90, score: 85 } });
     const Screen = require('../../src/screens/UserProfileScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await screen.findByLabelText('Neighbor rank: Archer');
+    await screen.findByText('15 completed exchanges');
     const identity = within(screen.getByTestId('MemberSummary.identity'));
     expect(identity.getByText('Alice Jones')).toBeTruthy();
     expect(identity.getByLabelText('Verified identity')).toBeTruthy();
-    expect(identity.getByLabelText('Neighbor rank: Archer')).toBeTruthy();
-    expect(screen.getByText('Archer')).toBeTruthy();
-    expect(screen.queryByText('15 completed exchanges')).toBeNull();
+    expect(screen.getByText('Boston, MA')).toBeTruthy();
+    expect(screen.queryByText('Archer')).toBeNull();
+    expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
     expect(screen.queryByText('Rank')).toBeNull();
   });
   it('shows new members as New and refreshes their score when returning', async () => {
     api.getUser.mockResolvedValue({ ...mockProfile, endorsement: { count: 0, percent: null, score: null, completedCount: 2 } });
     const Screen = require('../../src/screens/UserProfileScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await screen.findByLabelText('Neighbor rank: New neighbor');
+    await screen.findByText('New neighbor');
+    expect(screen.queryByText(/% positive/)).toBeNull();
     api.getUser.mockResolvedValue({ ...mockProfile, endorsement: { count: 3, percent: 0, score: 66, completedCount: 3 } });
     const onFocus = mockNavigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
     await act(async () => { onFocus(); });
-    await screen.findByLabelText('Neighbor rank: Jester');
-    expect(screen.queryByLabelText('Neighbor rank: New neighbor')).toBeNull();
+    await screen.findByText('0% positive · 3 ratings');
+    expect(screen.getByText('3 completed exchanges')).toBeTruthy();
     expect(screen.queryByText('New neighbor')).toBeNull();
     api.getUser.mockResolvedValue({ ...mockProfile, endorsement: { count: 10, percent: 40, score: 52 } });
     await act(async () => { onFocus(); });
-    await screen.findByLabelText('Neighbor rank: Outlaw');
-    expect(screen.queryByText('Jester')).toBeNull();
+    await screen.findByText('40% positive · 10 ratings');
+    expect(screen.queryByText('0% positive · 3 ratings')).toBeNull();
+    fireEvent.press(screen.getByText('15 completed exchanges'));
+    expect(screen.getByLabelText('Rating level: Needs work')).toBeTruthy();
   });
-  it('shows the same score and rank when opening your own profile route', async () => {
+  it('shows the same exchange history when opening your own profile route', async () => {
     api.getUser.mockResolvedValue({ ...mockProfile, id: 'user-1', endorsement: { count: 10, percent: 90, score: 85 } });
     const Screen = require('../../src/screens/UserProfileScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-1' } }} />);
     await screen.findByText('Alice Jones');
-    expect(screen.getByLabelText('Neighbor rank: Archer')).toBeTruthy();
-    expect(screen.getByText('Archer')).toBeTruthy();
-    expect(screen.queryByText('15 completed exchanges')).toBeNull();
+    expect(screen.getByText('15 completed exchanges')).toBeTruthy();
+    expect(screen.queryByText('Archer')).toBeNull();
+    expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
   });
 });
 

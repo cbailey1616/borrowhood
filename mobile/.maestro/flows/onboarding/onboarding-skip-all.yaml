@@ -2,33 +2,16 @@ appId: com.borrowhood.app
 tags:
   - needs-fixtures
 ---
-# Onboarding flow: Skip all optional steps
-# Welcome -> Neighborhood (skip) -> Friends (skip) -> Plan (free) -> Complete
-
-- assertVisible: "Welcome to BorrowHood"
+# Start on step one with the fixture account's name, town and state prefilled.
+- assertVisible: "Where do you live[?]"
 - tapOn:
-    id: "Onboarding.Welcome.getStarted"
-
-# Neighborhood screen - skip
-- assertVisible: "Join a Neighborhood"
+    id: "Onboarding.Town.continue"
+- extendedWaitUntil:
+    visible: "Find your neighborhood"
+    timeout: 10000
 - tapOn:
-    id: "Onboarding.Neighborhood.continue"
-
-# Friends screen - skip
-- assertVisible: "Find Friends"
-- tapOn:
-    id: "Onboarding.Friends.continue"
-
-# Plan screen - start free
-- assertVisible: "Choose Your Plan"
-- tapOn:
-    id: "Onboarding.Plan.startFree"
-
-# Complete screen
-- assertVisible: "You're All Set!"
-- tapOn:
-    id: "Onboarding.Complete.startExploring"
-
-# Should land on main feed
-- assertVisible:
-    id: "Feed.searchBar"
+    id: "Onboarding.Neighborhood.skip"
+- extendedWaitUntil:
+    visible:
+      id: "Feed.searchBar"
+    timeout: 10000

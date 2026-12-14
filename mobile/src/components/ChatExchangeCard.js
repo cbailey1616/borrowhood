@@ -7,6 +7,7 @@ import ItemPhotoPlaceholder from './ItemPhotoPlaceholder';
 import { Ionicons } from './Icon';
 import api from '../services/api';
 import { borrowGuidance } from '../utils/borrowStatus';
+import { formatCalendarDate } from '../utils/calendarDate';
 import { exchangesWith, exchangeAction } from '../utils/chatExchange';
 import { CARD_SURFACE, COLORS, RADIUS, TYPOGRAPHY } from '../utils/config';
 
@@ -48,13 +49,19 @@ export default function ChatExchangeCard({ userId, otherId, listingId, navigatio
       } },
     ]);
   };
-  const date = value => value ? new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  const date = value => formatCalendarDate(value, { month: 'short', day: 'numeric' });
+  // For an active loan the guidance title already gives the return date.
+  const dateRange = isTransferListing(exchange) || (exchange.status === 'picked_up' && !exchange.hasDispute)
+    ? '' : [date(exchange.startDate), date(exchange.endDate)].filter(Boolean).join(' – ');
   const photoUrl = exchange.listing?.photoUrl || exchange.listing?.photos?.[0];
   return <View style={styles.card}>
     <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" accessibilityLabel={`Borrow details for ${exchange.listing?.title}`} onPress={details} style={styles.heading}>
       {photoUrl ? <ShimmerImage source={{ uri: photoUrl }} category={exchange.listing?.category} title={exchange.listing?.title} style={styles.thumbnail} />
         : <ItemPhotoPlaceholder category={exchange.listing?.category} title={exchange.listing?.title} style={styles.thumbnail} />}
-      <View style={{ flex: 1, minWidth: 0 }}><Text maxFontSizeMultiplier={1.4} style={styles.title} numberOfLines={1}>{exchange.listing?.title}</Text><Text style={styles.secondary}>{date(exchange.startDate)}{exchange.endDate && !isTransferListing(exchange) ? ` – ${date(exchange.endDate)}` : ''} · {guidance.title}</Text></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.title} numberOfLines={1}>{exchange.listing?.title}</Text>
+        <Text style={styles.secondary}>{[dateRange, guidance.title].filter(Boolean).join(' · ')}</Text>
+      </View>
       <Ionicons name="chevron-forward" size={22} color={COLORS.primary} illustrated={false} selected={false} />
     </HapticPressable>
     {!!error && <Text style={styles.secondary}>{error}</Text>}

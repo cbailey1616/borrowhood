@@ -181,3 +181,18 @@ it('does not assign one exchange to two matching checklist slots or overwrite ow
  expect(after.items[0].transactionId).toBe(exchange.id);
  expect(after.items[1]).toMatchObject({owned:true,transactionId:null});
 });
+
+it('returns private progress in one list, counting pending separately from ready', async () => {
+  const plan = await create();
+  const draft = await request(app).post('/projects').send({name:'Next weekend',items:[]});
+  await state.db.query('UPDATE borrow_project_items SET owned=true WHERE id=$1',[plan.items[0].id]);
+  for (const [index,status] of ['approved','picked_up','pending','returned','cancelled'].entries()) {
+    const {rows:[loan]}=await state.db.query('INSERT INTO borrow_transactions(borrower_id,status) VALUES($1,$2) RETURNING id',[me,status]);
+    await state.db.query('UPDATE borrow_project_items SET transaction_id=$1 WHERE id=$2',[loan.id,plan.items[index+1].id]);
+  }
+  const response=await request(app).get('/projects').expect(200);
+  expect(response.body.find(p=>p.id===plan.id).progress).toEqual({covered:3,waiting:1,total:6});
+  expect(response.body.find(p=>p.id===draft.body.id).progress).toEqual({covered:0,waiting:0,total:0});
+  state.user=owner;
+  expect((await request(app).get('/projects')).body).toEqual([]);
+});

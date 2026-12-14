@@ -5,7 +5,6 @@ import { Picker } from '@react-native-picker/picker';
 import * as Location from 'expo-location';
 import HapticPressable from '../../components/HapticPressable';
 import OnboardingLayout from '../../components/OnboardingLayout';
-import LayeredCard from '../../components/LayeredCard';
 import { Ionicons } from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import useNavigationTask from '../../hooks/useNavigationTask';
@@ -37,21 +36,21 @@ export default function OnboardingTownScreen({ navigation }) {
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (!isCurrent()) return;
-      if (permission.status !== 'granted') throw new Error('Enter your town below to continue without location access.');
+      if (permission.status !== 'granted') throw new Error('Enter your town and state manually to continue without location access.');
       const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       if (!isCurrent()) return;
       const [address] = await Location.reverseGeocodeAsync(coords);
       if (!isCurrent()) return;
       const town = address?.city;
       const stateCode = normalizeUSState(address?.region);
-      if (!town || !stateCode) throw new Error('Could not identify your town. Please enter it below.');
+      if (!town || !stateCode) throw new Error('Could not identify your town. Enter it manually.');
       setCity(town); setState(stateCode);
-    } catch (e) { if (isCurrent()) setError(e.message || 'Could not find your town. You can enter it below.'); }
+    } catch (e) { if (isCurrent()) setError(e.message || 'Could not find your town. Enter it manually.'); }
     finally { action.current = null; setLocating(false); }
   };
   const finish = async () => {
     if (action.current) return;
-    if (!locked && !firstName.trim()) { setError('What should we call you? Add your first name.'); return; }
+    if (!locked && !firstName.trim()) { setError('Enter your first name.'); return; }
     if (!locked && (!city.trim() || !state.trim())) { setError('Enter your town and state to continue.'); return; }
     const isCurrent = startTask();
     action.current = 'save';
@@ -68,27 +67,18 @@ export default function OnboardingTownScreen({ navigation }) {
     finally { action.current = null; setBusy(false); }
   };
   return (
-    <OnboardingLayout step={1} compact keyboardAvoiding scene="onboardingTown" tone={COLORS.accentMuted}
-      title={'Let’s find\nyour town.'} description="See what’s being shared near you."
-      buttonLabel="Continue" onContinue={finish} busy={busy} disabled={locating} error={error}>
-      <LayeredCard style={styles.card} radius={RADIUS.xl}>
+    <OnboardingLayout step={1} keyboardAvoiding
+      title="Where do you live?" description="Your town helps us show nearby items."
+      buttonTestID="Onboarding.Town.continue" buttonLabel="Continue" onContinue={finish} busy={busy} disabled={locating} error={error}>
+      <View style={styles.form}>
         <View style={styles.field}>
           <Text maxFontSizeMultiplier={1.4} style={styles.label}>Your first name</Text>
           <TextInput accessibilityLabel="Your first name" value={firstName} onChangeText={setFirstName}
             editable={!locked && !busy && !locating} autoCapitalize="words" autoCorrect={false} textContentType="givenName"
             maxLength={100} onFocus={() => setFocusedField('name')} onBlur={() => setFocusedField(null)}
             style={[styles.input, focusedField === 'name' && styles.focusedInput]}
-            placeholder="What should we call you?" placeholderTextColor={COLORS.textMuted} />
+            placeholder="First name" placeholderTextColor={COLORS.textMuted} />
         </View>
-        {!locked && <HapticPressable accessibilityRole="button" accessibilityLabel="Use my current location"
-          accessibilityState={{ disabled: locating || busy, busy: locating }}
-          disabled={locating || busy} onPress={locate} style={styles.locationButton}>
-          {locating ? <ActivityIndicator color={COLORS.spinner} /> : <Ionicons name="location-outline" size={22} illustrated={false} color={COLORS.primary} />}
-          <Text style={styles.locationText}>{locating ? 'Finding your town…' : 'Use my current location'}</Text>
-        </HapticPressable>}
-        {!locked && <View style={styles.orRow}>
-          <View style={styles.rule} /><Text style={styles.orText}>or enter it yourself</Text><View style={styles.rule} />
-        </View>}
         <View style={styles.field}>
           <Text maxFontSizeMultiplier={1.4} style={styles.label}>Town or city</Text>
           <TextInput accessibilityLabel="Town or city" value={city} onChangeText={setCity}
@@ -119,19 +109,26 @@ export default function OnboardingTownScreen({ navigation }) {
             <Text style={styles.link}>Done</Text>
           </HapticPressable>
         </View>}
-      </LayeredCard>
+        {!locked && <HapticPressable accessibilityRole="button" accessibilityLabel="Use my current location"
+          testID="Onboarding.Town.useLocation"
+          accessibilityState={{ disabled: locating || busy, busy: locating }}
+          disabled={locating || busy} onPress={locate} style={styles.locationButton}>
+          {locating ? <ActivityIndicator color={COLORS.spinner} /> : <Ionicons name="location-outline" size={20} illustrated={false} color={COLORS.primary} />}
+          <Text style={styles.locationText}>{locating ? 'Finding your town…' : 'Use my current location'}</Text>
+        </HapticPressable>}
+      </View>
       <View style={styles.privacyNote}>
-        <Ionicons name="lock-closed-outline" size={22} color={COLORS.primary} />
+        <Ionicons name="lock-closed-outline" size={18} illustrated={false} color={COLORS.primary} />
         <Text style={styles.privacyText}>{locked ? 'Name and town are locked after verification.' : 'Your street address stays private.'}</Text>
       </View>
     </OnboardingLayout>
   );
 }
 const styles = StyleSheet.create({
-  card: { padding: 18, gap: 16 },
+  form: { gap: 20 },
   field: { gap: 8 },
   label: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text , },
-  input: { ...TYPOGRAPHY.headline, minHeight: 52, padding: 14, backgroundColor: COLORS.background,
+  input: { ...TYPOGRAPHY.headline, minHeight: 52, padding: 14, backgroundColor: COLORS.white,
     borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border, color: COLORS.text },
   focusedInput: { borderColor: COLORS.primary, backgroundColor: COLORS.surface },
   stateField: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
@@ -141,12 +138,8 @@ const styles = StyleSheet.create({
   pickerItem: { fontWeight: '400', fontFamily: 'DMSans_400Regular', color: COLORS.text, fontSize: TYPOGRAPHY.title3.fontSize },
   pickerDone: { minHeight: 48, justifyContent: 'center', alignItems: 'center', borderTopWidth: 1, borderTopColor: COLORS.border },
   link: { ...TYPOGRAPHY.button, color: COLORS.primary , },
-  locationButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: 9, padding: 12, borderRadius: RADIUS.md, backgroundColor: COLORS.primaryMuted },
-  locationText: { ...TYPOGRAPHY.button, color: COLORS.primary, textAlign: 'center', flexShrink: 1 , },
-  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  rule: { flex: 1, height: 1, backgroundColor: COLORS.borderLight },
-  orText: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, flexShrink: 1 },
-  privacyNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, marginTop: 16 },
+  locationButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -8 },
+  locationText: { ...TYPOGRAPHY.button, color: COLORS.primary, flexShrink: 1 },
+  privacyNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
   privacyText: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flex: 1 },
 });

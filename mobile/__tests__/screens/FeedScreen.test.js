@@ -67,10 +67,35 @@ describe('FeedScreen', () => {
       api.getFeed.mockResolvedValue(surface === 'ribbon'
         ? { items: [], requests: [item], hasMore: false }
         : { items: [item], hasMore: false });
+      const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+      try {
+        const Screen = require('../../src/screens/FeedScreen').default;
+        const screen = render(<Screen navigation={mockNavigation} />);
+        expect(await screen.findByText(label, {}, { timeout: 5000 })).toBeTruthy();
+        screen.unmount();
+      } finally {
+        dimensions.mockRestore();
+      }
+    });
+  it('keeps comment counts accessible when a narrow screen shows just the icon and number', async () => {
+    const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 320, height: 640, scale: 2, fontScale: 1.4 });
+    try {
+      api.getFeed.mockResolvedValue({ items: [{ id: 'lamp', type: 'listing', title: 'Lamp', commentCount: 12,
+        user: { firstName: 'Jamie', lastName: 'Taylor', isVerified: true } }], hasMore: false });
       const Screen = require('../../src/screens/FeedScreen').default;
       const screen = render(<Screen navigation={mockNavigation} />);
-      expect(await screen.findByText(label, {}, { timeout: 5000 })).toBeTruthy();
-    });
+      const replies = await screen.findByLabelText('Comments on Lamp');
+      expect(within(replies).getByText('12')).toBeTruthy();
+      expect(replies.props.accessibilityValue).toEqual({ text: '12 comments' });
+      expect(screen.getByText('Jamie T.')).toBeTruthy();
+      fireEvent.press(replies);
+      expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDiscussion', { listingId: 'lamp' });
+      screen.unmount();
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
   it('shows the exchange card only once in a tablet feed containing only Wanted posts', async () => {
     const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 1024, height: 852, scale: 1, fontScale: 1 });
     try {
@@ -83,6 +108,7 @@ describe('FeedScreen', () => {
       await screen.findByText('Drill wanted', {}, { timeout: 5000 });
       expect(await screen.findAllByTestId('Feed.exchanges')).toHaveLength(1);
       expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
+      expect(screen.queryByText('What would you like to do?')).toBeNull();
       screen.unmount();
     } finally {
       dimensions.mockRestore();
@@ -90,10 +116,10 @@ describe('FeedScreen', () => {
   });
   it.each([
     ['picked_up', 'Ladder. Currently borrowing'],
-    ['approved', 'Ladder ready for pickup. View pickup'],
+    ['approved', 'Ladder. Arrange pickup with Sam'],
   ])('opens a single %s exchange directly from its card', async (status, label) => {
     api.getTransactions.mockResolvedValue([{ id: 'loan', status, isBorrower: true,
-      borrower: { id: mockUser.id }, lender: { id: 'sam' }, endDate: '2099-12-20', listing: { title: 'Ladder' } }]);
+      borrower: { id: mockUser.id }, lender: { id: 'sam', firstName: 'Sam' }, endDate: '2099-12-20', listing: { title: 'Ladder' } }]);
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     const card = await screen.findByRole('button', { name: label });
@@ -208,6 +234,24 @@ describe('FeedScreen', () => {
     scroll.mockRestore();
   });
 
+  it('offers a prefilled Wanted post first after a search with no matches', async () => {
+    const item = { id: 'saw', type: 'listing', title: 'Circular saw', user: { firstName: 'Jamie' } };
+    api.getFeed.mockImplementation(async ({ search }) => ({ items: search ? [] : [item], hasMore: false }));
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.changeText(await screen.findByPlaceholderText('What do you need?'), '  tile saw  ');
+    await screen.findByText('No matches for “tile saw”');
+    const ask = screen.getByRole('button', { name: 'Ask neighbors' });
+    expect(StyleSheet.flatten(ask.props.style).backgroundColor).toBe(COLORS.primary);
+    fireEvent.press(ask);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest', { initialTitle: 'tile saw' });
+    api.getFeed.mockClear();
+    fireEvent.press(screen.getByText('Clear search and filters'));
+    expect(await screen.findByText('Circular saw')).toBeTruthy();
+    expect(api.getFeed).toHaveBeenCalledTimes(1);
+    expect(api.getFeed.mock.calls[0][0].search).toBeUndefined();
+  });
+
   it('applies and clears extra filters while keeping the selected post type', async () => {
     api.getFeed.mockResolvedValue({ items: [{ id: 'drill', type: 'listing', title: 'Drill', user: { firstName: 'Jamie' } }], hasMore: false });
     api.getCategories.mockResolvedValue([{ id: 'cat-1', name: 'Tools' }, { id: 'cat-2', name: 'Garden' }]);
@@ -313,7 +357,7 @@ describe('FeedScreen', () => {
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
 
-  it('gives requests a neutral surface inside an outlined card', async () => {
+  it('keeps the Wanted outline and rounds only the photo on a listing', async () => {
     const author = { id: 'neighbor', firstName: 'Robin', lastName: '', isVerified: false };
     api.getFeed.mockResolvedValue({ items: [
       { id: 'note', type: 'request', title: 'Could use a ladder', user: author, createdAt: new Date().toISOString() },
@@ -326,7 +370,10 @@ describe('FeedScreen', () => {
     const style = id => StyleSheet.flatten(getByTestId(id).props.style);
     expect(style('Feed.request.note').backgroundColor).toBe(COLORS.card);
     expect(style('FeedCard').backgroundColor).toBe(COLORS.card);
-    expect(style('Feed.request.note').borderRadius).toBe(style('FeedCard').borderRadius);
+    expect(style('Feed.request.note').borderRadius).toBeGreaterThan(0);
+    expect(style('FeedCard').borderRadius).toBeUndefined();
+    expect(style('Feed.photo.item').borderRadius).toBeGreaterThan(0);
+    expect(style('Feed.photo.item').aspectRatio).toBe(1.45);
     expect(queryByText('View comments')).toBeNull();
     expect(queryByText('Private message')).toBeNull();
     expect(api.getDiscussions).not.toHaveBeenCalled();
@@ -410,10 +457,14 @@ describe('FeedScreen', () => {
   });
 });
 
-it('lets an unverified member select Town and makes hidden identities explicit', async () => {
+it('explains masked identities once and keeps each Town listing private', async () => {
   mockUser.isVerified = false;
   try {
-    api.getFeed.mockResolvedValue({ items: [{ id: 'preview', type: 'listing', title: 'Town ladder', ownerMasked: true, previewOnly: true, user: { id: null, firstName: 'Town', lastName: 'neighbor' }, createdAt: new Date().toISOString() }], hasMore: false });
+    const hidden = { type: 'listing', ownerMasked: true, previewOnly: true, user: { id: null, firstName: 'Hidden' }, createdAt: new Date().toISOString() };
+    api.getFeed.mockResolvedValue({ items: [
+      { ...hidden, id: 'preview', title: 'Town ladder' },
+      { ...hidden, id: 'another', title: 'Town rake' },
+    ], hasMore: false });
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Town ladder');
@@ -422,7 +473,10 @@ it('lets an unverified member select Town and makes hidden identities explicit',
     fireEvent.press(screen.getByLabelText('Filter by visibility'));
     fireEvent.press(screen.getByLabelText('Town'));
     expect(mockNavigation.navigate).not.toHaveBeenCalledWith('IdentityVerification', expect.anything());
-    expect(screen.getByText('Identity hidden · Get verified')).toBeTruthy();
+    expect(screen.getByText('Get verified to see who’s lending in Town.')).toBeTruthy();
+    expect(screen.getAllByText('Town listing · Identity hidden')).toHaveLength(2);
+    expect(screen.queryByText('Hidden')).toBeNull();
+    expect(screen.queryByTestId('Feed.save.preview')).toBeNull();
     expect(api.getDiscussions).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Done'));
     fireEvent.press(screen.getByLabelText('Identity hidden. Get verified to see who’s sharing'));

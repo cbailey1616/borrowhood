@@ -4,14 +4,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TextInput from '../../components/AppTextInput';
 import HapticPressable from '../../components/HapticPressable';
 import OnboardingLayout from '../../components/OnboardingLayout';
-import LayeredCard from '../../components/LayeredCard';
 import PopupLayer from '../../components/PopupLayer';
 import SheetDismissArea from '../../components/SheetDismissArea';
 import { Ionicons } from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import useNavigationTask from '../../hooks/useNavigationTask';
 import api from '../../services/api';
-import { CARD_SURFACE, COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
+import { COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
+
+function memberLabel(count) {
+  if (!Number.isInteger(count) || count < 0) return 'Member count unavailable';
+  return String(count) + (count === 1 ? ' neighbor' : ' neighbors');
+}
 
 function actionLabel(selected, empty, loadError) {
   if (loadError) return 'Retry';
@@ -76,10 +80,10 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
 
   const advance = async isCurrent => {
     if (!isCurrent()) return;
-    await api.updateOnboardingStep(3);
-    if (!isCurrent()) return;
-    await refreshUser();
-    if (isCurrent()) navigation.navigate('OnboardingVerify');
+    // RootNavigator opens the feed after the account refresh. ID checks stay
+    // available from Profile and on actions that need a verified identity.
+    await api.completeOnboarding();
+    if (isCurrent()) await refreshUser();
   };
   const proceed = async (skip = false) => {
     if (action.current) return;
@@ -90,7 +94,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
       if (!skip && !selected.isMember && selected.rejoinStatus !== 'pending') {
         await api.joinCommunity(selected.id);
         if (!isCurrent()) return;
-        // Preserve a successful join if saving progress needs a retry.
+        // Keep the membership if completing setup or refreshing needs a retry.
         setNeighborhoods(items => items.map(item => item.id === selected.id ? { ...item, isMember: true } : item));
       }
       await advance(isCurrent);
@@ -99,8 +103,6 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
         setNeighborhoods(items => items.map(item => item.id === selected.id ? { ...item, isMember: false, rejoinStatus: 'pending' } : item));
       } else if (isCurrent()) setError(err.message || 'Could not continue. Please try again.');
     } finally {
-      // Navigation can blur this retained screen before finally runs. Release
-      // the spinner with the action lock even when results are no longer current.
       action.current = false;
       setBusy(false);
     }
@@ -132,12 +134,13 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
   };
 
   return <>
-    <OnboardingLayout step={2} compact keyboardAvoiding scene="onboardingAudience" tone={COLORS.infoMuted}
-      title={'Find your\nneighborhood.'} description="Share items and chat with neighbors."
+    <OnboardingLayout step={2} keyboardAvoiding
+      title="Find your neighborhood" description="Join now to share items and chat, or choose one later in Profile."
       onBack={() => navigation.navigate('OnboardingTown')} busy={busy}
+      buttonTestID="Onboarding.Neighborhood.continue"
       buttonLabel={actionLabel(selected, empty, loadError)} onContinue={loadError ? load : empty ? openCreate : () => proceed()}
       disabled={loading || (!loadError && !empty && !selected)} error={error}
-      secondaryActions={<HapticPressable accessibilityRole="button" disabled={busy} onPress={() => proceed(true)} style={styles.linkButton}>
+      secondaryActions={<HapticPressable testID="Onboarding.Neighborhood.skip" accessibilityRole="button" disabled={busy} onPress={() => proceed(true)} style={styles.linkButton}>
         <Text style={styles.link}>Not now</Text>
       </HapticPressable>}>
       <View style={styles.location}><Ionicons name="location-outline" size={22} illustrated={false} color={COLORS.primary} />
@@ -158,18 +161,18 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
               value={search} onChangeText={setSearch} editable={!busy} style={styles.searchInput} autoCorrect={false} />
           </View>
           {!matches.length && <Text style={styles.noMatch}>No matching neighborhoods. Try another name.</Text>}
-          {!!matches.length && <LayeredCard style={styles.listPanel}><View style={styles.listRows}>
+          {!!matches.length && <View style={styles.listRows}>
           {matches.map((item, index) => <HapticPressable key={item.id} accessibilityRole="radio" scaleDown={1}
-            accessibilityLabel={`${item.name}, ${item.memberCount || 0} neighbors${item.isMember ? ', joined' : item.rejoinStatus === 'pending' ? ', approval requested' : item.rejoinStatus === 'removed' ? ', steward approval required' : ''}`}
+            accessibilityLabel={`${item.name}, ${memberLabel(item.memberCount)}${item.isMember ? ', joined' : item.rejoinStatus === 'pending' ? ', approval requested' : item.rejoinStatus === 'removed' ? ', steward approval required' : ''}`}
             accessibilityState={{ checked: item.id === selectedId, disabled: busy }} disabled={busy}
             pressedBackgroundColor={COLORS.cardHover}
             onPress={() => setSelectedId(item.id)} style={[styles.row, item.id === selectedId && styles.selected]}>
             <Ionicons name="home-outline" size={22} color={COLORS.primary} />
             <View style={styles.rowContent}><Text style={styles.rowTitle}>{item.name}</Text>
-              <Text style={styles.detail}>{item.memberCount || 0} neighbors{item.isMember ? ' · Joined' : item.rejoinStatus === 'pending' ? ' · Approval requested' : item.rejoinStatus === 'removed' ? ' · Steward approval required' : ''}</Text></View>
+              <Text style={styles.detail}>{memberLabel(item.memberCount)}{item.isMember ? ' · Joined' : item.rejoinStatus === 'pending' ? ' · Approval requested' : item.rejoinStatus === 'removed' ? ' · Steward approval required' : ''}</Text></View>
             <Ionicons name={item.id === selectedId ? 'checkmark-circle-outline' : 'ellipse-outline'} size={22} illustrated={false} color={COLORS.primary} />
             {index < matches.length - 1 && <View style={styles.rowSeparator} />}
-          </HapticPressable>)}</View></LayeredCard>}
+          </HapticPressable>)}</View>}
           {selected?.rejoinStatus === 'pending' && <Text style={styles.detail} accessibilityLiveRegion="polite">Waiting for a neighborhood steward. You can continue setting up your account.</Text>}
           <HapticPressable accessibilityRole="button" disabled={busy} onPress={openCreate} style={styles.linkButton}>
             <Text style={styles.link}>Create a neighborhood</Text>
@@ -205,20 +208,19 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
   </>;
 }
 const styles = StyleSheet.create({
-  location: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginBottom: 16 },
+  location: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 16 },
   locationText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text, flexShrink: 1 , },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginBottom: 12 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginBottom: 12 },
   searchInput: { ...TYPOGRAPHY.body, color: COLORS.text, flex: 1, minHeight: 50 },
   loading: { padding: 40 },
-  emptyCard: { ...CARD_SURFACE, backgroundColor: COLORS.surface, padding: 24, borderRadius: RADIUS.xl, alignItems: 'center', gap: 14 },
+  emptyCard: { paddingVertical: 24, alignItems: 'center', gap: 14 },
   emptyTitle: { ...TYPOGRAPHY.title3, color: COLORS.primary, textAlign: 'center' },
   detail: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   noMatch: { ...TYPOGRAPHY.body, color: COLORS.textSecondary, paddingVertical: 24, textAlign: 'center' },
-  listPanel: { marginBottom: 12 },
-  listRows: { backgroundColor: COLORS.surface, borderRadius: RADIUS.lg, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, minHeight: 68 },
-  selected: { backgroundColor: COLORS.primaryMuted },
-  rowSeparator: { position: 'absolute', left: 50, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.separator },
+  listRows: { marginBottom: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 10, minHeight: 68 },
+  selected: { backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.sm },
+  rowSeparator: { position: 'absolute', left: 44, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.separator },
   rowContent: { flex: 1, gap: 5 },
   rowTitle: { ...TYPOGRAPHY.headline, color: COLORS.primary },
   linkButton: { alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: 10 },
@@ -233,6 +235,6 @@ const styles = StyleSheet.create({
   input: { ...TYPOGRAPHY.body, color: COLORS.text, minHeight: 52, padding: 14, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, borderRadius: RADIUS.md },
   description: { minHeight: 88, textAlignVertical: 'top' },
   error: { ...TYPOGRAPHY.footnote, color: COLORS.danger },
-  createButton: { minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: RADIUS.full, padding: 14, backgroundColor: COLORS.primary, marginTop: 12 },
+  createButton: { minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: RADIUS.md, padding: 14, backgroundColor: COLORS.primary, marginTop: 12 },
   createLabel: { ...TYPOGRAPHY.button, color: COLORS.surface, textAlign: 'center' },
 });

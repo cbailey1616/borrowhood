@@ -38,6 +38,18 @@ describe('SegmentedControl', () => {
     expect(StyleSheet.flatten(screen.getByText('My requests').props.style).color).toBe(COLORS.primaryDark);
   });
 
+  it('allows uneven underline tab widths without shrinking long labels', () => {
+    const SegmentedControl = require('../../../src/components/SegmentedControl').default;
+    const props = { variant: 'underline', segments: ['Items', 'Requests sent'], selectedIndex: 0, onIndexChange: jest.fn() };
+    const screen = render(<SegmentedControl {...props} />);
+    const tabStyle = () => StyleSheet.flatten(screen.getByLabelText('Requests sent').props.style);
+    expect(tabStyle().flexBasis).toBeUndefined();
+    screen.rerender(<SegmentedControl {...props} fitContent />);
+    expect(tabStyle()).toMatchObject({ flexBasis: 'auto', flexShrink: 0, minWidth: 44 });
+    fireEvent.press(screen.getByLabelText('Requests sent'));
+    expect(props.onIndexChange).toHaveBeenCalledWith(1);
+  });
+
   it('fires onIndexChange when tapping inactive segment', () => {
     const SegmentedControl = require('../../../src/components/SegmentedControl').default;
     const onIndexChange = jest.fn();

@@ -4,14 +4,15 @@ import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
-export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, testID }) {
+export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, testID, flat = false }) {
+  const title = flat ? 'All exchanges' : 'Your exchanges';
   const summary = typeof count === 'number' ? needsYou ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you` : `${count} active` : null;
-  return <HapticPressable testID={testID} onPress={onPress} style={styles.shortcut}
+  return <HapticPressable testID={testID} onPress={onPress} style={[styles.shortcut, flat && styles.flat]}
     pressedBackgroundColor={COLORS.cardHover}
-    accessibilityRole="button" accessibilityLabel={`Your exchanges${summary ? `. ${summary}` : ''}`}>
+    accessibilityRole="button" accessibilityLabel={`${title}${summary ? `. ${summary}` : ''}`}>
     <Ionicons name="handshake-outline" size={18} color={COLORS.primary} />
     <View style={styles.inlineText}>
-      <Text style={styles.title}>Your exchanges</Text>
+      <Text style={styles.title}>{title}</Text>
       {!!summary && <Text style={styles.summary}>{summary}</Text>}
     </View>
     <Ionicons name="chevron-forward" size={15} color={COLORS.primary} />
@@ -23,6 +24,10 @@ const styles = StyleSheet.create({
     minHeight: 48, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, gap: SPACING.sm,
     flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md,
     backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.md,
+  },
+  flat: {
+    backgroundColor: 'transparent', paddingHorizontal: 0, borderRadius: 0, marginBottom: SPACING.sm,
+    borderBottomColor: COLORS.separator, borderBottomWidth: StyleSheet.hairlineWidth,
   },
   inlineText: {
     flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',

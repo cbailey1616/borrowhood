@@ -3,7 +3,7 @@ import OnboardingTownScreen from '../screens/onboarding/OnboardingTownScreen';
 import BackHeader from '../components/BackHeader';
 import { ModalHeader } from '../components/ModalControls';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { COLORS, ENABLE_PAID_TIERS } from '../utils/config';
+import { COLORS } from '../utils/config';
 import useReduceMotion from '../hooks/useReduceMotion';
 
 import OnboardingNeighborhoodScreen from '../screens/onboarding/OnboardingNeighborhoodScreen';
@@ -30,9 +30,7 @@ export default function OnboardingNavigator({ initialStep = 1 }) {
       screenOptions={{
         headerShown: false,
         gestureEnabled: false,
-        contentStyle: { backgroundColor: COLORS.background },
-        // Smooth cross-fade between steps; paired with each screen's on-mount
-        // content entrance, the flow reads as fluid rather than a hard push.
+        contentStyle: { backgroundColor: COLORS.surface },
         animation: reduceMotion ? 'none' : 'fade',
       }}
     >

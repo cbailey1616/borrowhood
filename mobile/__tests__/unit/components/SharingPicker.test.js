@@ -19,10 +19,10 @@ it('describes Town visibility without a borrowing verification prompt', () => {
   }
 });
 
-it('selecting Town includes the available Friends and Neighborhood audiences', () => {
+it('selecting Town keeps Friends without adding Neighborhood', () => {
   const { getByLabelText } = render(<SharingPicker value={['close_friends']} onChange={onChange} verified />);
   fireEvent.press(getByLabelText('Town'));
-  expect(onChange).toHaveBeenCalledWith({ visibility: ['close_friends', 'neighborhood', 'town'], circleId: null });
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['close_friends', 'town'], circleId: null });
 });
 
 it('returns to private when the final audience is unchecked', () => {
@@ -33,7 +33,7 @@ it('returns to private when the final audience is unchecked', () => {
 
 it('defaults to private and does not publish on mount', () => {
   const { getByLabelText, getByText, queryByLabelText } = render(<SharingPicker onChange={onChange} />);
-  expect(queryByLabelText('Only me')).toBeNull();
+  expect(getByLabelText('Only me').props.accessibilityState.checked).toBe(true);
   expect(queryByLabelText('Change who can see this item')).toBeNull();
   expect(getByText('Only you can see this item.')).toBeTruthy();
   for (const label of ['Friends', 'Neighborhood', 'Town']) {
@@ -65,7 +65,7 @@ it('lets unverified users select Town without opening verification', () => {
   const { getByLabelText } = render(<SharingPicker onChange={onChange} onVerify={onVerify} verified={false} />);
   fireEvent.press(getByLabelText('Town'));
   expect(onVerify).not.toHaveBeenCalled();
-  expect(onChange).toHaveBeenCalledWith({ visibility: ['close_friends', 'neighborhood', 'town'], circleId: null });
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['town'], circleId: null });
 });
 
 it('does not add unavailable groups when Town is selected', () => {
@@ -137,4 +137,17 @@ it('dismissing the neighborhood prompt leaves the selection alone and can reopen
     expect(screen.queryByText('Find your neighborhood')).toBeNull();
   }
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it('makes Only me exclusive even when a group is selected', () => {
+  const screen = render(<SharingPicker value={['circle', 'town']} circleId="circle-1" onChange={onChange} />);
+  fireEvent.press(screen.getByLabelText('Only me'));
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['private'], circleId: null });
+});
+
+it('never offers Only me on a Wanted post and allows clearing the final audience', () => {
+  const screen = render(<SharingPicker request value={['town']} onChange={onChange} />);
+  expect(screen.queryByLabelText('Only me')).toBeNull();
+  fireEvent.press(screen.getByLabelText('Town'));
+  expect(onChange).toHaveBeenCalledWith({ visibility: [], circleId: null });
 });

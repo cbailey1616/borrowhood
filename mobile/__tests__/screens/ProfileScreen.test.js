@@ -34,6 +34,7 @@ beforeEach(() => {
   delete mockUser.displayName;
   delete mockUser.endorsement;
   mockUser.totalTransactions = 5;
+  mockUser.isVerified = true;
   mockRefreshUser.mockResolvedValue(mockUser);
 });
 
@@ -76,17 +77,26 @@ describe('ProfileScreen', () => {
     expect(getByLabelText('Verified identity')).toBeTruthy();
   });
 
-  it('puts the rank symbol beside your name and verification with exchanges underneath', () => {
+  it('keeps voluntary verification available in Profile after setup', () => {
+    mockUser.isVerified = false;
+    const ProfileScreen = require('../../src/screens/ProfileScreen').default;
+    const screen = render(<ProfileScreen navigation={mockNavigation} />);
+    expect(screen.queryByLabelText('Verified identity')).toBeNull();
+    fireEvent.press(screen.getByTestId('Profile.verifyBanner'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('IdentityVerification', { source: 'profile' });
+  });
+
+  it('puts exchange history beneath the name and verification', () => {
     mockUser.endorsement = { count: 10, percent: 90, score: 85 };
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<ProfileScreen navigation={mockNavigation} />);
     const identity = within(screen.getByTestId('MemberSummary.identity'));
     expect(identity.getByTestId('Profile.header.name')).toBeTruthy();
     expect(identity.getByLabelText('Verified identity')).toBeTruthy();
-    expect(identity.getByLabelText('Neighbor rank: Archer')).toBeTruthy();
+    expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
     expect(screen.queryByText('Good')).toBeNull();
-    expect(screen.getByText('Archer')).toBeTruthy();
-    expect(screen.queryByText('5 completed exchanges')).toBeNull();
+    expect(screen.queryByText('Archer')).toBeNull();
+    expect(screen.getByText('5 completed exchanges')).toBeTruthy();
   });
 
   // Subscription menu hidden when ENABLE_PAID_TIERS = false
@@ -134,7 +144,7 @@ describe('ProfileScreen', () => {
     mockUser.endorsement = { count: 0, percent: null, score: null, completedCount: 2 };
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<ProfileScreen navigation={mockNavigation} />);
-    expect(screen.getByLabelText('Neighbor rank: New neighbor')).toBeTruthy();
+    expect(screen.getByLabelText('2 completed exchanges. New neighbor')).toBeTruthy();
     expect(mockRefreshUser).toHaveBeenCalledTimes(1);
     const onFocus = mockNavigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
     mockRefreshUser.mockImplementationOnce(async () => {
@@ -144,9 +154,9 @@ describe('ProfileScreen', () => {
     await act(async () => { onFocus(); });
     screen.rerender(<ProfileScreen navigation={mockNavigation} />);
     expect(mockRefreshUser).toHaveBeenCalledTimes(2);
-    expect(screen.getByLabelText('Neighbor rank: Archer')).toBeTruthy();
-    expect(screen.queryByText('3 completed exchanges')).toBeNull();
-    expect(screen.queryByLabelText('Neighbor rank: New neighbor')).toBeNull();
+    expect(screen.getByText('3 completed exchanges')).toBeTruthy();
+    expect(screen.queryByText(/% positive/)).toBeNull();
+    expect(screen.queryByLabelText('2 completed exchanges. New neighbor')).toBeNull();
     expect(screen.queryByText('New neighbor')).toBeNull();
   });
 
@@ -154,7 +164,7 @@ describe('ProfileScreen', () => {
     mockUser.endorsement = { count: 10, percent: 90, score: 85 };
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<ProfileScreen navigation={mockNavigation} />);
-    fireEvent.press(screen.getByLabelText('Neighbor rank: Archer'));
+    fireEvent.press(screen.getByLabelText('5 completed exchanges. 90% positive · 10 ratings'));
     expect(screen.getByText('Neighbor rating')).toBeTruthy();
     expect(screen.getByText('Outlaw')).toBeTruthy();
     expect(screen.getByText('Robin')).toBeTruthy();
@@ -165,7 +175,7 @@ describe('ProfileScreen', () => {
     expect(screen.getByText('Current')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Close rank explanation'));
     expect(screen.queryByText('Neighbor rating')).toBeNull();
-    expect(screen.getByLabelText('Neighbor rank: Archer')).toBeTruthy();
+    expect(screen.getByLabelText('5 completed exchanges. 90% positive · 10 ratings')).toBeTruthy();
   });
 
   it('displays version number', () => {

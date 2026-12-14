@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import HapticPressable from '../../components/HapticPressable';
-import BlurCard from '../../components/BlurCard';
+import { Ionicons } from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
 import { COLORS, BASE_URL, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../../utils/config';
@@ -31,6 +31,7 @@ export default function RegisterScreen({ navigation }) {
     confirmPassword: '',
     referralCode: '',
   });
+  const [showPhone, setShowPhone] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -84,7 +85,7 @@ export default function RegisterScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
@@ -97,61 +98,105 @@ export default function RegisterScreen({ navigation }) {
           <HapticPressable
             style={styles.backButton}
             onPress={() => navigation.goBack()}
-
+            accessibilityLabel="Back"
           >
-            <Text maxFontSizeMultiplier={1.4} style={styles.backButtonText}>{'\u2039'}</Text>
+            <Ionicons name="chevron-back" size={22} color={COLORS.primary} />
           </HapticPressable>
 
-          <Text style={styles.title}>Create account</Text>
-          <Text style={styles.subtitle}>A little about you, then confirm your email.</Text>
+          <Text style={styles.title} accessibilityRole="header">Create account</Text>
+          <Text style={styles.subtitle}>We’ll send a code to confirm your email.</Text>
 
-          <View style={styles.formCard}>
-            <View style={styles.form}>
-              <View style={styles.row}>
-                <View style={[styles.inputContainer, { flex: 1 }]}>
-                  <Text style={styles.label}>First name</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={formData.firstName}
-                    onChangeText={(v) => updateField('firstName', v)}
-                    placeholder="John"
-                    placeholderTextColor={COLORS.textMuted}
-                    autoCapitalize="words"
-                    testID="Register.input.firstName"
-                    accessibilityLabel="First name"
-                  />
-                </View>
-                <View style={[styles.inputContainer, { flex: 1 }]}>
-                  <Text style={styles.label}>Last name</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={formData.lastName}
-                    onChangeText={(v) => updateField('lastName', v)}
-                    placeholder="Doe"
-                    placeholderTextColor={COLORS.textMuted}
-                    autoCapitalize="words"
-                    testID="Register.input.lastName"
-                    accessibilityLabel="Last name"
-                  />
-                </View>
-              </View>
-
-              <View style={styles.inputContainer}>
-                <Text style={styles.label}>Email</Text>
+          <View style={styles.form}>
+            <View style={styles.row}>
+              <View style={[styles.inputContainer, styles.nameField]}>
+                <Text style={styles.label}>First name</Text>
                 <TextInput
                   style={styles.input}
-                  value={formData.email}
-                  onChangeText={(v) => updateField('email', v)}
-                  placeholder="you@example.com"
+                  value={formData.firstName}
+                  onChangeText={(v) => updateField('firstName', v)}
+                  autoComplete="given-name"
                   placeholderTextColor={COLORS.textMuted}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  testID="Register.input.email"
-                  accessibilityLabel="Email address"
+                  autoCapitalize="words"
+                  testID="Register.input.firstName"
+                  accessibilityLabel="First name"
                 />
               </View>
-
+              <View style={[styles.inputContainer, styles.nameField]}>
+                <Text style={styles.label}>Last name</Text>
+                <TextInput
+                  style={styles.input}
+                  value={formData.lastName}
+                  onChangeText={(v) => updateField('lastName', v)}
+                  autoComplete="family-name"
+                  placeholderTextColor={COLORS.textMuted}
+                  autoCapitalize="words"
+                  testID="Register.input.lastName"
+                  accessibilityLabel="Last name"
+                />
+              </View>
+            </View>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Email</Text>
+              <TextInput
+                style={styles.input}
+                value={formData.email}
+                onChangeText={(v) => updateField('email', v)}
+                placeholder="you@example.com"
+                placeholderTextColor={COLORS.textMuted}
+                keyboardType="email-address"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect={false}
+                testID="Register.input.email"
+                accessibilityLabel="Email address"
+              />
+            </View>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Password</Text>
+              <View style={styles.passwordContainer}>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={formData.password}
+                  onChangeText={(v) => updateField('password', v)}
+                  placeholder="At least 8 characters"
+                  placeholderTextColor={COLORS.textMuted}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  textContentType="none"
+                  testID="Register.input.password"
+                  accessibilityLabel="Password"
+                />
+                <HapticPressable
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={styles.eyeButton}
+                  haptic="selection"
+                >
+                  <Text maxFontSizeMultiplier={1.4} style={styles.eyeButtonText}>
+                    {showPassword ? 'Hide' : 'Show'}
+                  </Text>
+                </HapticPressable>
+              </View>
+            </View>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Confirm password</Text>
+              <TextInput
+                style={styles.input}
+                value={formData.confirmPassword}
+                onChangeText={(v) => updateField('confirmPassword', v)}
+                placeholder="Re-enter your password"
+                placeholderTextColor={COLORS.textMuted}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                textContentType="none"
+                testID="Register.input.confirmPassword"
+                accessibilityLabel="Confirm password"
+              />
+            </View>
+            {showPhone ? (
               <View style={styles.inputContainer}>
                 <Text style={styles.label}>Phone (optional)</Text>
                 <TextInput
@@ -161,98 +206,55 @@ export default function RegisterScreen({ navigation }) {
                   placeholder="(555) 123-4567"
                   placeholderTextColor={COLORS.textMuted}
                   keyboardType="phone-pad"
+                  autoComplete="tel"
+                  accessibilityLabel="Phone number"
+                  autoFocus
                 />
               </View>
-
+            ) : (
+              <HapticPressable style={styles.addPhone} onPress={() => setShowPhone(true)}>
+                <Ionicons name="add" size={18} color={COLORS.primary} />
+                <Text style={styles.phoneText}>Add a phone number (optional)</Text>
+              </HapticPressable>
+            )}
+            {ENABLE_PAID_TIERS && (
               <View style={styles.inputContainer}>
-                <Text style={styles.label}>Password</Text>
-                <View style={styles.passwordContainer}>
-                  <TextInput
-                    style={styles.passwordInput}
-                    value={formData.password}
-                    onChangeText={(v) => updateField('password', v)}
-                    placeholder="At least 8 characters"
-                    placeholderTextColor={COLORS.textMuted}
-                    secureTextEntry={!showPassword}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoComplete="off"
-                    textContentType="none"
-                    testID="Register.input.password"
-                    accessibilityLabel="Password"
-                  />
-                  <HapticPressable
-                    onPress={() => setShowPassword(!showPassword)}
-                    style={styles.eyeButton}
-                    haptic="selection"
-                  >
-                    <Text maxFontSizeMultiplier={1.4} style={styles.eyeButtonText}>
-                      {showPassword ? 'Hide' : 'Show'}
-                    </Text>
-                  </HapticPressable>
-                </View>
-              </View>
-
-              <View style={styles.inputContainer}>
-                <Text style={styles.label}>Confirm password</Text>
+                <Text style={styles.label}>Referral code (optional)</Text>
                 <TextInput
                   style={styles.input}
-                  value={formData.confirmPassword}
-                  onChangeText={(v) => updateField('confirmPassword', v)}
-                  placeholder="Re-enter your password"
+                  value={formData.referralCode}
+                  onChangeText={(v) => updateField('referralCode', v)}
+                  placeholder="BH-XXXXXXXX"
                   placeholderTextColor={COLORS.textMuted}
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
+                  autoCapitalize="characters"
                   autoCorrect={false}
-                  autoComplete="off"
-                  textContentType="none"
-                  testID="Register.input.confirmPassword"
-                  accessibilityLabel="Confirm password"
                 />
               </View>
-
-              {ENABLE_PAID_TIERS && (
-                <View style={styles.inputContainer}>
-                  <Text style={styles.label}>Referral code (optional)</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={formData.referralCode}
-                    onChangeText={(v) => updateField('referralCode', v)}
-                    placeholder="BH-XXXXXXXX"
-                    placeholderTextColor={COLORS.textMuted}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                  />
-                </View>
+            )}
+            <HapticPressable scaleDown={0.97}
+              style={[styles.registerButton, isLoading && styles.registerButtonDisabled]}
+              onPress={handleRegister}
+              disabled={isLoading}
+              testID="Register.button.createAccount"
+              accessibilityLabel="Create account"
+              accessibilityRole="button"
+            >
+              {isLoading ? (
+                <ActivityIndicator color={COLORS.background} />
+              ) : (
+                <Text maxFontSizeMultiplier={1.4} style={styles.registerButtonText}>Create Account</Text>
               )}
-
-              <HapticPressable scaleDown={0.97}
-                style={[styles.registerButton, isLoading && styles.registerButtonDisabled]}
-                onPress={handleRegister}
-                disabled={isLoading}
-
-                testID="Register.button.createAccount"
-                accessibilityLabel="Create account"
-                accessibilityRole="button"
-              >
-                {isLoading ? (
-                  <ActivityIndicator color={COLORS.background} />
-                ) : (
-                  <Text maxFontSizeMultiplier={1.4} style={styles.registerButtonText}>Create Account</Text>
-                )}
-              </HapticPressable>
-
-              <Text style={styles.terms}>
-                By creating an account, you agree to our{' '}
-                <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>
-                  Terms of Service
-                </Text>
-                {' '}and{' '}
-                <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>
-                  Privacy Policy
-                </Text>
+            </HapticPressable>
+            <Text style={styles.terms}>
+              By creating an account, you agree to our{' '}
+              <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>
+                Terms of Service
               </Text>
-            </View>
+              {' '}and{' '}
+              <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>
+                Privacy Policy
+              </Text>
+            </Text>
           </View>
 
           <View style={styles.footer}>
@@ -270,28 +272,22 @@ export default function RegisterScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
   keyboardView: {
     flex: 1,
   },
   scrollContent: {
     width: '100%', maxWidth: 560, alignSelf: 'center',
-    padding: SPACING.xl,
+    paddingHorizontal: SPACING.xl,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    marginBottom: SPACING.lg,
-  },
-  backButtonText: {
-    ...TYPOGRAPHY.largeTitle,
-    color: COLORS.text,
+    width: 44, height: 52, alignItems: 'center', justifyContent: 'center',
+    marginLeft: -10, marginBottom: SPACING.lg,
   },
   title: {
-    ...TYPOGRAPHY.h1,
-    color: COLORS.text,
+    ...TYPOGRAPHY.largeTitle,
+    color: COLORS.primaryDark,
     marginBottom: SPACING.sm,
   },
   subtitle: {
@@ -299,16 +295,14 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.xxl,
   },
-  formCard: {
-    width: '100%',
+  form: { gap: SPACING.lg },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md },
+  nameField: { flexGrow: 1, flexBasis: 140 },
+  addPhone: {
+    minHeight: 44, alignSelf: 'flex-start', alignItems: 'center',
+    flexDirection: 'row', gap: SPACING.xs,
   },
-  form: {
-    gap: SPACING.xl - SPACING.xs,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-  },
+  phoneText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flexShrink: 1 },
   inputContainer: {
     gap: SPACING.sm,
   },
@@ -321,7 +315,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingVertical: 14,
     ...TYPOGRAPHY.body,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.border,
     color: COLORS.text,
@@ -330,7 +324,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -352,9 +346,8 @@ const styles = StyleSheet.create({
   registerButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: SPACING.lg,
-    borderRadius: RADIUS.full,
+    borderRadius: RADIUS.md,
     alignItems: 'center',
-    marginTop: SPACING.md,
   },
   registerButtonDisabled: {
     opacity: 0.7,
@@ -376,6 +369,7 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     paddingVertical: SPACING.xl,
   },

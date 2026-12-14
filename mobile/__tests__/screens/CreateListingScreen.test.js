@@ -83,12 +83,16 @@ describe('CreateListingScreen', () => {
     await act(async () => fireEvent.press(screen.getByText('Camera')));
     expect(photos()).toHaveLength(1);
   });
-  it.each([true, false])('defaults a new listing to Town with isVerified=%s', async isVerified => {
+  it.each([true, false])('keeps a listing private until Town is selected with isVerified=%s', async isVerified => {
     mockUser.isVerified = isVerified;
     mockUser.city = 'Upton'; mockUser.state = 'MA';
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await waitFor(() => expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(true));
+    await waitFor(() => expect(screen.getByTestId('CreateListing.button.submit')).toBeEnabled());
+    expect(screen.getByLabelText('Only me').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+    fireEvent.press(screen.getByLabelText('Town'));
+    expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
   });
   it('uses neighborhood when town is not available', async () => {
     api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);
@@ -96,28 +100,28 @@ describe('CreateListingScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await waitFor(() => expect(screen.getByLabelText('Neighborhood').props.accessibilityState.checked).toBe(true));
   });
-  it.each([false, true])('posts to all available audiences unless unchecked (opt out=%s)', async optOut => {
+  it.each([false, true])('defaults to the named neighborhood and preserves Town opt-in on refocus (%s)', async optIn => {
     mockUser.city = 'Upton'; mockUser.state = 'MA';
     api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
-    api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);
+    api.getCommunities.mockResolvedValue([{ id: 'community-1', name: 'Maplewood Estates' }]);
     ImagePicker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///ladder.jpg' }] });
     api.uploadImages.mockResolvedValueOnce(['https://example.com/ladder.jpg']);
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await waitFor(() => ['Friends', 'Neighborhood', 'Town'].forEach(label =>
-      expect(screen.getByLabelText(label).props.accessibilityState.checked).toBe(true)));
-    if (optOut) {
-      fireEvent.press(screen.getByLabelText('Friends'));
-      // Returning to the form must not reset a person's audience choices.
-      await act(async () => useFocusEffect.mock.calls[0][0]());
-      expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
-    }
+
+    await screen.findByText('Post to Maplewood Estates');
+    expect(screen.getByLabelText('Maplewood Estates').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
+    expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+    if (optIn) fireEvent.press(screen.getByLabelText('Town'));
+    await act(async () => { useFocusEffect.mock.calls[1][0](); });
+    expect(screen.getByLabelText(optIn ? 'Post to Maplewood Estates and Town (Upton)' : 'Post to Maplewood Estates')).toBeEnabled();
     fireEvent.changeText(screen.getByLabelText('Listing title'), 'A ladder');
     await act(async () => fireEvent.press(screen.getByText('Camera')));
     await act(async () => fireEvent.press(screen.getByTestId('CreateListing.button.submit')));
     expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
-      visibility: optOut ? ['neighborhood', 'town'] : ['close_friends', 'neighborhood', 'town'],
-      communityId: 'community-1', sharingConfirmed: true,
+      visibility: optIn ? ['neighborhood', 'town'] : ['neighborhood'],
+      communityId: 'community-1', sharingConfirmed: true, townPreviewEnabled: optIn,
     }));
   });
   it.each([['town'], ['private'], ['close_friends']])('preserves a restored %s draft with every audience available', async scope => {
@@ -143,7 +147,7 @@ describe('CreateListingScreen', () => {
     await screen.findByDisplayValue('Private ladder');
     await waitFor(() => expect(api.getFriends).toHaveBeenCalled());
     if (flow === 'relistFrom') expect(screen.getByText('Only you can see this item.')).toBeTruthy();
-    expect(screen.getByText(flow === 'requestMatch' ? 'Send private offer' : 'Save to my inventory')).toBeTruthy();
+    expect(screen.getByText(flow === 'requestMatch' ? 'Send private offer' : 'Save privately')).toBeTruthy();
   });
   it('reveals offline pricing without payout setup', async () => {
     const Screen = require('../../src/screens/CreateListingScreen').default;
@@ -207,18 +211,21 @@ describe('CreateListingScreen', () => {
     }));
   });
 
-  it('defaults to sharing a new listing with friends when no wider audience is available', () => {
+  it('defaults to sharing a new listing with friends when no wider audience is available', async () => {
+    api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
     const CreateListingScreen = require('../../src/screens/CreateListingScreen').default;
     const { getByText } = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
-    expect(getByText('Save shared item')).toBeTruthy();
+    await waitFor(() => expect(getByText('Post to Friends')).toBeTruthy());
   });
 
   it('validates required fields on submit', async () => {
     const CreateListingScreen = require('../../src/screens/CreateListingScreen').default;
     const { getByText, getByTestId } = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
     await waitFor(() => expect(getByTestId('CreateListing.button.submit')).not.toBeDisabled());
-    await act(async () => { fireEvent.press(getByText('Save shared item')); });
-    expect(mockShowError).toHaveBeenCalled();
+    await act(async () => { fireEvent.press(getByTestId('CreateListing.button.submit')); });
+    expect(getByText('Give this item a title.')).toBeTruthy();
+    expect(getByText('Add at least one photo.')).toBeTruthy();
+    expect(mockShowError).not.toHaveBeenCalled();
   });
 
   it('add photo button exists', () => {
@@ -253,4 +260,24 @@ it('retries a lost publication response with the original photo and submission I
   expect(api.uploadImages).toHaveBeenCalledTimes(1);
   expect(api.createListing.mock.calls[1][0]).toEqual(attempt);
   expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+});
+
+
+it('sends a private offer without publishing to any audience', async () => {
+  mockUser.city = 'Upton'; mockUser.state = 'MA';
+  api.getCommunities.mockResolvedValue([{ id: 'group-1' }]);
+  api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
+  ImagePicker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///saw.jpg' }] });
+  api.uploadImages.mockResolvedValueOnce(['https://example.com/saw.jpg']);
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{
+    params: { requestMatch: { id: 'request-1', title: 'Tile saw' } },
+  }} />);
+  await screen.findByDisplayValue('Tile saw');
+  expect(screen.queryByLabelText('Town')).toBeNull();
+  await act(async () => fireEvent.press(screen.getByText('Camera')));
+  await act(async () => fireEvent.press(screen.getByLabelText('Send private offer')));
+  expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
+    requestMatchId: 'request-1', visibility: ['private'], townPreviewEnabled: false,
+  }));
 });

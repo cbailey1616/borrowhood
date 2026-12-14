@@ -1,45 +1,83 @@
-import ShimmerImage from './ShimmerImage';
 import { View, Text, StyleSheet } from 'react-native';
-import ListingOffer from './ListingOffer';
+import ActionButton from './ActionButton';
+import ActionRow from './ActionRow';
 import HapticPressable from './HapticPressable';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+import ShimmerImage from './ShimmerImage';
+import { Ionicons } from './Icon';
+import { listingPrice } from './ListingPrice';
+import { formatCalendarDate } from '../utils/calendarDate';
+import { isTransferListing } from '../utils/directFee';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
-const shortDate = value => value ? new Date(value.slice(0, 10) + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
-export default function PendingRequestCard({ transaction: t, onMessage, onCancel, onViewItem, busy, error, onRetry }) {
+const shortDate = value => formatCalendarDate(value, { month: 'short', day: 'numeric' });
+
+export default function PendingRequestCard({ transaction: t, guidance, onMessage, onCancel, onViewItem, onViewProfile, busy, error, onRetry }) {
   const hasOtherRequests = t.queue?.hasOtherRequests ?? (t.queue?.aheadCount > 0);
-  const waiting = t.queue?.waiting;
+  const owner = t.lender?.firstName || 'the owner';
+  const queueNote = hasOtherRequests && 'Other neighbors have requested this item too.';
+  const listing = { ...t.listing, listingType: t.listingType ?? t.listing.listingType,
+    directFee: t.directFee ?? t.listing.directFee, pricePerDay: t.dailyRate, isFree: !t.dailyRate };
+  const price = listingPrice(listing);
+  const offer = [price.amount, price.unit].filter(Boolean).join(' ');
+  const dates = !isTransferListing(listing) && [shortDate(t.startDate), shortDate(t.endDate)].filter(Boolean).join(' – ');
+  const photo = listing.photos?.[0] || listing.photoUrl;
+
   return <View style={styles.page}>
-    <HapticPressable style={[styles.card, styles.item]} scaleDown={t.listing.photos?.[0] ? 0.97 : 1}
-      accessibilityLabel={`View ${t.listing.title}`} onPress={onViewItem}>
-      <ShimmerImage source={t.listing.photos?.[0] ? { uri: t.listing.photos[0] } : undefined}
-        category={t.listing.category} title={t.listing.title} style={styles.photo} />
-      <View style={{ flex: 1, gap: SPACING.sm }}>
-        <Text style={styles.title}>{t.listing.title}</Text>
-        <ListingOffer listing={{ ...t.listing, listingType: t.listingType ?? t.listing.listingType, directFee: t.directFee ?? t.listing.directFee, pricePerDay: t.dailyRate, isFree: !t.dailyRate }} />
-        <Text style={styles.body}>From {t.lender.firstName}</Text>
-      </View>
-    </HapticPressable>
-    <View style={[styles.card, { backgroundColor: COLORS.primaryMuted }]} testID="Transaction.nextStep" accessibilityLiveRegion="polite">
-      <Text style={styles.title}>{waiting ? 'Reserved for another neighbor' : 'Request sent'}</Text>
-      <Text style={styles.body}>{waiting ? 'Your request is still waiting.' : 'Your request is being reviewed.'}</Text>
-      {hasOtherRequests && <Text style={styles.body}>Multiple people have submitted a request. Some may be ahead of you.</Text>}
-      {!!error && <><Text style={styles.body}>Couldn’t refresh your request.</Text><HapticPressable style={styles.button} onPress={onRetry}><Text maxFontSizeMultiplier={1.4} style={styles.buttonText}>Try again</Text></HapticPressable></>}
+    {!!photo && <ShimmerImage source={{ uri: photo }} category={listing.category} title={listing.title} style={styles.photo} />}
+    <View style={styles.summary}>
+      <Text accessibilityRole="header" style={styles.title}>{listing.title}</Text>
+      <Text style={styles.body}>{[dates, offer].filter(Boolean).join(' · ')}</Text>
     </View>
-    {((t.startDate && !['sell', 'giveaway'].includes(t.listingType)) || t.borrowerMessage) && <View style={styles.card}>
-      {!['sell', 'giveaway'].includes(t.listingType) && !!t.startDate && <Text style={styles.body}>{shortDate(t.startDate)}{t.endDate ? ` – ${shortDate(t.endDate)}` : ''}</Text>}
-      {!!t.borrowerMessage && <Text style={styles.body}>{t.borrowerMessage}</Text>}
+
+    <View style={styles.status} testID="Transaction.nextStep" accessibilityLiveRegion="polite">
+      <HapticPressable style={styles.row} onPress={onViewProfile} accessibilityLabel={`View ${owner}'s profile`}
+        accessibilityValue={{ text: [`${guidance.title}. ${guidance.detail}`, queueNote].filter(Boolean).join(' ') }}>
+        <ShimmerImage source={t.lender.profilePhotoUrl ? { uri: t.lender.profilePhotoUrl } : null}
+          placeholderIcon="person" style={styles.avatar} />
+        <View style={styles.copy}>
+          <Text style={styles.heading}>{guidance.title}</Text>
+          <Text style={styles.secondary}>{guidance.detail}</Text>
+          {queueNote && <Text style={styles.secondary}>{queueNote}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
+      </HapticPressable>
+      {!!error && <>
+        <Text style={styles.body}>Couldn’t refresh your request.</Text>
+        <ActionButton label="Try again" onPress={onRetry} />
+      </>}
+    </View>
+    {!!t.borrowerMessage && <View style={styles.note}>
+      <Text style={styles.heading}>Your note</Text>
+      <Text style={styles.body}>{t.borrowerMessage}</Text>
     </View>}
-    <HapticPressable accessibilityLabel="Message owner" testID="Transaction.button.message" style={styles.button} onPress={onMessage}><Text maxFontSizeMultiplier={1.4} style={styles.buttonText}>Message owner</Text></HapticPressable>
-    <HapticPressable accessibilityLabel="Cancel request" testID="Transaction.button.cancel" style={[styles.button, { borderColor: COLORS.danger, backgroundColor: COLORS.danger }]} disabled={busy} onPress={onCancel}><Text maxFontSizeMultiplier={1.4} style={[styles.buttonText, { color: COLORS.surface }]}>Cancel request</Text></HapticPressable>
+    <ActionRow label="View listing" icon="image" isLast onPress={onViewItem} style={styles.listingLink} />
+    <View style={styles.actions}>
+      {onMessage && <ActionButton label={`Message ${owner}`} accessibilityLabel={`Message ${owner} privately`}
+        testID="Transaction.button.message" variant="primary" onPress={onMessage} disabled={busy} />}
+      {onCancel && <HapticPressable accessibilityLabel="Cancel request" testID="Transaction.button.cancel"
+        style={styles.cancel} disabled={busy} onPress={onCancel}>
+        <Text style={styles.cancelLabel}>Cancel request</Text>
+      </HapticPressable>}
+    </View>
   </View>;
 }
+
+const divider = { borderBottomColor: COLORS.border, borderBottomWidth: StyleSheet.hairlineWidth };
 const styles = StyleSheet.create({
-  page: { gap: SPACING.lg },
-  card: { ...CARD_SURFACE, borderRadius: RADIUS.xl, padding: SPACING.lg, gap: SPACING.md },
-  item: { flexDirection: 'row', alignItems: 'center' },
-  photo: { width: 88, height: 100, borderRadius: RADIUS.md },
-  title: { ...TYPOGRAPHY.title2, color: COLORS.primary },
-  body: { ...TYPOGRAPHY.body, color: COLORS.textSecondary },
-  button: { minHeight: 48, padding: SPACING.md, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.primary, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
-  buttonText: { ...TYPOGRAPHY.button, color: COLORS.primary },
+  page: { flexGrow: 1 },
+  photo: { width: '100%', aspectRatio: 2, maxHeight: 260, borderRadius: RADIUS.md, marginBottom: SPACING.lg },
+  summary: { ...divider, gap: SPACING.xs, paddingBottom: SPACING.lg },
+  title: { ...TYPOGRAPHY.h1, color: COLORS.text },
+  body: { ...TYPOGRAPHY.body, color: COLORS.text },
+  heading: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  secondary: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary },
+  status: { ...divider, gap: SPACING.md, paddingVertical: SPACING.xl },
+  row: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
+  avatar: { width: 46, height: 46, borderRadius: 23 },
+  copy: { flex: 1, gap: SPACING.xs },
+  note: { ...divider, gap: SPACING.sm, paddingVertical: SPACING.lg },
+  listingLink: { ...divider, paddingHorizontal: 0 },
+  actions: { marginTop: 'auto', paddingTop: SPACING.xl, gap: SPACING.sm },
+  cancel: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  cancelLabel: { ...TYPOGRAPHY.buttonSmall, color: COLORS.danger },
 });

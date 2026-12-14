@@ -1,5 +1,5 @@
 import MemberSummary from '../components/MemberSummary';
-import VerifiedBadge from '../components/VerifiedBadge';
+import VerifiedBadge, { VerificationDetailsRow } from '../components/VerifiedBadge';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import api from '../services/api';
 import { haptics } from '../utils/haptics';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
 import useNavigationTask from '../hooks/useNavigationTask';
 
@@ -128,85 +128,51 @@ export default function UserProfileScreen({ route, navigation }) {
     );
   }
 
+  const name = user.displayName || [user.firstName, user.lastName].filter(Boolean).join(' ');
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+  const location = [user.city, user.state].filter(Boolean).join(', ');
+  const joined = user.memberSince ? new Date(user.memberSince) : null;
+  const joinedText = joined && Number.isFinite(joined.getTime())
+    ? 'Joined ' + joined.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : null;
+  const meta = [location, joinedText].filter(Boolean).join('  ·  ');
+
   return (
     <View style={styles.container}>
-      <ScrollView style={{ flex: 1 }}>
-        {/* Header */}
-        <View style={styles.header}>
-          <ShimmerImage placeholderIcon="person"
-            source={{ uri: user.profilePhotoUrl || null }}
-            style={styles.avatar}
-          />
-          <MemberSummary user={user} centered profileHeader badgeSize={24}>
-            <Text style={[styles.name,{flexShrink:1}]}>{user.firstName} {user.lastName}</Text>
-            {user.isVerified === true && <VerifiedBadge size={20} interactive />}
-          </MemberSummary>
-          <View style={styles.metaRow}>
-            {user.city && user.state && (
-              <View style={styles.metaItem}>
-                <Ionicons name="location-outline" size={14} color={COLORS.textSecondary} />
-                <Text maxFontSizeMultiplier={1.4} style={styles.metaText}>{user.city}, {user.state}</Text>
-              </View>
-            )}
-            {user.memberSince && (
-              <View style={styles.metaItem}>
-                <Ionicons name="calendar-outline" size={14} color={COLORS.textSecondary} />
-                <Text maxFontSizeMultiplier={1.4} style={styles.metaText}>
-                  Joined {new Date(user.memberSince).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                </Text>
-              </View>
-            )}
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={styles.content}>
+        <ShimmerImage placeholderIcon="person" source={{ uri: user.profilePhotoUrl || null }} style={styles.avatar}
+          placeholder={initials ? <View style={styles.avatar} accessible={false}>
+            <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{initials}</Text>
+          </View> : undefined} />
+        <MemberSummary user={user} centered profileHeader
+          profileMeta={meta ? <Text style={styles.meta}>{meta}</Text> : null}>
+          <Text style={styles.name} accessibilityRole="header">{name}</Text>
+          {user.isVerified === true && <VerifiedBadge size={20} interactive />}
+        </MemberSummary>
+        {user.isVerified === true && <VerificationDetailsRow />}
+        {!!user.bio && <Text style={styles.bio}>{user.bio}</Text>}
 
-        {/* Bio */}
-        {user.bio && (
-          <View style={styles.bioSection}>
-            <Text style={styles.bio}>{user.bio}</Text>
-          </View>
-        )}
-
-        {/* Action Buttons */}
-        {!isOwnProfile && (
+        {!isOwnProfile && <>
           <View style={styles.actionButtons}>
+            <HapticPressable scaleDown={0.97} style={[styles.actionButton, styles.messageButton]}
+              onPress={handleMessage} disabled={messagesBlocked}>
+              <Text style={styles.messageButtonText}>{messagesBlocked ? 'Blocked' : 'Message'}</Text>
+            </HapticPressable>
             <HapticPressable scaleDown={0.97}
-
-              style={[styles.friendButton, (isFriend || requestPending) && styles.friendButtonActive, requestPending && { opacity: 1 }]}
+              style={[styles.actionButton, styles.friendButton, requestPending && { opacity: 1 }]}
               onPress={isFriend ? () => setRemoveFriendSheetVisible(true) : handleAddFriend}
               accessibilityLabel={friendActionLabel}
               disabled={messagesBlocked || isAddingFriend || requestPending}
             >
-              {isAddingFriend ? (
-                <ActivityIndicator size="small" color={COLORS.white} />
-              ) : isFriend || requestPending ? (
-                <>
-                  <Ionicons name={isFriend ? 'checkmark' : 'time-outline'} size={20} color={COLORS.primary} />
-                  <Text maxFontSizeMultiplier={1.4} style={styles.friendButtonTextActive}>{friendActionLabel}</Text>
-                </>
-              ) : (
-                <>
-                  <Ionicons name="person-add-outline" size={20} color={COLORS.white} />
-                  <Text maxFontSizeMultiplier={1.4} style={styles.friendButtonText}>{friendActionLabel}</Text>
-                </>
-              )}
-            </HapticPressable>
-
-            <HapticPressable
-
-              style={styles.messageButton}
-              onPress={handleMessage}
-              disabled={messagesBlocked}
-              accessibilityState={{ disabled: messagesBlocked }}
-            >
-              <Ionicons name="chatbubble-outline" size={20} color={COLORS.primary} />
-              <Text maxFontSizeMultiplier={1.4} style={styles.messageButtonText}>{messagesBlocked ? 'Blocked' : 'Message'}</Text>
+              {isAddingFriend ? <ActivityIndicator size="small" color={COLORS.primary} /> : <>
+                {(isFriend || requestPending) && (
+                  <Ionicons name={isFriend ? 'checkmark' : 'time-outline'} size={18} color={COLORS.primary} />
+                )}
+                <Text style={styles.friendButtonText}>{friendActionLabel}</Text>
+              </>}
             </HapticPressable>
           </View>
-        )}
-
-        {!isOwnProfile && <View style={{ paddingHorizontal: SPACING.lg }}>
           <UserSafetyActions key={id} userId={id} name={user.firstName} variant="section" onBlockChange={setMessagesBlocked} />
-        </View>}
+        </>}
       </ScrollView>
 
       <ActionSheet
@@ -229,154 +195,40 @@ export default function UserProfileScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
-  cardBox: { ...CARD_SURFACE },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
   errorContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.surface,
   },
   errorText: {
     ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
   },
-  header: {
-    alignItems: 'center',
-    padding: SPACING.xl,
-    backgroundColor: COLORS.surface,
-  },
+  content: { width: '100%', maxWidth: 568, alignSelf: 'center', padding: SPACING.xl },
   avatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 24,
-    backgroundColor: COLORS.gray[700],
-    marginBottom: SPACING.lg,
+    width: 88, height: 88, borderRadius: 44, backgroundColor: COLORS.primaryMuted,
+    alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginBottom: SPACING.md,
   },
-  name: {
-    ...TYPOGRAPHY.title2,
-    letterSpacing: 0,
-    textAlign: 'center',
-    color: COLORS.text,
+  initials: { ...TYPOGRAPHY.h1, color: COLORS.primary },
+  name: { ...TYPOGRAPHY.title2, flexShrink: 1, textAlign: 'center', color: COLORS.text },
+  meta: { ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary, textAlign: 'center' },
+  bio: { ...TYPOGRAPHY.body, color: COLORS.text, marginTop: SPACING.lg },
+  actionButtons: { flexDirection: 'row', flexWrap: 'wrap', marginVertical: SPACING.xl, gap: SPACING.md },
+  actionButton: {
+    flexGrow: 1, flexBasis: 128, minHeight: 52, padding: SPACING.sm, borderRadius: RADIUS.md,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.xs,
   },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: SPACING.md,
-    marginTop: SPACING.md,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  metaText: {
-    ...TYPOGRAPHY.caption1,
-    color: COLORS.textSecondary,
-  },
-  bioSection: {
-    padding: SPACING.lg,
-    backgroundColor: COLORS.surface,
-    marginTop: 1,
-  },
-  bio: {
-    ...TYPOGRAPHY.bodySmall,
-    color: COLORS.textSecondary,
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    ...TYPOGRAPHY.h3,
-    color: COLORS.text,
-    marginBottom: SPACING.md,
-  },
-  emptyRatings: {
-    ...CARD_SURFACE,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.md,
-    padding: SPACING.xxl,
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  listingsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.md,
-  },
-  listingCard: {
-    ...CARD_SURFACE,
-    width: '47%',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.md,
-    overflow: 'hidden',
-  },
-  listingImage: {
-    width: '100%',
-    height: 120,
-    backgroundColor: COLORS.gray[700],
-  },
-  listingInfo: {
-    padding: 10,
-  },
-  listingTitle: {
-    ...TYPOGRAPHY.bodySmall,
-    color: COLORS.text,
-    fontFamily: 'DMSans_500Medium',
-    fontWeight: '500',
-  },
-  listingPrice: {
-    ...TYPOGRAPHY.footnote,
-    color: COLORS.primary,
-    marginTop: SPACING.xs,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
-  messageButton: {
-    flexDirection: 'row',
-    height: 52,
-    paddingHorizontal: SPACING.lg,
-    borderRadius: RADIUS.md,
-    borderWidth: 1.5,
-    borderColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-  },
-  messageButtonText: {
-    ...TYPOGRAPHY.buttonSmall,
-    color: COLORS.primary,
-  },
-  friendButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: SPACING.lg,
-    borderRadius: RADIUS.md,
-    gap: SPACING.sm,
-  },
-  friendButtonActive: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-  },
-  friendButtonText: {
-    ...TYPOGRAPHY.button,
-    color: COLORS.white,
-  },
-  friendButtonTextActive: {
-    ...TYPOGRAPHY.button,
-    color: COLORS.primary,
-  },
+  messageButton: { backgroundColor: COLORS.primary },
+  messageButtonText: { ...TYPOGRAPHY.button, flexShrink: 1, color: COLORS.white, textAlign: 'center' },
+  friendButton: { borderWidth: 1, borderColor: COLORS.primary },
+  friendButtonText: { ...TYPOGRAPHY.button, flexShrink: 1, color: COLORS.primary, textAlign: 'center' },
 });

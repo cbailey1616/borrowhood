@@ -1,6 +1,7 @@
 import React from 'react';
 import { DeviceEventEmitter, StyleSheet, View } from 'react-native';
-import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
+import { UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
 import api from '../../src/services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as ImagePicker from 'expo-image-picker';
@@ -418,6 +419,9 @@ describe('ChatScreen', () => {
     await waitFor(() => expect(screen.getByLabelText('Send message')).not.toBeDisabled());
     await act(async () => fireEvent.press(screen.getByLabelText('Send message')));
     const firstPayload = api.sendMessage.mock.calls[0][0];
+    expect(screen.getByText('Drill · Can I borrow it?')).toBeTruthy();
+    expect(screen.queryByText(/About item:/)).toBeNull();
+    expect(screen.queryByLabelText('Refresh conversation')).toBeNull();
     fireEvent.changeText(input, 'Another thought');
     await act(async () => fireEvent.press(screen.getByText('Retry send')));
     expect(api.sendMessage).toHaveBeenLastCalledWith(firstPayload);
@@ -532,6 +536,89 @@ describe('private message threads', () => {
     api.getConversation.mockImplementation(async (_id, params) => params?.threadId
       ? { conversation, thread: root, messages: [child], hasMore: false }
       : { conversation, messages: [root], hasMore: false });
+  });
+  it('shows a first Reply at the end of a group and keeps older threads easy to open', async () => {
+    const messages = [
+      { ...root, id: 'older', content: 'Earlier question', replyCount: 1 },
+      { ...root, id: 'middle', content: 'More details', replyCount: 0 },
+      { ...root, id: 'last', content: 'One more thing', replyCount: 0 },
+    ];
+    api.getConversation.mockResolvedValue({ conversation, messages });
+    const Bubble = require('../../src/components/MessageBubble').default;
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />);
+    await screen.findByLabelText('Reply to Alice Jones');
+    expect(screen.getByLabelText('View 1 reply to message')).toBeTruthy();
+    expect(screen.getAllByLabelText('Reply to Alice Jones')).toHaveLength(1);
+    expect(screen.queryByText('Alice Jones')).toBeNull();
+    expect(screen.UNSAFE_getAllByType(Bubble).map(bubble => bubble.props.hideTime)).toEqual([true, true, false]);
+    fireEvent(screen.getByText('More details'), 'longPress');
+    expect(screen.getByText('Reply in thread')).toBeTruthy();
+    expect(screen.getByText('Report or block')).toBeTruthy();
+  });
+  it('opens a first reply without moving a photo out of the main draft, then returns on native Back', async () => {
+    const post = { ...root, replyCount: 0 };
+    api.getConversation.mockImplementation(async (_id, params) => params?.threadId
+      ? { conversation, thread: post, messages: [] } : { conversation, messages: [post] });
+    ImagePicker.launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///main.jpg' }] });
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />);
+    await screen.findByText(post.content);
+    await waitFor(() => expect(screen.getByLabelText('Attach a photo')).not.toBeDisabled());
+    fireEvent.press(screen.getByLabelText('Attach a photo'));
+    await act(async () => fireEvent.press(await screen.findByText('Choose from library')));
+    expect(await screen.findByText('Photo ready to send')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Reply to Alice Jones'));
+    await screen.findByText('No replies yet.');
+    expect(screen.getByText('Replies · Alice Jones')).toBeTruthy();
+    expect(screen.queryByText('Photo ready to send')).toBeNull();
+    expect(screen.getByLabelText('Thread reply').props.placeholder).toBe('Reply in thread…');
+    const [active, back] = usePreventRemove.mock.calls.at(-1);
+    expect(active).toBe(true);
+    act(() => back({ data: { action: { type: 'GO_BACK' } } }));
+    await screen.findByLabelText('Send message');
+    expect(screen.getByText('Photo ready to send')).toBeTruthy();
+    expect(usePreventRemove.mock.calls.at(-1)[0]).toBe(false);
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+  it('places the original message in the header only after it scrolls offscreen', async () => {
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id, threadId: root.id } }} />);
+    await screen.findByText(child.content);
+    const header = () => within(screen.getByTestId('Chat.profileHeader'));
+    expect(header().queryByText(root.content)).toBeNull();
+    fireEvent(screen.getByTestId('Chat.threadRoot'), 'layout', { nativeEvent: { layout: { height: 104 } } });
+    const scroll = y => fireEvent.scroll(screen.getByTestId('Chat.messages'), {
+      nativeEvent: { contentSize: { height: 1200 }, layoutMeasurement: { height: 600 }, contentOffset: { y } },
+    });
+    scroll(180);
+    expect(header().getByText(root.content)).toBeTruthy();
+    scroll(0);
+    expect(header().queryByText(root.content)).toBeNull();
+  });
+  it('does not turn an unsupported reply notification into a main conversation send', async () => {
+    api.getMessageCapabilities.mockResolvedValue({ threadedMessages: false });
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id, threadId: root.id } }} />);
+    await screen.findByText(/Replies are unavailable/);
+    expect(screen.queryByLabelText('Send message')).toBeNull();
+    expect(api.getConversation).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Back to conversation'));
+    await screen.findByLabelText('Send message');
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+  it('retries a failed thread fetch in place before allowing a reply', async () => {
+    api.getConversation.mockRejectedValueOnce(new Error('offline'));
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id, threadId: root.id } }} />);
+    await screen.findByLabelText('Refresh replies');
+    expect(screen.getByLabelText('Send reply')).toBeDisabled();
+    expect(screen.getByLabelText('Attach a photo')).toBeDisabled();
+    expect(screen.queryByText('No replies yet.')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Refresh replies'));
+    await screen.findByText(child.content);
+    expect(api.getConversation).toHaveBeenLastCalledWith(conversation.id, expect.objectContaining({ threadId: root.id }));
+    expect(screen.queryByLabelText('Refresh replies')).toBeNull();
   });
   it('opens replies with their original message and sends inside the thread', async () => {
     const Screen = require('../../src/screens/ChatScreen').default;

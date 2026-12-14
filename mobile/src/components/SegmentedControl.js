@@ -26,6 +26,7 @@ export default function SegmentedControl({
   style,
   testID,
   variant,
+  fitContent = false,
 }) {
   const reduceMotion = useReduceMotion();
   const containerWidth = useSharedValue(0);
@@ -64,13 +65,13 @@ export default function SegmentedControl({
   );
 
   if (variant === 'underline') return (
-    <View testID={testID} style={[styles.tabs, style]}>
+    <View testID={testID} style={[styles.tabs, fitContent && { flexGrow: 1 }, style]}>
       {segments.map((segment, index) => (
         <HapticPressable key={index} onPress={() => handlePress(index)}
           testID={testID ? `${testID}.${index}` : undefined}
           accessibilityLabel={segmentLabel(segment)} accessibilityRole="tab"
           accessibilityState={{ selected: selectedIndex === index }}
-          style={[styles.tab, selectedIndex === index && styles.tabSelected]}>
+          style={[styles.tab, fitContent && styles.naturalTab, selectedIndex === index && styles.tabSelected]}>
           <SegmentLabel segment={segment} style={[styles.segmentText, styles.tabText, segments.length>3&&{fontSize: TYPOGRAPHY.bodySmall.fontSize}, selectedIndex === index && styles.segmentTextActive]}/>
         </HapticPressable>
       ))}
@@ -107,6 +108,7 @@ export default function SegmentedControl({
 const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: COLORS.border },
   tab: { flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: SPACING.sm, paddingVertical: SPACING.sm, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  naturalTab: { flexBasis: 'auto', flexShrink: 0, flexGrow: 1, minWidth: 44, paddingHorizontal: SPACING.xs },
   tabSelected: { borderBottomColor: COLORS.primary },
   tabText: { color: COLORS.primary },
   container: {

@@ -347,17 +347,13 @@ describe('CreateRequest', () => {
       expect(getByPlaceholderText(/Power drill/)).toBeTruthy();
     });
 
-    // Title is the only required field (Category is optional). Submit with an
-    // empty title and validation should fire.
+    await waitFor(() => expect(getByText('Post to Test Hood')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(getByText('Post in Wanted'));
+      fireEvent.press(getByText('Post to Test Hood'));
     });
 
-    expect(mockShowError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'validation',
-      })
-    );
+    expect(getByText('What do you need to borrow?')).toBeTruthy();
+    expect(mockShowError).not.toHaveBeenCalled();
   });
 });
 

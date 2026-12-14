@@ -118,8 +118,8 @@ describe('Borrow Flow Integration', () => {
       <TransactionDetailScreen navigation={mockNavigation} route={route} />
     );
     await waitFor(() => {
-      expect(getByText('Request sent')).toBeTruthy();
-      expect(getByText('Message owner')).toBeTruthy();
+      expect(getByText('Waiting for Alice')).toBeTruthy();
+      expect(getByText('Message Alice')).toBeTruthy();
       expect(getByText('Cancel request')).toBeTruthy();
     });
   });

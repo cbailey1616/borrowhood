@@ -381,7 +381,7 @@ export default function RootNavigator({ navigationRef }) {
               route.params?.mode === 'counter' ? 'Counter Proposal' : 'Decline Claim'
             )}
           />
-          <Stack.Screen name="Projects" component={ProjectsScreen} options={{ ...sharedScreenOptions, title: 'Make a little happen', headerShown: false }} />
+          <Stack.Screen name="Projects" component={ProjectsScreen} options={{ ...sharedScreenOptions, title: 'Ideas', headerShown: false }} />
           <Stack.Screen
             name="Exchanges"
             component={readableScreens.Exchanges}

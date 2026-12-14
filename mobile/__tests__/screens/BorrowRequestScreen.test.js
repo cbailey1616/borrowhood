@@ -68,6 +68,19 @@ describe('BorrowRequestScreen', () => {
     expect(Math.round((new Date(request.endDate) - new Date(request.startDate)) / 86400000)).toBe(1);
   });
 
+  it.each([
+    [new Date(2027, 10, 6, 13), '2027-11-06', '2027-11-07'],
+    [new Date(2027, 2, 13, 13), '2027-03-13', '2027-03-14'],
+    [new Date(2027, 11, 31, 23, 30), '2027-12-31', '2028-01-01'],
+  ])('submits the selected local day and next day for a one-day loan starting %s', async (pickup, startDate, endDate) => {
+    const Screen = require('../../src/screens/BorrowRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: { ...listing, maxDuration: 1 } } }} />);
+    fireEvent.press(await screen.findByText('Pickup'));
+    fireEvent(screen.UNSAFE_getByType('DateTimePicker'), 'change', { type: 'set' }, pickup);
+    await act(async () => fireEvent.press(screen.getByText('Send Request')));
+    expect(api.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ startDate, endDate }));
+  });
+
   it('message input accepts text', async () => {
     const BorrowRequestScreen = require('../../src/screens/BorrowRequestScreen').default;
     const { findByLabelText } = render(<BorrowRequestScreen navigation={mockNavigation} route={route} />);

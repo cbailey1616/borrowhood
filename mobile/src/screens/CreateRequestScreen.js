@@ -1,20 +1,15 @@
-import RequestTypeIcon from '../components/RequestTypeIcon';
-import TextInput from '../components/AppTextInput';
-import RequestPhotoPicker from '../components/RequestPhotoPicker';
-import { REQUIRE_IDENTITY_VERIFICATION } from '../utils/config';
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import RequestFields from '../components/RequestFields';
+import { useState, useEffect, useRef } from 'react';
 import useFormDraft from '../hooks/useFormDraft';
 import useNavigationTask from '../hooks/useNavigationTask';
 import DraftStatus from '../components/DraftStatus';
+import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
-import { availableSharingAudiences } from '../utils/sharingAudiences';
-import { localDate, requestDatePreset, requestAudienceProblem } from '../utils/requestForm';
+import { localDate, requestDatePreset } from '../utils/requestForm';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   Keyboard,
   ActivityIndicator,
   Platform,
@@ -26,13 +21,11 @@ import CategoryIcon from '../components/CategoryIcon';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
-import { CARD_SURFACE, COLORS, VISIBILITY_LABELS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
+import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
-import { checkPremiumGate } from '../utils/premiumGate';
 
-const ALL_VISIBILITIES = ['close_friends', 'neighborhood', 'town'];
 
 const EXPIRATION_OPTIONS = [
   { value: '1d', label: '1 Day' },
@@ -44,7 +37,8 @@ const EXPIRATION_OPTIONS = [
 
 export default function CreateRequestScreen({ navigation, route }) {
   const startNavigationTask = useNavigationTask(navigation);
-  const { user, isGracePeriodActive } = useAuth();
+  const { user } = useAuth();
+  const titleRef = useRef(null);
   const { showError, showToast } = useError();
   const requestSource = route?.params?.projectItemId ? `project.${route.params.projectItemId}` : route?.params?.initialTitle ? `idea.${route.params.initialTitle}` : 'new';
   const draftScope = user?.id ? `${user.id}.request.${requestSource}` : null;
@@ -54,7 +48,7 @@ export default function CreateRequestScreen({ navigation, route }) {
     title: route?.params?.initialTitle || '',
     description: '',
     categoryId: null,
-    visibility: ['close_friends'],
+    visibility: [],
     neededFrom: '',
     neededUntil: '',
     expiresIn: '1w',
@@ -62,29 +56,15 @@ export default function CreateRequestScreen({ navigation, route }) {
   });
   const [showDetails, setShowDetails] = useState(false);
   const [rangePicker, setRangePicker] = useState(null);
-  const [friends, setFriends] = useState({ loading: true, count: 0, error: false });
-  const loadFriends = useCallback(async () => {
-    setFriends(prev => ({ ...prev, loading: true }));
-    try { const data = await api.getFriends(); setFriends({ loading: false, count: data.length, error: false }); }
-    catch { setFriends({ loading: false, count: 0, error: true }); }
-  }, []);
-  useFocusEffect(useCallback(() => { loadFriends(); }, [loadFriends]));
-  const audienceProblem = requestAudienceProblem(formData.visibility, friends);
+  const audience = usePostAudiences({ user, navigation, formData, setFormData, draft, request: true });
+  const { communityId } = audience;
   const [categories, setCategories] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({ title: false, categoryId: false });
   const [showCategorySheet, setShowCategorySheet] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const customExpiryDate = new Date(formData.customExpiry);
-  const [communityId, setCommunityId] = useState(undefined); // undefined = loading, null = no community
-
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    api.getCommunities({ member: true }).then(communities => {
-      if (active) setCommunityId(communities?.[0]?.id || null);
-    }).catch(() => { if (active) setCommunityId(null); });
-    return () => { active = false; };
-  }, []));
+  const disabled = isSubmitting || Boolean(audience.problem) || !draft.ready;
 
   useEffect(() => {
     const fetchData = async () => {
@@ -107,24 +87,20 @@ export default function CreateRequestScreen({ navigation, route }) {
 
   const submitting = useRef(false);
   const handleSubmit = async () => {
-    if (audienceProblem || !draft.ready || submitting.current) return;
+    if (disabled || submitting.current) return;
     const isCurrent = startNavigationTask();
     if ((formData.expiresIn === 'custom' && customExpiryDate <= new Date()) || (formData.neededUntil && formData.neededUntil < localDate(new Date()))) {
       setShowDetails(true);
       return showError({ message: 'This draft’s dates have passed. Choose new dates before posting.' });
     }
     const errors = {
-      title: !formData.title.trim(),
+      title: formData.title.trim().length < 3,
     };
 
     if (errors.title) {
       setFieldErrors(errors);
       haptics.warning();
-      showError({
-        type: 'validation',
-        title: 'Almost There',
-        message: 'A few fields still need your attention — they\'re highlighted above.',
-      });
+      titleRef.current?.focus();
       return;
     }
 
@@ -140,11 +116,11 @@ export default function CreateRequestScreen({ navigation, route }) {
           type: formData.type,
           categoryId: formData.categoryId,
           visibility: formData.visibility,
-          townPreviewEnabled: true,
+          townPreviewEnabled: formData.visibility.includes('town'),
           neededFrom: formData.neededFrom || undefined,
           neededUntil: formData.neededUntil || undefined,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          communityId: communityId,
+          communityId,
         };
 
         if (formData.expiresIn === 'never') {
@@ -160,7 +136,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       await api.createRequest(payload);
       await draft.clear().catch(() => showToast('Wanted post published. The local draft could not be cleared.', 'info'));
       haptics.success();
-      showToast('Your wanted post is live!', 'success');
+      showToast('Wanted post published.', 'success');
       if (isCurrent()) navigation.goBack();
     } catch (error) {
       showError({
@@ -172,33 +148,6 @@ export default function CreateRequestScreen({ navigation, route }) {
     }
   };
 
-  // Only show 'neighborhood' visibility if user is in a community
-  const availableVisibilities = communityId
-    ? ALL_VISIBILITIES
-    : ALL_VISIBILITIES.filter(v => v !== 'neighborhood');
-
-  // A town request advertises a need, never the requester's inventory.
-  const sharingChosen = useRef(false);
-  useEffect(() => {
-    if (communityId === undefined || friends.loading || !draft.ready || draft.restored || sharingChosen.current) return;
-    const visibility = availableSharingAudiences({
-      friendsAvailable: friends.count > 0,
-      neighborhoodAvailable: Boolean(communityId),
-      townAvailable: Boolean(user?.city?.trim() && user?.state?.trim()),
-    });
-    updateField('visibility', visibility.length ? visibility : ['close_friends']);
-    sharingChosen.current = true;
-  }, [communityId, friends.loading, friends.count, draft.ready, draft.restored, user?.city, user?.state]);
-
-  // Loading state while checking community
-  if (communityId === undefined) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.spinner} />
-      </View>
-    );
-  }
-
   return (
     <>
     <KeyboardAwareScrollView
@@ -208,96 +157,20 @@ export default function CreateRequestScreen({ navigation, route }) {
       enableOnAndroid={true}
       extraScrollHeight={Platform.OS === 'ios' ? 20 : 0}
     >
-      {/* Neighborhood hint when user has no community */}
       <DraftStatus draft={draft} quiet />
-      {showDetails && communityId === null && (
-        <HapticPressable
-          style={styles.communityHint}
-          onPress={() => navigation.navigate('JoinCommunity', { fromPosting: true })}
-          haptic={null}
-        >
-          <Ionicons name="home-outline" size={18} color={COLORS.primary} />
-          <Text style={styles.communityHintText}>
-            Join a neighborhood to reach more people nearby
-          </Text>
-          <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
+
+      <RequestFields formData={formData} updateField={updateField} titleRef={titleRef}
+        titleError={fieldErrors.title} disabled={isSubmitting}>
+        <HapticPressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }}
+          onPress={() => setShowDetails(value => !value)} style={styles.more}>
+          <Ionicons name={showDetails ? 'chevron-up' : 'add'} size={20} color={COLORS.primary} />
+          <Text style={styles.moreLabel}>{showDetails ? 'Hide options' : 'Category and expiry'}</Text>
         </HapticPressable>
-      )}
-
-      {/* Type Toggle */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>I’m looking for…</Text>
-        <View style={styles.options}>
-          {[
-            { value: 'item', label: 'Item' },
-            { value: 'service', label: 'Help' },
-          ].map((opt) => {
-            const isSelected = formData.type === opt.value;
-            return (
-              <HapticPressable
-                key={opt.value}
-                style={[styles.typeChoice, isSelected && styles.typeChoiceSelected]}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: isSelected }}
-                onPress={() => updateField('type', opt.value)}
-                haptic="selection"
-              >
-                <RequestTypeIcon type={opt.value} size={32} />
-                <Text style={styles.typeTitle}>
-                  {opt.label}
-                </Text>
-              </HapticPressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* Title */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>
-          What are you looking for? *
-        </Text>
-        <TextInput
-          style={[styles.input, fieldErrors.title && styles.fieldError]}
-          value={formData.title}
-          onChangeText={(v) => updateField('title', v)}
-          placeholder={formData.type === 'service' ? 'e.g., Help moving a sofa, Lawn mowing' : 'e.g., Power drill, Ladder, Moving boxes'}
-          placeholderTextColor={COLORS.textSecondary}
-          maxLength={255}
-          autoCapitalize="sentences"
-          autoCorrect={true}
-          spellCheck={true}
-        />
-      </View>
-
-      {formData.type === 'item' && <RequestPhotoPicker uri={formData.photoUri} onChange={uri => updateField('photoUri', uri)} disabled={isSubmitting} />}
-
-      {/* Description */}
-      <HapticPressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }} onPress={() => setShowDetails(!showDetails)} style={{ minHeight: 56, paddingHorizontal: 16, marginBottom: SPACING.md, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1.5, borderColor: COLORS.primary, borderRadius: RADIUS.md, backgroundColor: COLORS.surface }}>
-        <Ionicons name="document-text-outline" size={22} color={COLORS.primary} />
-        <Text maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.button, color: COLORS.primary, flex: 1 }}>{showDetails ? 'Hide details' : 'Add details'}</Text>
-        <Ionicons name={showDetails ? 'chevron-up' : 'add'} size={20} color={COLORS.primary} />
-      </HapticPressable>
-      {showDetails && <>
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>Details (optional)</Text>
-        <TextInput
-          style={[styles.input, styles.textArea]}
-          value={formData.description}
-          onChangeText={(v) => updateField('description', v)}
-          placeholder="Add more details about what you need..."
-          placeholderTextColor={COLORS.textSecondary}
-          multiline
-          numberOfLines={4}
-          maxLength={2000}
-          autoCapitalize="sentences"
-          autoCorrect={true}
-          spellCheck={true}
-        />
-      </View>
+      </RequestFields>
+      {showDetails && <DraftStatus draft={draft} allowDiscard quiet />}
 
       {/* Category */}
-      {categories.length > 0 && (
+      {showDetails && categories.length > 0 && (
         <View style={styles.section}>
           <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.categoryId && styles.fieldErrorLabel]}>Category</Text>
           <HapticPressable
@@ -324,7 +197,6 @@ export default function CreateRequestScreen({ navigation, route }) {
       )}
 
       {/* Date Range */}
-      </>}
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>When do you need it?</Text>
         <View style={styles.options}>
@@ -359,7 +231,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       </View>
 
       {/* Expires After */}
-      <Text style={styles.hint}>{formData.expiresIn === 'never' ? 'Visible until you close it.' : formData.expiresIn === 'custom' ? `Visible until ${customExpiryDate.toLocaleDateString()}.` : `Visible for ${EXPIRATION_OPTIONS.find(opt => opt.value === formData.expiresIn)?.label.toLowerCase() || 'your chosen time'}.`} Change this in optional details.</Text>
+      <Text style={styles.hint}>{formData.expiresIn === 'never' ? 'Visible until you close it.' : formData.expiresIn === 'custom' ? `Visible until ${customExpiryDate.toLocaleDateString()}.` : `Visible for ${EXPIRATION_OPTIONS.find(opt => opt.value === formData.expiresIn)?.label.toLowerCase() || 'your chosen time'}.`}</Text>
       {showDetails &&
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>Expires after</Text>
@@ -439,33 +311,24 @@ export default function CreateRequestScreen({ navigation, route }) {
 
       {/* Visibility */}
       <View style={styles.section}>
-        <SharingPicker request value={formData.visibility} onChange={next => {
-          sharingChosen.current = true;
-          updateField('visibility', next.visibility);
-        }}
-          audienceProblem={audienceProblem} audienceLoading={friends.loading}
-          friendsAvailable={friends.count > 0} onInviteFriends={() => navigation.navigate('Friends', { fromPosting: true })}
-          onRetryAudience={friends.error ? loadFriends : undefined}
-          neighborhoodAvailable={Boolean(communityId)}
-          onJoinNeighborhood={() => navigation.navigate('JoinCommunity', { fromPosting: true })}
-          onCreateNeighborhood={() => navigation.navigate('JoinCommunity', { create: true, fromPosting: true })} />
+        <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
       </View>
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         testID="CreateRequest.button.submit"
-        accessibilityLabel="Post in Wanted"
+        accessibilityLabel={audience.label}
         style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
         onPress={handleSubmit}
-        disabled={isSubmitting || Boolean(audienceProblem) || !draft.ready}
+        disabled={disabled}
         accessibilityRole="button"
-        accessibilityState={{ disabled: isSubmitting || Boolean(audienceProblem) || !draft.ready }}
+        accessibilityState={{ disabled }}
         haptic="light"
       >
         {isSubmitting ? (
           <ActivityIndicator color={COLORS.white} />
         ) : (
-          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>Post in Wanted</Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{audience.label}</Text>
         )}
       </HapticPressable>
     </KeyboardAwareScrollView>
@@ -489,36 +352,11 @@ export default function CreateRequestScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  typeChoice: { flexGrow: 1, flexBasis: 130, padding: SPACING.lg, gap: 6, alignItems: 'center', borderRadius: RADIUS.lg, backgroundColor: COLORS.surface, borderWidth: 2, borderColor: COLORS.border },
-  typeChoiceSelected: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
-  typeTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  more: { flexDirection: 'row', minHeight: 44, alignItems: 'center', gap: SPACING.sm },
+  moreLabel: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-  },
-  communityHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.tints.primary15,
-    padding: SPACING.lg,
-    borderRadius: RADIUS.md,
-    gap: SPACING.sm,
-    marginBottom: SPACING.xl,
-  },
-  communityHintText: {
-    ...TYPOGRAPHY.footnote,
-    flex: 1,
-    fontSize: TYPOGRAPHY.bodySmall.fontSize,
-    color: COLORS.text,
   },
   content: {
     padding: SPACING.xl - 4,
@@ -594,10 +432,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     color: COLORS.text,
   },
-  textArea: {
-    height: 100,
-    textAlignVertical: 'top',
-  },
   dateRow: {
     flexDirection: 'row',
     gap: SPACING.md,
@@ -664,23 +498,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     fontFamily: 'DMSans_500Medium',
   },
-  infoCard: {
-    ...CARD_SURFACE,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: COLORS.tints.primary15,
-    padding: SPACING.lg,
-    borderRadius: RADIUS.md,
-    gap: SPACING.md,
-    marginBottom: SPACING.xl,
-  },
-  infoText: {
-    ...TYPOGRAPHY.footnote,
-    flex: 1,
-    fontSize: TYPOGRAPHY.bodySmall.fontSize,
-    color: COLORS.text,
-    lineHeight: 20,
-  },
   submitButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: SPACING.lg,
@@ -692,6 +509,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   submitButtonText: {
+    textAlign: 'center', paddingHorizontal: SPACING.md,
     ...TYPOGRAPHY.button,
     fontSize: TYPOGRAPHY.body.fontSize,
     color: COLORS.white,

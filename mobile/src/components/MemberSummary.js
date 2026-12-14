@@ -1,24 +1,49 @@
 import { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import HapticPressable from './HapticPressable';
+import { Ionicons } from './Icon';
 import NeighborRankBadge from './NeighborRankBadge';
 import RankInfoSheet from './RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
 import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 
-export default function MemberSummary({ user, children, centered = false, openRating = false, onRatingClose, profileHeader = false, showExchangeCount = true, compact = false, badgeSize = 16 }) {
+function profileFeedback({ count, percent }) {
+  if (!Number.isInteger(count) || count <= 0) return null;
+  const ratings = `${count} ${count === 1 ? 'rating' : 'ratings'}`;
+  return Number.isFinite(percent) && percent >= 0 && percent <= 100
+    ? `${percent}% positive · ${ratings}` : ratings;
+}
+
+export default function MemberSummary({ user, children, centered = false, openRating = false, onRatingClose, profileHeader = false, profileMeta, showExchangeCount = true, compact = false, badgeSize = 16 }) {
   const [showRanks, setShowRanks] = useState(false);
   const { completedCount, isNew, rank } = memberReputation(user);
-  const exchangeLabel = Number.isFinite(completedCount)
+  const exchangeLabel = Number.isInteger(completedCount) && completedCount >= 0
     ? `${completedCount} completed ${completedCount === 1 ? 'exchange' : 'exchanges'}`
     : 'Exchange count unavailable';
   const ratingLabel = rank ? `Neighbor rating: ${isNew ? rank.label : `${rank.tone}, ${rank.label}`}` : null;
 
+  const feedbackLabel = profileHeader ? profileFeedback(user.endorsement ?? {}) : null;
+
   return <View style={[styles.summary, centered && styles.centered]}>
     <View testID="MemberSummary.identity" style={[styles.identityRow, centered && styles.identityCentered, profileHeader && styles.profileIdentity, compact && { gap: 4, flexWrap: 'nowrap' }]}>
       <View style={styles.nameRow}>{children}</View>
-      <NeighborRankBadge rank={rank} size={badgeSize} showName={profileHeader}
-        accessibilityLabel={profileHeader ? undefined : ratingLabel} onPress={() => setShowRanks(true)} />
+      {!profileHeader && <NeighborRankBadge rank={rank} size={badgeSize}
+        accessibilityLabel={ratingLabel} onPress={() => setShowRanks(true)} />}
     </View>
+    {profileHeader && <>
+      {profileMeta}
+      <HapticPressable style={styles.exchanges} onPress={() => setShowRanks(true)}
+        pressedBackgroundColor={COLORS.cardHover}
+        accessibilityLabel={[exchangeLabel, isNew && 'New neighbor', feedbackLabel].filter(Boolean).join('. ')}
+        accessibilityHint="Shows how neighbor ranks work">
+        <View style={styles.exchangeInfo}>
+          <Text style={styles.exchangeLabel}>{exchangeLabel}</Text>
+          {isNew && <Text style={styles.secondary}>New neighbor</Text>}
+          {feedbackLabel && <Text style={styles.secondary}>{feedbackLabel}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
+      </HapticPressable>
+    </>}
     {!profileHeader && showExchangeCount && <Text style={[styles.secondary, centered && styles.textCentered]}>{exchangeLabel}</Text>}
     {(showRanks || openRating) && <RankInfoSheet isVisible onClose={() => { setShowRanks(false); onRatingClose?.(); }} currentRank={rank} isNew={isNew} />}
   </View>;
@@ -31,6 +56,13 @@ const styles = StyleSheet.create({
   identityCentered: { justifyContent: 'center' },
   profileIdentity: { width: '100%', flexWrap: 'nowrap', gap: SPACING.xs },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
+  exchanges: {
+    flexDirection: 'row', alignItems: 'center', width: '100%', minHeight: 52,
+    borderTopWidth: 1, borderBottomWidth: 1, borderColor: COLORS.borderLight,
+    paddingVertical: SPACING.lg, marginTop: SPACING.lg, gap: SPACING.sm,
+  },
+  exchangeInfo: { flex: 1, gap: SPACING.xs },
+  exchangeLabel: { ...TYPOGRAPHY.headline, color: COLORS.text },
   secondary: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   textCentered: { textAlign: 'center' },
 });

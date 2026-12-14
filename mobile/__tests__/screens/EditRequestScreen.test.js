@@ -57,7 +57,8 @@ describe('EditRequestScreen', () => {
     const Screen = require('../../src/screens/EditRequestScreen').default;
     const { getByText } = render(<Screen navigation={mockNavigation} route={emptyRoute} />);
     await act(async () => { fireEvent.press(getByText(/Save/i)); });
-    expect(mockShowError).toHaveBeenCalled();
+    expect(getByText('What do you need to borrow?')).toBeTruthy();
+    expect(mockShowError).not.toHaveBeenCalled();
   });
 
   it('title is editable', () => {
@@ -65,4 +66,18 @@ describe('EditRequestScreen', () => {
     const { getByDisplayValue } = render(<Screen navigation={mockNavigation} route={route} />);
     fireEvent.changeText(getByDisplayValue('Need a Drill'), 'Updated Title');
   });
+});
+
+it('keeps the saved neighborhood when the server did not return its ID', async () => {
+  api.getCommunities.mockResolvedValueOnce([{ id: 'another', name: 'Laurel Hill' }]);
+  const Screen = require('../../src/screens/EditRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {
+    request: { id: 'req-1', title: 'Need a drill', visibility: 'neighborhood' },
+  } }} />);
+  await waitFor(() => expect(screen.getByLabelText('Save changes · Neighborhood')).toBeEnabled());
+  fireEvent.changeText(screen.getByLabelText('Item'), 'Looking for a drill');
+  await act(async () => fireEvent.press(screen.getByLabelText('Save changes · Neighborhood')));
+  expect(api.updateRequest).toHaveBeenCalledWith('req-1', expect.objectContaining({
+    visibility: ['neighborhood'], communityId: undefined,
+  }));
 });

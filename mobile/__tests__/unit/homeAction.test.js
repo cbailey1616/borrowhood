@@ -50,6 +50,30 @@ it.each([true, false])('opens pickup details for borrower=%s', isBorrower => {
   expect(action({ isBorrower, status: 'paid', actualPickupAt: now.toISOString() })).toBeNull();
 });
 
+it.each([[true, 'Maya'], [false, 'Eli']])('names the other person on Home for borrower=%s', (isBorrower, name) => {
+  const pickup = { ...exchange, isBorrower, status: 'approved',
+    lender: { firstName: 'Maya' }, borrower: { firstName: 'Eli' } };
+  expect(nextHomeAction([pickup], [], 'me', now)).toMatchObject({
+    title: 'Ladder', label: `Arrange pickup with ${name}`,
+    destination: { name: 'TransactionDetail', params: { id: pickup.id } },
+  });
+  expect(exchangeHomeAction(pickup, 'me', now).label).toBe('View pickup');
+});
+
+it.each([['return_pending', 'Jules', 'Confirm return from Jules'], ['returned', null, 'Confirm return']])(
+  'keeps the title separate from the %s action', (status, firstName, label) => {
+    const item = { ...exchange, status, paymentStatus: 'authorized', isBorrower: false,
+      listing: { title: 'Cordless drill & bits' }, borrower: { firstName } };
+    expect(nextHomeAction([item], [], 'me', now)).toMatchObject({ title: item.listing.title, label });
+    expect(exchangeHomeAction(item, 'me', now).label).toBe('Confirm return');
+  }
+);
+
+it('keeps the pickup reminder actionable when contact is unavailable', () => {
+  const pickup = { ...exchange, status: 'approved', contactUnavailable: true, lender: { firstName: 'Riley' } };
+  expect(nextHomeAction([pickup], [], 'me', now)).toMatchObject({ title: 'Ladder', label: 'View pickup details' });
+});
+
 it('shows just the highest-priority action and moves to the next after it resolves', () => {
   const request = { ...exchange, id: 'request', status: 'pending', isBorrower: false };
   const overdue = { ...exchange, endDate: '2026-09-15' };

@@ -17,28 +17,30 @@ it('keeps compact queue identities together without an exchange count', () => {
   expect(screen.getByText('Neighbor rating')).toBeTruthy();
 });
 
-it('shows the new-neighbor badge beside the profile name using the actual completed count', () => {
+it('explains New neighbor beneath the actual completed count', () => {
   const screen = render(<MemberSummary profileHeader user={{ totalTransactions: 6, endorsement: { completedCount: 1, score: null } }}>
     <Text>Chris Bailey</Text>
   </MemberSummary>);
   const identity = within(screen.getByTestId('MemberSummary.identity'));
   expect(identity.getByText('Chris Bailey')).toBeTruthy();
-  fireEvent.press(identity.getByRole('button', { name: 'Neighbor rank: New neighbor' }));
+  expect(screen.getByText('1 completed exchange')).toBeTruthy();
+  expect(screen.getByText('New neighbor')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: '1 completed exchange. New neighbor' }));
   expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
-  expect(screen.queryByText(/1 completed exchange/)).toBeNull();
 });
 
-it.each([false, true])('shows the rank beside the name without an exchange count in profile headers (centered: %s)', centered => {
+it.each([false, true])('keeps verification by the name and reveals the rank from the exchange row (centered: %s)', centered => {
   const screen = render(<MemberSummary profileHeader centered={centered} user={{ endorsement: { completedCount: 6, score: 85 } }}>
     <Text>Chris Bailey</Text><VerifiedBadge />
   </MemberSummary>);
   const identity = within(screen.getByTestId('MemberSummary.identity'));
   expect(identity.getByText('Chris Bailey')).toBeTruthy();
-  expect(identity.getByText('Archer')).toBeTruthy();
+  expect(screen.queryByText('Archer')).toBeNull();
   expect(identity.getByLabelText('Verified identity')).toBeTruthy();
-  expect(screen.queryByText(/completed exchanges/)).toBeNull();
+  expect(screen.getByText('6 completed exchanges')).toBeTruthy();
+  expect(screen.queryByText(/% positive/)).toBeNull();
   expect(StyleSheet.flatten(screen.getByTestId('MemberSummary.identity').props.style)).toMatchObject({ flexWrap: 'nowrap', alignItems: 'center' });
-  fireEvent.press(identity.getByLabelText('Neighbor rank: Archer'));
+  fireEvent.press(screen.getByLabelText('6 completed exchanges'));
   const row = within(screen.getByTestId('RankInfo.level.Archer'));
   expect(row.getByText('Archer')).toBeTruthy();
   expect(row.getByText('Good')).toBeTruthy();
@@ -53,12 +55,34 @@ it.each([false, true])('keeps profile names clear until a real rank is available
   expect(screen.queryByText('Rank unavailable')).toBeNull();
   expect(screen.queryByLabelText(/Neighbor rank/)).toBeNull();
   expect(screen.queryByText('New neighbor')).toBeNull();
-  expect(screen.queryByText(/completed exchanges/)).toBeNull();
+  expect(screen.getByText('6 completed exchanges')).toBeTruthy();
   screen.rerender(<MemberSummary profileHeader centered={centered} user={{ endorsement: { completedCount: 6, score: 85 } }}>
     <Text>Chris Bailey</Text><VerifiedBadge />
   </MemberSummary>);
-  fireEvent.press(screen.getByRole('button', { name: 'Neighbor rank: Archer' }));
+  fireEvent.press(screen.getByRole('button', { name: '6 completed exchanges' }));
   expect(within(screen.getByTestId('RankInfo.level.Archer')).getByText('Current')).toBeTruthy();
+});
+
+it.each([
+  [{ count: 0, percent: 95 }, null],
+  [{ count: 1, percent: 0 }, '0% positive · 1 rating'],
+  [{ count: 2, percent: 100 }, '100% positive · 2 ratings'],
+  [{ count: 11, percent: 91 }, '91% positive · 11 ratings'],
+  [{ count: 3, percent: null }, '3 ratings'],
+  [{ percent: 90 }, null],
+])('uses feedback directly and never presents the rank score as a percent for %j', (feedback, label) => {
+  const screen = render(<MemberSummary profileHeader user={{ endorsement: { completedCount: 12, score: 78, ...feedback } }} />);
+  expect(screen.getByText('12 completed exchanges')).toBeTruthy();
+  expect(screen.queryByText(/78%/)).toBeNull();
+  if (label) expect(screen.getByText(label)).toBeTruthy();
+  else expect(screen.queryByText(/%|ratings?/)).toBeNull();
+});
+
+it('does not guess a count for profiles with missing exchange data', () => {
+  const screen = render(<MemberSummary profileHeader user={{ endorsement: null }} />);
+  expect(screen.getByText('Exchange count unavailable')).toBeTruthy();
+  expect(screen.queryByText('New neighbor')).toBeNull();
+  expect(screen.queryByText('0 completed exchanges')).toBeNull();
 });
 
 it('opens rating details from a notification and clears the request on close', () => {

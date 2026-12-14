@@ -69,6 +69,21 @@ describe('RegisterScreen', () => {
     expect(mockNavigation.navigate.mock.calls.at(-1)[1]).not.toHaveProperty('password');
   });
 
+  it('only opens the optional phone field on request and submits it', async () => {
+    const RegisterScreen = require('../../../src/screens/auth/RegisterScreen').default;
+    const screen = render(<RegisterScreen navigation={mockNavigation} />);
+    expect(screen.queryByLabelText('Phone number')).toBeNull();
+    fireEvent.press(screen.getByText('Add a phone number (optional)'));
+    fireEvent.changeText(screen.getByLabelText('Phone number'), '5551234567');
+    fireEvent.changeText(screen.getByTestId('Register.input.firstName'), 'Jane');
+    fireEvent.changeText(screen.getByTestId('Register.input.lastName'), 'Doe');
+    fireEvent.changeText(screen.getByTestId('Register.input.email'), 'jane@test.com');
+    fireEvent.changeText(screen.getByTestId('Register.input.password'), 'SecurePass123');
+    fireEvent.changeText(screen.getByTestId('Register.input.confirmPassword'), 'SecurePass123');
+    await act(async () => fireEvent.press(screen.getByText('Create Account')));
+    expect(mockRegister).toHaveBeenCalledWith(expect.objectContaining({ phone: '5551234567' }));
+  });
+
   it('validates required fields', async () => {
     const RegisterScreen = require('../../../src/screens/auth/RegisterScreen').default;
     const { getByText } = render(

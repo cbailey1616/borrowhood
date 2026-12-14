@@ -239,7 +239,8 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const needsPickup = (transaction.isBorrower || transaction.isLender) && !transaction.actualPickupAt
     && !transaction.hasDispute && ['approved', 'paid'].includes(transaction.status);
   const needsPickupReview = transaction.isLender && needsPickup && transaction.pickupReview?.needed;
-  const arrangePickup = needsPickup && !needsPickupReview && !transaction.contactUnavailable && !!otherPerson?.id;
+  const canContact = !transaction.contactUnavailable && !!otherPerson?.id;
+  const arrangePickup = needsPickup && !needsPickupReview && canContact;
   const neighborName = otherPerson?.firstName || 'your neighbor';
   const nextStep = arrangePickup ? {
     title: `Arrange pickup with ${neighborName}`,
@@ -252,7 +253,14 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const endorsementSubmitted = transaction.endorsement?.submitted || endorsementSavedFor === transaction.id;
   const showEndorsement = finished && (transaction.endorsement?.canRate || endorsementSubmitted);
   const allDone = finished && endorsementSubmitted && !transaction.hasDispute;
+  const pendingRequest = transaction.isBorrower && transaction.status === 'pending'
+    && canContact && !transaction.hasDispute;
+  const activeReturn = !isGiveaway && !transaction.hasDispute && ['picked_up', 'return_pending'].includes(transaction.status);
+  const onLoan = activeReturn && transaction.status === 'picked_up';
   const detailRows = exchangeDetailRows(transaction);
+  if (onLoan && !transaction.actualPickupAt && transaction.startDate) {
+    detailRows.push(['Scheduled pickup', formatCalendarDate(transaction.startDate, { month: 'short', day: 'numeric', year: 'numeric' })]);
+  }
   const hasDetails = detailRows.length > 0 || transaction.borrowerMessage || transaction.lenderResponse || transaction.conditionNotes;
   const canCancel = !transaction.actualPickupAt && (
     (transaction.isBorrower && transaction.status === 'pending')
@@ -270,7 +278,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
     }
   };
   const openPickupSheet = () => setPickupSheetVisible(true);
-  const primaryAction = ((transaction.status === 'account_deleted' || transaction.contactUnavailable) && !needsPickup && !needsReturn)
+  const primaryAction = ((transaction.status === 'account_deleted' || !canContact) && !needsPickup && !needsReturn)
     ? { label: 'Contact support', testID: 'Transaction.button.support', onPress: async () => {
       try { await Linking.openURL(`mailto:chris@borrowhood.net?subject=${encodeURIComponent(`Help with exchange ${id}`)}`); }
       catch { showError({ message: 'Email chris@borrowhood.net for help with this exchange.' }); }
@@ -282,16 +290,19 @@ export default function TransactionDetailScreen({ route, navigation }) {
     : needsReturn ? { label: transaction.isBorrower ? 'I returned it' : 'Confirm return', testID: 'Transaction.button.confirmReturn', onPress: () => handleConfirmReturn(transaction.conditionAtPickup || transaction.listing.condition || 'good') }
     : !finished ? { label: `Message ${otherPerson.firstName} privately`, testID: 'Transaction.button.message', onPress: messageNeighbor }
     : null;
-  const activeReturn = !isGiveaway && !transaction.hasDispute && ['picked_up', 'return_pending'].includes(transaction.status);
-  const waitingForReturn = activeReturn && transaction.isLender && transaction.status === 'picked_up';
+  const primaryButton = primaryAction && <ActionButton testID={primaryAction.testID} label={primaryAction.label}
+    accessibilityLabel={primaryAction.accessibilityLabel} variant="primary"
+    icon={onLoan ? undefined : primaryIsMessage ? 'chatbubble-outline' : needsPickup || needsReturn ? 'checkmark-circle-outline' : 'people-outline'}
+    loading={actionLoading && !arrangePickup} disabled={actionLoading || (!!fetchError && !arrangePickup && (needsPickup || needsReturn))}
+    onPress={primaryAction.onPress} />;
   const returnDue = formatCalendarDate(transaction.endDate, { weekday: 'short', month: 'short', day: 'numeric' });
-  const showMessageRow = !transaction.contactUnavailable && !primaryIsMessage && !finished && !needsPickupReview;
+  const showMessageRow = canContact && !primaryIsMessage && !finished && !needsPickupReview;
   const canReportDamage = !!transaction.actualPickupAt && !isGiveaway && ['picked_up','return_pending','returned','completed','closed_not_returned','account_deleted'].includes(transaction.status);
   const showReturnHelp = transaction.status === 'closed_not_returned' || activeReturn && transaction.isLender && !!transaction.actualPickupAt;
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, (pendingRequest || onLoan) && styles.paper]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={100}
     >
@@ -306,11 +317,21 @@ export default function TransactionDetailScreen({ route, navigation }) {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.spinner} colors={[COLORS.spinner]} />
         }
       >
-        {transaction.isBorrower && transaction.status === 'pending' ? <PendingRequestCard
-          transaction={transaction} onMessage={messageNeighbor} onCancel={() => setCancelSheetVisible(true)}
+        {pendingRequest ? <PendingRequestCard
+          transaction={transaction} guidance={nextStep} onMessage={messageNeighbor} onCancel={canCancel ? () => setCancelSheetVisible(true) : undefined}
+          onViewProfile={() => navigation.navigate('UserProfile', { id: otherPerson.id })}
           onViewItem={() => navigation.navigate('ListingDetail', { id: transaction.listing.id })}
           busy={actionLoading} error={fetchError} onRetry={fetchTransaction} /> : <>
-        <LayeredCard radius={RADIUS.xl} accent>
+        {onLoan ? <View style={styles.loanSummary}>
+          {!!transaction.listing.photos?.[0] && <ShimmerImage source={{ uri: transaction.listing.photos[0] }}
+            category={transaction.listing.category} title={transaction.listing.title} style={styles.loanPhoto} />}
+          <Text accessibilityRole="header" style={styles.loanTitle}>{transaction.listing.title}</Text>
+          {canContact && <HapticPressable style={styles.loanNeighbor} accessibilityLabel={`View ${neighborName}'s profile`}
+            onPress={() => navigation.navigate('UserProfile', { id: otherPerson.id })}>
+            <Text style={[styles.detailText, { flexShrink: 1 }]}>{transaction.isBorrower ? 'Borrowed from' : 'Lent to'} {neighborName} {otherPerson.lastName}</Text>
+            <Ionicons name="chevron-forward" color={COLORS.textSecondary} size={16} />
+          </HapticPressable>}
+        </View> : <LayeredCard radius={RADIUS.xl} accent>
           <View style={styles.detailCard}>
             <HapticPressable scaleDown={transaction.listing.photos?.[0] ? 0.97 : 1}  accessibilityRole="button" accessibilityLabel={`View ${transaction.listing.title}`}
               style={styles.itemSummary} onPress={() => navigation.navigate('ListingDetail', { id: transaction.listing.id })}>
@@ -326,19 +347,15 @@ export default function TransactionDetailScreen({ route, navigation }) {
             <View style={styles.cardDivider} />
             {!['account_deleted','closed_not_returned'].includes(transaction.status) && <RentalProgress status={transaction.status} isBorrower={transaction.isBorrower} isGiveaway={isGiveaway} isSale={isSaleListing(transaction)} />}
           </View>
-        </LayeredCard>
+        </LayeredCard>}
 
-        <LayeredCard radius={RADIUS.xl} style={[allDone ? styles.completedEndorsement : styles.nextStepCard, arrangePickup && styles.pickupPlanning]}
+        <LayeredCard radius={RADIUS.xl} style={[allDone ? styles.completedEndorsement : styles.nextStepCard, arrangePickup && styles.pickupPlanning, onLoan && styles.flatSection]}
           accessibilityLiveRegion="polite" testID="Transaction.nextStep">
           {!!fetchError && <View style={{ gap: 8 }}>
             <Text style={styles.detailText}>Could not refresh this exchange.</Text>
             <ActionButton label="Try again" onPress={fetchTransaction} />
           </View>}
-          {!allDone && !arrangePickup && <Text maxFontSizeMultiplier={1.4} style={styles.cardEyebrow}>What happens next</Text>}
-          {activeReturn && !!returnDue && <View style={styles.dueBadge}>
-            <Ionicons name="calendar-outline" size={20} color={COLORS.primary} />
-            <Text maxFontSizeMultiplier={1.4} style={styles.dueText}>Due {returnDue}</Text>
-          </View>}
+          {!allDone && !arrangePickup && !activeReturn && <Text maxFontSizeMultiplier={1.4} style={styles.cardEyebrow}>What happens next</Text>}
           {showEndorsement ? <>
             {transaction.hasDispute && <>
               <Text style={styles.heroTitle}>{nextStep.title}</Text>
@@ -350,23 +367,21 @@ export default function TransactionDetailScreen({ route, navigation }) {
             }} embedded />
           </> : <>
           <View style={styles.guidanceCopy}>
-            <Text style={styles.heroTitle}>{waitingForReturn ? 'Waiting for return' : transaction.status === 'pending' && transaction.queue?.waiting ? (transaction.isBorrower ? 'Waiting—currently reserved' : 'Item currently reserved') : nextStep.title}</Text>
-            {waitingForReturn && <Text style={styles.returnNeighbor}>{otherPerson.firstName} has your item.</Text>}
-            <Text style={styles.heroDescription}>{waitingForReturn ? 'Confirm once it’s back in the same condition.' : transaction.status === 'pending' && transaction.queue?.waiting ? (transaction.isBorrower ? 'Your request is still in the queue. The owner can choose you if the item becomes available. You can leave at any time.' : 'This request is still waiting. Open the queue to review it.') : nextStep.detail}</Text>
+            <View style={styles.guidanceTitle}>
+              {onLoan && <Ionicons name="calendar-outline" size={22} color={COLORS.primary} />}
+              <Text style={styles.heroTitle}>{nextStep.title}</Text>
+            </View>
+            <Text style={styles.heroDescription}>{nextStep.detail}</Text>
           </View>
-          {transaction.isLender && transaction.status === 'pending' && <HapticPressable accessibilityRole="button"
+          {transaction.isLender && transaction.status === 'pending' && canContact && <HapticPressable accessibilityRole="button"
             accessibilityLabel={`View ${otherPerson.firstName}'s profile`} style={styles.outlinedAction}
             onPress={() => navigation.navigate('UserProfile', { id: otherPerson.id })}>
             <Text style={styles.neighborMessageTitle}>View {otherPerson.firstName}'s profile</Text>
           </HapticPressable>}
-          {primaryAction && <ActionButton testID={primaryAction.testID} label={primaryAction.label}
-            accessibilityLabel={primaryAction.accessibilityLabel} variant="primary"
-            icon={primaryIsMessage ? 'chatbubble-outline' : needsPickup || needsReturn ? 'checkmark-circle-outline' : 'people-outline'}
-            loading={actionLoading && !arrangePickup} disabled={actionLoading || (!!fetchError && !arrangePickup && (needsPickup || needsReturn))}
-            onPress={primaryAction.onPress} />}
+          {!onLoan && primaryButton}
           {arrangePickup && <ActionButton label="Confirm pickup" testID="Transaction.button.confirmPickup" variant="secondary"
             icon="checkmark-circle-outline" loading={actionLoading} disabled={!!fetchError} onPress={openPickupSheet} />}
-          {canReportDamage && <ActionButton label="Report an issue" variant="secondary" icon="flag-outline"
+          {canReportDamage && !onLoan && <ActionButton label="Report an issue" variant="secondary" icon="flag-outline"
             testID="Transaction.button.reportReturnIssue" disabled={actionLoading || !!fetchError}
             onPress={() => navigation.navigate('ExchangeIssue', { transactionId: id })} />}
           {needsPickupReview && <ActionButton label="Give more time" testID="Transaction.button.giveMoreTime"
@@ -375,19 +390,23 @@ export default function TransactionDetailScreen({ route, navigation }) {
             style={[styles.outlinedAction, arrangePickup ? styles.pickupCancel : styles.cancelAction]} disabled={actionLoading} onPress={() => setCancelSheetVisible(true)}>
             <Text maxFontSizeMultiplier={1.4} style={[styles.cancelActionText, arrangePickup && styles.pickupCancelText]}>{cancelLabel}</Text>
           </HapticPressable>}
-          {needsPickupReview && <ActionButton label={`Message ${otherPerson.firstName}`} accessibilityLabel={`Message ${otherPerson.firstName} privately`}
+          {needsPickupReview && canContact && <ActionButton label={`Message ${otherPerson.firstName}`} accessibilityLabel={`Message ${otherPerson.firstName} privately`}
             disabled={actionLoading} style={styles.outlinedAction} onPress={messageNeighbor} />}
           </>}
         </LayeredCard>
 
-        {!showEndorsement && (showMessageRow || showReturnHelp) && <LayeredCard radius={RADIUS.xl} style={styles.groupedActions}>
+        {!showEndorsement && (showMessageRow || showReturnHelp || onLoan) && <LayeredCard radius={RADIUS.xl} style={[styles.groupedActions, onLoan && styles.flatSection]}>
           {showMessageRow && <ActionRow label={`Message ${otherPerson.firstName}`} icon="chatbubble-outline"
-            accessibilityLabel={`Message ${otherPerson.firstName} privately`} onPress={messageNeighbor} isLast={!showReturnHelp} />}
+            accessibilityLabel={`Message ${otherPerson.firstName} privately`} onPress={messageNeighbor} isLast={!showReturnHelp && !onLoan} />}
+          {onLoan && <ActionRow label="View listing" icon="image" onPress={() => navigation.navigate('ListingDetail', { id: transaction.listing.id })}
+            isLast={!canReportDamage && !showReturnHelp} />}
+          {onLoan && canReportDamage && <ActionRow label="Report an issue" icon="flag-outline" disabled={actionLoading || !!fetchError}
+            testID="Transaction.button.reportReturnIssue" onPress={() => navigation.navigate('ExchangeIssue', { transactionId: id })} isLast={!showReturnHelp} />}
           {showReturnHelp && <ActionRow label={transaction.status === 'closed_not_returned' ? 'View return report' : 'Return options'} icon="return-down-back-outline"
             testID="Transaction.button.returnHelp" onPress={() => navigation.navigate('ReturnHelp', { transaction })} isLast />}
         </LayeredCard>}
 
-        {!isGiveaway && <LayeredCard radius={RADIUS.xl}><View style={styles.detailCard}>
+        {!isGiveaway && !onLoan && <LayeredCard radius={RADIUS.xl}><View style={styles.detailCard}>
           <View style={styles.borrowDates}>
             <View style={styles.borrowDate}>
               <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>Pickup</Text>
@@ -403,7 +422,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
           </View>
         </View></LayeredCard>}
 
-        <LayeredCard radius={RADIUS.xl}>
+        {canContact && !onLoan && <LayeredCard radius={RADIUS.xl}>
           <View style={styles.detailCard}>
             <HapticPressable pressedBackgroundColor={COLORS.cardHover}  accessibilityRole="button" style={styles.neighborRow}
               accessibilityLabel={`View ${otherPerson.firstName}'s profile`}
@@ -422,9 +441,9 @@ export default function TransactionDetailScreen({ route, navigation }) {
               <Text style={styles.neighborMessageTitle}>Message {otherPerson.firstName}</Text>
             </HapticPressable>}
           </View>
-        </LayeredCard>
+        </LayeredCard>}
 
-        {!!hasDetails && <View style={styles.detailsSection} onLayout={event => { detailsY.current = event.nativeEvent.layout.y; }}>
+        {!!hasDetails && <View style={[styles.detailsSection, onLoan && styles.loanDetails]} onLayout={event => { detailsY.current = event.nativeEvent.layout.y; }}>
           <HapticPressable haptic="selection" pressedBackgroundColor={COLORS.cardHover} accessibilityRole="button" accessibilityLabel="Exchange details"
             accessibilityState={{ expanded: detailsExpanded }} style={styles.detailsToggle}
             onPress={() => {
@@ -442,11 +461,11 @@ export default function TransactionDetailScreen({ route, navigation }) {
             {(transaction.borrowerMessage || transaction.lenderResponse) && <View style={styles.notesSection}>
               <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>Request notes</Text>
               {!!transaction.borrowerMessage && <View style={styles.noteQuote}>
-                <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>{transaction.isBorrower ? 'You wrote' : `${transaction.borrower.firstName} wrote`}</Text>
+                <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>{transaction.isBorrower ? 'You wrote' : `${neighborName} wrote`}</Text>
                 <Text style={styles.noteText}>{transaction.borrowerMessage}</Text>
               </View>}
               {!!transaction.lenderResponse && <View style={styles.noteQuote}>
-                <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>{transaction.isLender ? 'You replied' : `${transaction.lender.firstName} replied`}</Text>
+                <Text maxFontSizeMultiplier={1.4} style={styles.smallLabel}>{transaction.isLender ? 'You replied' : `${neighborName} replied`}</Text>
                 <Text style={styles.noteText}>{transaction.lenderResponse}</Text>
               </View>}
             </View>}
@@ -455,6 +474,10 @@ export default function TransactionDetailScreen({ route, navigation }) {
               <Text style={styles.noteText}>{transaction.conditionNotes}</Text>
             </View>}
           </View>}
+        </View>}
+        {onLoan && <View style={styles.returnAction}>
+          <Text style={styles.returnHint}>{transaction.isBorrower ? 'Confirm only after you’ve handed it back.' : 'Confirm once it’s back in the same condition.'}</Text>
+          {primaryButton}
         </View>}
         </>}
       </ScrollView>
@@ -465,7 +488,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
         variant="confirmation"
         icon={<ListingTypeIcon listing={transaction} size={28} />}
         title="Has the item been picked up?"
-        message={transaction.isBorrower ? 'Confirm only after you have received the item.' : `Confirm only after you have handed the item to ${otherPerson.firstName}.`}
+        message={transaction.isBorrower ? 'Confirm only after you have received the item.' : `Confirm only after you have handed the item to ${neighborName}.`}
         actions={[{ label: 'Confirm pickup', testID: 'Transaction.confirmPickup', onPress: handleConfirmPickup, primary: true }]}
       />
 
@@ -509,9 +532,16 @@ const styles = StyleSheet.create({
   nextStepCard: { backgroundColor: COLORS.requestSurface, borderRadius: 24, padding: 20, gap: 14 },
   pickupPlanning: { backgroundColor: COLORS.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: COLORS.separator, shadowOpacity: 0, elevation: 0 },
   completedEndorsement: { paddingHorizontal: 8, gap: SPACING.sm, backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 },
-  dueBadge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: SPACING.sm, paddingVertical: SPACING.sm, paddingHorizontal: SPACING.md, backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.full },
-  dueText: { ...TYPOGRAPHY.footnote, color: COLORS.primary, flexShrink: 1 },
-  returnNeighbor: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  paper: { backgroundColor: COLORS.surface },
+  loanSummary: { gap: SPACING.xs, paddingBottom: SPACING.xs, borderBottomColor: COLORS.border, borderBottomWidth: StyleSheet.hairlineWidth },
+  loanNeighbor: { minHeight: 44, flexDirection: 'row', gap: SPACING.sm, alignItems: 'center' },
+  loanDetails: { borderRadius: 0, borderWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginTop: -SPACING.lg },
+  returnAction: { marginTop: 'auto', gap: SPACING.sm },
+  returnHint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, textAlign: 'center' },
+  loanTitle: { ...TYPOGRAPHY.h1, color: COLORS.text },
+  loanPhoto: { width: '100%', aspectRatio: 2, maxHeight: 260, borderRadius: RADIUS.md, marginBottom: SPACING.md },
+  flatSection: { padding: 0, backgroundColor: COLORS.surface, borderRadius: 0, borderWidth: 0, shadowOpacity: 0, elevation: 0 },
+  guidanceTitle: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   guidanceCopy: { gap: SPACING.sm },
   groupedActions: { overflow: 'hidden' },
   detailsSection: { borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, overflow: 'hidden' },
@@ -522,10 +552,10 @@ const styles = StyleSheet.create({
   factValue: { ...TYPOGRAPHY.footnote, color: COLORS.text, textAlign: 'right', flex: 1.5 },
   notesSection: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator, paddingTop: SPACING.md, gap: SPACING.sm },
   completedMessage: { marginTop: SPACING.lg, flexDirection: 'row', gap: SPACING.sm },
-  pageContent: { padding: 20, paddingBottom: 28, gap: 20, maxWidth: 720, width: '100%', alignSelf: 'center' },
+  pageContent: { flexGrow: 1, padding: 20, paddingBottom: 28, gap: 20, maxWidth: 720, width: '100%', alignSelf: 'center' },
   statusHero: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: COLORS.primaryMuted, borderRadius: 24, padding: 20 },
   heroIcon: { width: 64, height: 64, borderRadius: 22, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
-  heroTitle: { ...TYPOGRAPHY.h2, lineHeight: 28, color: COLORS.primary },
+  heroTitle: { ...TYPOGRAPHY.h2, flexShrink: 1, lineHeight: 28, color: COLORS.primary },
   heroDescription: { ...TYPOGRAPHY.bodySmall, lineHeight: 21, color: COLORS.textSecondary },
   detailCard: { backgroundColor: COLORS.surface, borderRadius: 24, padding: 18 },
   itemSummary: { flexDirection: 'row', gap: 14, alignItems: 'center' },

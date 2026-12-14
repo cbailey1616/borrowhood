@@ -40,6 +40,26 @@ describe('ListingDetailScreen', () => {
     await waitFor(() => { expect(api.getListing).toHaveBeenCalledWith('listing-1'); });
   });
 
+  it('opens the tapped photo uncropped and returns to the listing', async () => {
+    const photos = ['https://test.com/front.jpg', 'https://test.com/back.jpg'];
+    api.getListing.mockResolvedValue({ ...mockListing, photos });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const ShimmerImage = require('../../src/components/ShimmerImage').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByLabelText('View full photo 2 of 2'));
+    const full = screen.UNSAFE_getAllByType(ShimmerImage).find(node => node.props.accessibilityLabel === 'Full listing photo');
+    expect(full.props.source.uri).toBe(photos[1]);
+    expect(full.props.contentFit).toBe('contain');
+    fireEvent.press(screen.getByLabelText('Close photo'));
+    expect(screen.queryByLabelText('Close photo')).toBeNull();
+    expect(screen.getByLabelText('View full photo 2 of 2')).toBeTruthy();
+  });
+  it('keeps a placeholder out of the photo viewer', async () => {
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Camping Tent');
+    expect(screen.queryByLabelText(/View full photo/)).toBeNull();
+  });
   it('displays title and description', async () => {
     const ListingDetailScreen = require('../../src/screens/ListingDetailScreen').default;
     const { findByText } = render(<ListingDetailScreen navigation={mockNavigation} route={route} />);
@@ -151,6 +171,7 @@ describe('ListingDetailScreen', () => {
     fireEvent.press(await screen.findByTestId('ListingDetail.button.exchange'));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('TransactionDetail', { id: 'active-1' });
     expect(screen.getByLabelText('View request queue')).toBeTruthy();
+    expect(screen.getAllByText('View exchange')).toHaveLength(1);
     expect(screen.getByLabelText('Edit item')).toBeTruthy();
   });
 
@@ -168,11 +189,12 @@ describe('ListingDetailScreen', () => {
     }));
   });
 
-  it('keeps active requests actionable even when an item is unavailable', async () => {
-    api.getListing.mockResolvedValue({ ...mockListing, isAvailable: false, activeTransaction: { id: 'request-1' } });
+  it.each([['pending', 'View request'], ['approved', 'View exchange'], ['picked_up', 'View exchange']])('offers one exchange action for unavailable %s items', async (status, label) => {
+    api.getListing.mockResolvedValue({ ...mockListing, isAvailable: false, activeTransaction: { id: 'request-1', status, isBorrower: true } });
     const ListingDetailScreen = require('../../src/screens/ListingDetailScreen').default;
     const { findByText, queryByText } = render(<ListingDetailScreen navigation={mockNavigation} route={route} />);
-    const requestButton = await findByText('View Request');
+    const requestButton = await findByText(label);
+    expect(queryByText(status === 'pending' ? 'View exchange' : 'View request')).toBeNull();
     expect(queryByText('Not available to borrow right now')).toBeNull();
     expect(queryByText('Message')).toBeTruthy();
     await act(async () => { fireEvent.press(requestButton); });

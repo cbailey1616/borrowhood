@@ -1,57 +1,57 @@
-// Curated suggestions: no external AI service or automated requests.
+// Checklist IDs stay stable so saved plans can be resumed after a season changes.
 const item = (label, icon, ...terms) => ({ label, icon, terms });
 export const PROJECTS = [
-  { id: 'camp', name: 'Camping trip', description: 'A night under the stars', icon: 'project-camp', items: [
+  { id: 'camp', name: 'Camping trip', description: 'Tent, sleeping bags, camp stove', icon: 'project-camp', items: [
     item('Tent','project-camp','tent'), item('Sleeping bags','document-text','sleeping bag'),
     item('Camp stove','bonfire','camp stove','camping stove'), item('Cooler','cooler','cooler','ice chest'),
     item('Lantern','bulb','lantern'), item('Folding chairs','folding-chair','folding chair','camp chair','camping chair'),
   ] },
-  { id: 'move', name: 'Moving house', description: 'Make the heavy lifting lighter', icon: 'cube', items: [
+  { id: 'move', name: 'Moving day', description: 'Dolly, moving blankets, boxes', icon: 'cube', items: [
     item('Dolly','construct','dolly','hand truck'), item('Moving blankets','document-text','moving blanket'),
     item('Tie-down straps','construct','tie down','ratchet strap','moving strap'), item('Boxes','cube','moving box','cardboard box','packing box'),
     item('Truck or trailer','car','moving truck','pickup truck','utility trailer','cargo trailer','moving trailer'),
   ] },
-  { id: 'party', name: 'Party or BBQ', description: 'Good food, good company', icon: 'project-party', items: [
+  { id: 'party', name: 'Backyard cookout', description: 'Folding tables, chairs, grill', icon: 'project-party', items: [
     item('Folding tables','folding-table','folding table','party table'), item('Folding chairs','folding-chair','folding chair','party chair'),
     item('Grill','bonfire','grill','barbecue','bbq'), item('Extra coolers','cooler','cooler','ice chest'),
     item('Speakers','musical-notes','speaker'), item('String lights','bulb','string light','fairy light','festoon light'),
   ] },
-  { id: 'paint', name: 'Painting a room', description: 'A fresh coat, a fresh start', icon: 'project-paint', items: [
+  { id: 'paint', name: 'Painting a room', description: 'Ladder, rollers, drop cloths', icon: 'project-paint', items: [
     item('Ladder','construct','ladder'), item('Paint rollers','project-paint','paint roller'), item('Paint trays','project-paint','paint tray'),
     item('Drop cloths','document-text','drop cloth'), item('Extension pole','construct','paint pole','extension pole'),
   ] },
-  { id: 'beach', name: 'Beach day', description: 'A little sand, a little sunshine', icon: 'project-beach', items: [
+  { id: 'beach', name: 'Beach day', description: 'Umbrella, chairs, cooler', icon: 'project-beach', items: [
     item('Beach umbrella','project-beach','beach umbrella','sun umbrella'), item('Beach chairs','folding-chair','beach chair'),
     item('Cooler','cooler','cooler','ice chest'), item('Beach wagon','project-garden','beach wagon','folding wagon'),
     item('Beach games','football','spikeball','volleyball set','volleyball net','beach game'),
   ] },
-  { id: 'diy', name: 'Home DIY project', description: 'Bring your next idea to life', icon: 'project-diy', items: [
+  { id: 'diy', name: 'Home repairs', description: 'Drill, saw, stud finder', icon: 'project-diy', items: [
     item('Drill','hammer','drill'), item('Saw','construct','circular saw','jigsaw','miter saw','mitre saw','hand saw','table saw'),
     item('Level','construct','spirit level','laser level','bubble level'), item('Stud finder','construct','stud finder'),
     item('Sander','construct','sander'),
   ] },
-  { id: 'paddle', name: 'Kayaking day', description: 'A little adventure on the water', icon: 'project-paddle', items: [
+  { id: 'paddle', name: 'Kayaking', description: 'Kayak, paddles, life jackets', icon: 'project-paddle', items: [
     item('Kayak','project-paddle','kayak'), item('Paddles','project-paddle','kayak paddle','paddle'),
     item('Life jackets','project-paddle','life jacket','life vest','personal flotation device','pfd'),
     item('Dry bags','document-text','dry bag'),
     item('Roof rack or carrier','car','kayak rack','kayak carrier','roof rack'),
   ] },
-  { id: 'snow', name: 'Ski or snowboard trip', description: 'Gear up for a snowy escape', icon: 'project-snow', items: [
+  { id: 'snow', name: 'Ski or snowboard trip', description: 'Skis, boots, goggles', icon: 'project-snow', items: [
     item('Skis or snowboard','project-snow','skis','ski set','snowboard'), item('Boots','project-snow','ski boot','snowboard boot'),
     item('Helmet','project-snow','ski helmet','snowboard helmet','snow helmet'), item('Goggles','project-snow','ski goggle','snowboard goggle','snow goggle'),
     item('Snow gear','document-text','snow pant','ski pant','ski jacket','snow jacket','snowsuit','snow suit'),
   ] },
-  { id: 'guests', name: 'Overnight guests', description: 'Make a little room for loved ones', icon: 'project-guests', items: [
+  { id: 'guests', name: 'Overnight guests', description: 'Air mattress, bedding, towels', icon: 'project-guests', items: [
     item('Air mattress','project-guests','air mattress','air bed','inflatable mattress'),
     item('Extra bedding','document-text','bedding','bed sheet','duvet','comforter'), item('Towels','document-text','towel'),
     item('Pack-n-play','project-guests','pack n play','pack and play','travel crib','travel cot','playard'),
   ] },
-  { id: 'yard', name: 'Garden or yard overhaul', description: 'A fresh start for your outdoor space', icon: 'project-garden', items: [
+  { id: 'yard', name: 'Yard work', description: 'Tiller, wheelbarrow, leaf blower', icon: 'project-garden', items: [
     item('Tiller','construct','tiller','cultivator'), item('Hedge trimmer','construct','hedge trimmer'),
     item('Wheelbarrow','project-garden','wheelbarrow'), item('Pressure washer','construct','pressure washer','power washer'),
     item('Leaf blower','leaf','leaf blower'),
   ] },
-  { id: 'movie', name: 'Outdoor movie night', description: 'Bring the big screen home', icon: 'project-movie', items: [
+  { id: 'movie', name: 'Outdoor movie night', description: 'Projector, screen, speakers', icon: 'project-movie', items: [
     item('Projector','camera','projector'), item('Movie screen','project-movie','projector screen','projection screen','movie screen'),
     item('Speakers','musical-notes','speaker'), item('Extension cords','construct','extension cord','extension cable'),
     item('Blankets or bean bags','document-text','blanket','bean bag','beanbag'),

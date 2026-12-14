@@ -10,7 +10,7 @@ export const FEED_HEADER_BACKGROUND = getFeedWoodlandScene(0).sky;
 
 // Draw in the actual header's coordinates. Circle and tree geometry stays at
 // its original proportions; a smaller ribbon crops the scene instead of warping it.
-export default function FeedWoodlandBackdrop({ width = 402, sceneIndex = 0, height, topOffset = 0 }) {
+export default function FeedWoodlandBackdrop({ width = 402, sceneIndex = 0, height, topOffset = 0, baseColor = COLORS.background }) {
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const onLayout = useCallback(({ nativeEvent: { layout } }) => {
     setFrame(previous => previous.width === layout.width && previous.height === layout.height
@@ -20,12 +20,12 @@ export default function FeedWoodlandBackdrop({ width = 402, sceneIndex = 0, heig
   const artWidth = frame.width || width;
   const artHeight = height ?? (frame.height || 176);
   const source = useMemo(() => ({
-    uri: svgDataUri(feedWoodlandSvg(sceneIndex, artWidth, artHeight)),
-  }), [artWidth, sceneIndex, artHeight]);
+    uri: svgDataUri(feedWoodlandSvg(sceneIndex, artWidth, artHeight, baseColor)),
+  }), [artWidth, sceneIndex, artHeight, baseColor]);
 
   return <View testID="Woodland.frame" onLayout={onLayout} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
     style={[StyleSheet.absoluteFill, styles.clip]}>
-    <LinearGradient colors={[scene.sky, COLORS.background]} style={[styles.landscape, { height: artHeight, top: topOffset }]} />
+    <LinearGradient colors={[scene.sky, baseColor]} style={[styles.landscape, { height: artHeight, top: topOffset }]} />
     <Image testID="Woodland.artwork" source={source} contentFit="cover" contentPosition="bottom" transition={0} accessible={false}
       style={[styles.landscape, { height: artHeight, top: topOffset }]} />
   </View>;

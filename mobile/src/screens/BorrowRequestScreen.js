@@ -25,6 +25,7 @@ import { Ionicons } from '../components/Icon';
 import HapticPressable from '../components/HapticPressable';
 import api from '../services/api';
 import { resolveProjectSlot } from '../utils/projectRequest';
+import { localDate } from '../utils/requestForm';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import { haptics } from '../utils/haptics';
@@ -172,8 +173,9 @@ export default function BorrowRequestScreen({ route, navigation }) {
         ...(slot ? { projectItemId: slot.itemId } : {}),
         salePrice: isSaleListing(listing) ? Number(listing.directFee.amount) : undefined,
         ...(isGiveaway ? {} : {
-          startDate: startDate.toISOString(),
-          endDate: endDate.toISOString(),
+          // The picker selects local calendar days, not instants in UTC.
+          startDate: localDate(startDate),
+          endDate: localDate(endDate),
         }),
         message: message.trim() || undefined,
       });

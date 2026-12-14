@@ -1,9 +1,8 @@
-import RequestTypeIcon from '../components/RequestTypeIcon';
 import TextInput from '../components/AppTextInput';
-import RequestPhotoPicker from '../components/RequestPhotoPicker';
+import RequestFields from '../components/RequestFields';
+import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
-import { useFocusEffect } from '@react-navigation/native';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import {
   View,
@@ -19,12 +18,11 @@ import CategoryIcon from '../components/CategoryIcon';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
-import { COLORS, VISIBILITY_LABELS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
 
-const VISIBILITIES = ['close_friends', 'neighborhood', 'town'];
 
 const formatDate = (dateStr) => {
   if (!dateStr) return '';
@@ -34,12 +32,7 @@ const formatDate = (dateStr) => {
 export default function EditRequestScreen({ navigation, route }) {
   const { request } = route.params;
   const { user } = useAuth();
-  const [communityId, setCommunityId] = useState(null);
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    api.getCommunities({ member: true }).then(rows => { if (active) setCommunityId(rows?.[0]?.id || null); }).catch(() => {});
-    return () => { active = false; };
-  }, []));
+  const titleRef = useRef(null);
   const { showError } = useError();
   const [formData, setFormData] = useState({
     type: request.type || 'item',
@@ -51,11 +44,13 @@ export default function EditRequestScreen({ navigation, route }) {
       // DB stores comma-separated scopes (e.g. 'close_friends,town')
       if (Array.isArray(request.visibility)) return request.visibility;
       if (typeof request.visibility === 'string') return request.visibility.split(',').filter(Boolean);
-      return ['close_friends'];
+      return [];
     })(),
     neededFrom: formatDate(request.neededFrom),
     neededUntil: formatDate(request.neededUntil),
   });
+  const audience = usePostAudiences({ user, navigation, formData, setFormData, request: true,
+    originalCommunityId: request.communityId });
   const [categories, setCategories] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({ title: false, categoryId: false });
@@ -94,7 +89,7 @@ export default function EditRequestScreen({ navigation, route }) {
   };
 
   const handleSubmit = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || audience.problem) return;
     const errors = {
       title: !formData.title.trim(),
     };
@@ -102,11 +97,7 @@ export default function EditRequestScreen({ navigation, route }) {
     if (errors.title) {
       setFieldErrors(errors);
       haptics.warning();
-      showError({
-        type: 'validation',
-        title: 'Almost There',
-        message: 'A few fields still need your attention — they\'re highlighted above.',
-      });
+      titleRef.current?.focus();
       return;
     }
 
@@ -122,8 +113,8 @@ export default function EditRequestScreen({ navigation, route }) {
         type: formData.type,
         categoryId: formData.categoryId,
         visibility: formData.visibility,
-        townPreviewEnabled: true,
-        communityId: communityId || undefined,
+        townPreviewEnabled: formData.visibility.includes('town'),
+        communityId: audience.communityId || undefined,
         neededFrom: formData.neededFrom || null,
         neededUntil: formData.neededUntil || null,
         timeZone: request.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -151,74 +142,13 @@ export default function EditRequestScreen({ navigation, route }) {
       enableOnAndroid={true}
       extraScrollHeight={Platform.OS === 'ios' ? 20 : 0}
     >
-      {/* Type Toggle */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>Type</Text>
-        <View style={styles.options}>
-          {[
-            { value: 'item', label: 'Item' },
-            { value: 'service', label: 'Help' },
-          ].map((opt) => {
-            const isSelected = formData.type === opt.value;
-            return (
-              <HapticPressable
-                key={opt.value}
-                style={[styles.option, isSelected && styles.optionActive]}
-                onPress={() => updateField('type', opt.value)}
-                haptic="selection"
-              >
-                <RequestTypeIcon type={opt.value} size={18} color={isSelected ? COLORS.surface : COLORS.primary} style={{ marginRight: SPACING.xs }} />
-                <Text maxFontSizeMultiplier={1.4} style={[styles.optionText, isSelected && styles.optionTextActive]}>
-                  {opt.label}
-                </Text>
-              </HapticPressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* Title */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>
-          What are you looking for? *
-        </Text>
-        <TextInput
-          style={[styles.input, fieldErrors.title && styles.fieldError]}
-          value={formData.title}
-          onChangeText={(v) => updateField('title', v)}
-          placeholder={formData.type === 'service' ? 'e.g., Help moving a sofa, Lawn mowing' : 'e.g., Power drill, Ladder, Moving boxes'}
-          placeholderTextColor={COLORS.textSecondary}
-          maxLength={255}
-          autoCapitalize="sentences"
-          autoCorrect={true}
-          spellCheck={true}
-        />
-      </View>
-
-      {formData.type === 'item' && <RequestPhotoPicker uri={formData.photoUri} onChange={uri => updateField('photoUri', uri)} disabled={isSubmitting} />}
-
-      {/* Description */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>Details (optional)</Text>
-        <TextInput
-          style={[styles.input, styles.textArea]}
-          value={formData.description}
-          onChangeText={(v) => updateField('description', v)}
-          placeholder="Add more details about what you need..."
-          placeholderTextColor={COLORS.textSecondary}
-          multiline
-          numberOfLines={4}
-          maxLength={2000}
-          autoCapitalize="sentences"
-          autoCorrect={true}
-          spellCheck={true}
-        />
-      </View>
+      <RequestFields formData={formData} updateField={updateField} titleRef={titleRef}
+        titleError={fieldErrors.title} disabled={isSubmitting} />
 
       {/* Category */}
       {categories.length > 0 && (
         <View style={styles.section}>
-          <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.categoryId && styles.fieldErrorLabel]}>Category *</Text>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.categoryId && styles.fieldErrorLabel]}>Category (optional)</Text>
           <HapticPressable
             haptic={null}
             style={[styles.dropdownButton, fieldErrors.categoryId && styles.fieldError]}
@@ -245,7 +175,7 @@ export default function EditRequestScreen({ navigation, route }) {
       {/* Date Range */}
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>When do you need it?</Text>
-        <Text style={styles.hint}>Optional - helps neighbors know your timeline</Text>
+        <Text style={styles.hint}>Leave both dates blank if you’re flexible.</Text>
 
         <View style={styles.dateRow}>
           <View style={styles.dateInput}>
@@ -276,23 +206,21 @@ export default function EditRequestScreen({ navigation, route }) {
       </View>
 
       <View style={styles.section}>
-        <SharingPicker request value={formData.visibility} onChange={next => updateField('visibility', next.visibility)}
-          neighborhoodAvailable={Boolean(communityId)}
-          onJoinNeighborhood={() => navigation.navigate('JoinCommunity', { fromPosting: true })}
-          onCreateNeighborhood={() => navigation.navigate('JoinCommunity', { create: true, fromPosting: true })} />
+        <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
       </View>
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
         onPress={handleSubmit}
-        disabled={isSubmitting}
+        disabled={isSubmitting || Boolean(audience.problem)}
+        accessibilityLabel={audience.label}
         haptic="light"
       >
         {isSubmitting ? (
           <ActivityIndicator color={COLORS.white} />
         ) : (
-          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>Save Changes</Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{audience.label}</Text>
         )}
       </HapticPressable>
     </KeyboardAwareScrollView>
@@ -348,10 +276,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     color: COLORS.text,
   },
-  textArea: {
-    height: 100,
-    textAlignVertical: 'top',
-  },
   dateRow: {
     flexDirection: 'row',
     gap: SPACING.md,
@@ -390,34 +314,6 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.body,
     color: COLORS.textMuted,
   },
-  options: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  option: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md - 2,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.separator,
-  },
-  optionActive: {
-    backgroundColor: COLORS.primary,
-  },
-  optionText: {
-    ...TYPOGRAPHY.footnote,
-    fontSize: TYPOGRAPHY.bodySmall.fontSize,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
-    fontFamily: 'DMSans_500Medium',
-  },
-  optionTextActive: {
-    color: COLORS.white,
-    fontWeight: '500',
-    fontFamily: 'DMSans_500Medium',
-  },
   submitButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: SPACING.lg,
@@ -429,6 +325,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   submitButtonText: {
+    textAlign: 'center', paddingHorizontal: SPACING.md,
     ...TYPOGRAPHY.button,
     fontSize: TYPOGRAPHY.body.fontSize,
     color: COLORS.white,

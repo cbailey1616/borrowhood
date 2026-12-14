@@ -36,6 +36,13 @@ it('still requires confirmation before a borrower confirms pickup', async () => 
   expect(navigate).not.toHaveBeenCalled();
   expect(api.approveRental).not.toHaveBeenCalled();
 });
+it.each([['owner', 'neighbor', 'Due back'], ['neighbor', 'owner', 'Return by']])('shows one calendar date for an active loan in %s chat', async (userId, otherId, label) => {
+  api.getTransactions.mockResolvedValue([{ ...exchange, status: 'picked_up' }]);
+  const view = screen({ userId, otherId });
+  const due = new Date(2026, 8, 12).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  await view.findByText(`${label} ${due}`);
+  expect(view.queryByText(/ – /)).toBeNull();
+});
 it('opens full details for returns so condition review stays intact', async () => {
   api.getTransactions.mockResolvedValue([{ ...exchange, status: 'return_pending' }]);
   const view = screen();

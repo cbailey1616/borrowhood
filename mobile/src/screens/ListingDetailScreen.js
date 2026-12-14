@@ -5,7 +5,7 @@ import { listingAvailability } from '../utils/listingAvailability';
 import TownIdentityPrompt from '../components/TownIdentityPrompt';
 import useNavigationTask from '../hooks/useNavigationTask';
 import ListingOffer from '../components/ListingOffer';
-import LayeredCard from '../components/LayeredCard';
+import PopupLayer from '../components/PopupLayer';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { directFeeLabel, isSaleListing, isTransferListing } from '../utils/directFee';
 import {
@@ -52,7 +52,10 @@ export default function ListingDetailScreen({ route, navigation }) {
   const [listing, setListing] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPhoto, setCurrentPhoto] = useState(0);
-  useEffect(() => { setCurrentPhoto(0); }, [galleryWidth]);
+  const [fullPhoto, setFullPhoto] = useState(null);
+  const closePhoto = () => setFullPhoto(null);
+  useEffect(() => { setCurrentPhoto(0); }, [galleryWidth, id]);
+  useEffect(() => { setFullPhoto(null); }, [id]);
   const [isSaved, setIsSaved] = useState(false);
   const [deleteSheetVisible, setDeleteSheetVisible] = useState(false);
   const [messageLoading, setMessageLoading] = useState(false);
@@ -166,6 +169,8 @@ export default function ListingDetailScreen({ route, navigation }) {
   }
 
   const availability = listingAvailability(listing);
+  const pending = listing.activeTransaction?.status === 'pending';
+  const exchangeLabel = pending ? 'View request' : 'View exchange';
   const location = listing.distanceMiles
     ? `${listing.distanceMiles} mi away`
     : !listing.ownerMasked ? listing.owner?.city : null;
@@ -189,12 +194,14 @@ export default function ListingDetailScreen({ route, navigation }) {
           >
             {listing.photos.length > 0 ? (
               listing.photos.map((photo, index) => (
-                <ShimmerImage
-                  key={index}
-                  source={{ uri: photo }} placeholderIcon={listingIcon(listing)} category={listing.category} title={listing.title}
-                  style={[styles.photo, photoStyle]}
-                  sharedTransitionTag={!reduceMotion && index === 0 ? `listing-photo-${id}` : undefined}
-                />
+                <HapticPressable key={index} accessibilityLabel={`View full photo ${index + 1} of ${listing.photos.length}`}
+                  onPress={() => setFullPhoto(photo)} style={photoStyle}>
+                  <ShimmerImage
+                    source={{ uri: photo }} placeholderIcon={listingIcon(listing)} category={listing.category} title={listing.title}
+                    style={[styles.photo, photoStyle]}
+                    sharedTransitionTag={!reduceMotion && index === 0 ? `listing-photo-${id}` : undefined}
+                  />
+                </HapticPressable>
               ))
             ) : (
               <ItemPhotoPlaceholder category={listing.category} title={listing.title} style={[styles.photo, photoStyle]} />
@@ -202,7 +209,7 @@ export default function ListingDetailScreen({ route, navigation }) {
           </ScrollView>
 
           {listing.photos.length > 1 && (
-            <View style={styles.pagination}>
+            <View pointerEvents="none" style={styles.pagination}>
               {listing.photos.map((_, index) => (
                 <Animated.View
                   key={index}
@@ -269,28 +276,15 @@ export default function ListingDetailScreen({ route, navigation }) {
             <>
               {/* Active Transaction Status */}
               {listing.activeTransaction && (
-                <LayeredCard style={styles.transactionDepth}>
-                  <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-                    accessibilityRole="button"
-                    accessibilityLabel="View active exchange details"
-                    onPress={() => navigation.navigate('TransactionDetail', { id: listing.activeTransaction.id })}
-                    haptic={null}
-                  >
-                    <View style={[styles.transactionCard, styles.cardBox]}>
-                      <RentalProgress
-                        status={listing.activeTransaction.status}
-                        paymentStatus={listing.activeTransaction.paymentStatus}
-                        isBorrower={listing.activeTransaction.isBorrower}
-                        isGiveaway={isTransferListing(listing)}
-                        isSale={isSaleListing(listing)}
-                      />
-                      <View style={styles.viewTransactionRow}>
-                        <Text maxFontSizeMultiplier={1.4} style={styles.viewTransactionText}>View exchange</Text>
-                        <Ionicons name="chevron-forward" size={16} color={COLORS.primary} />
-                      </View>
-                    </View>
-                  </HapticPressable>
-                </LayeredCard>
+                <View style={styles.transactionDepth}>
+                  <RentalProgress
+                    status={listing.activeTransaction.status}
+                    paymentStatus={listing.activeTransaction.paymentStatus}
+                    isBorrower={listing.activeTransaction.isBorrower}
+                    isGiveaway={isTransferListing(listing)}
+                    isSale={isSaleListing(listing)}
+                  />
+                </View>
               )}
 
               <View style={styles.detailsGroup}>
@@ -412,11 +406,12 @@ export default function ListingDetailScreen({ route, navigation }) {
             )}
             {listing.activeTransaction && (
               <HapticPressable scaleDown={0.97}
+                testID="ListingDetail.button.exchange" accessibilityLabel={exchangeLabel}
                 style={styles.borrowButton}
                 onPress={() => navigation.navigate('TransactionDetail', { id: listing.activeTransaction.id })}
                 haptic={null}
               >
-                <Text style={styles.borrowButtonText}>View Request</Text>
+                <Text style={styles.borrowButtonText}>{exchangeLabel}</Text>
               </HapticPressable>
             )}
           </View>
@@ -425,7 +420,11 @@ export default function ListingDetailScreen({ route, navigation }) {
 
       {listing.isOwner && (
         <View style={[styles.footerWrap, { paddingBottom: insets.bottom }]}>
-          {!!listing.pendingRequests && <HapticPressable pressedBackgroundColor={COLORS.cardHover} accessibilityRole="button" accessibilityLabel="View request queue" onPress={() => navigation.navigate('RequestQueue', { listingId:listing.id })} style={{ minHeight:48,padding:12,marginBottom:SPACING.sm,borderWidth:1,borderColor:COLORS.primary,borderRadius:RADIUS.md,backgroundColor:COLORS.surface,alignItems:'center',justifyContent:'center' }}><Text style={{...TYPOGRAPHY.button,color:COLORS.primary}}>{listing.pendingRequests} waiting · View queue</Text></HapticPressable>}
+          {(!!listing.pendingRequests || pending) && <HapticPressable pressedBackgroundColor={COLORS.cardHover}
+            accessibilityLabel="View request queue" onPress={() => navigation.navigate('RequestQueue', { listingId: listing.id })}
+            style={styles.queueButton}>
+            <Text style={styles.queueLabel}>{listing.pendingRequests ? `${listing.pendingRequests} waiting · ` : ''}View queue</Text>
+          </HapticPressable>}
           <View style={[styles.footerActions, wide && { width: '100%', maxWidth: 1200, alignSelf: 'center' }]}>
             <HapticPressable pressedBackgroundColor={COLORS.cardHover}
               style={styles.deleteButton}
@@ -439,13 +438,13 @@ export default function ListingDetailScreen({ route, navigation }) {
             <HapticPressable scaleDown={0.97}
               accessibilityRole="button"
               accessibilityLabel="Edit item"
-              style={[styles.borrowButton, styles.editButton, listing.activeTransaction?.status !== 'pending' && listing.activeTransaction && styles.editSecondary]}
+              style={[styles.borrowButton, styles.editButton, listing.activeTransaction && !pending && styles.editSecondary]}
               onPress={() => navigation.navigate('EditListing', { listing })}
               haptic={null}
             >
-              <Text style={[styles.borrowButtonText, listing.activeTransaction?.status !== 'pending' && listing.activeTransaction && { color: COLORS.primary }]}>Edit</Text>
+              <Text style={[styles.borrowButtonText, listing.activeTransaction && !pending && { color: COLORS.primary }]}>Edit</Text>
             </HapticPressable>
-            {listing.activeTransaction && listing.activeTransaction.status !== 'pending' && <HapticPressable scaleDown={0.97}
+            {listing.activeTransaction && !pending && <HapticPressable scaleDown={0.97}
               accessibilityRole="button" accessibilityLabel="View active exchange" testID="ListingDetail.button.exchange"
               style={styles.borrowButton} onPress={() => navigation.navigate('TransactionDetail', { id: listing.activeTransaction.id })}>
               <Text style={styles.borrowButtonText}>View exchange</Text>
@@ -454,6 +453,16 @@ export default function ListingDetailScreen({ route, navigation }) {
         </View>
       )}
 
+      <PopupLayer visible={!!fullPhoto && listing.photos.includes(fullPhoto)} onRequestClose={closePhoto}>
+        <View style={[styles.photoViewer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
+          onAccessibilityEscape={closePhoto}>
+          <HapticPressable style={styles.photoClose} onPress={closePhoto} accessibilityLabel="Close photo">
+            <Ionicons name="close" size={26} color={COLORS.white} />
+          </HapticPressable>
+          {fullPhoto && <ShimmerImage source={{ uri: fullPhoto }} contentFit="contain" contentPosition="center"
+            accessibilityLabel="Full listing photo" style={styles.fullPhoto} />}
+        </View>
+      </PopupLayer>
       <ActionSheet
         isVisible={deleteSheetVisible}
         onClose={() => setDeleteSheetVisible(false)}
@@ -545,19 +554,12 @@ const styles = StyleSheet.create({
   sectionTitle: { ...TYPOGRAPHY.headline, color: COLORS.text, marginBottom: SPACING.xs , },
   availabilityDetail: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary },
   transactionDepth: { marginBottom: SPACING.lg },
-  cardBox: { backgroundColor: COLORS.card, borderRadius: RADIUS.lg },
-  transactionCard: { padding: SPACING.lg },
-  viewTransactionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.md,
-    paddingTop: SPACING.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.separator,
-  },
-  viewTransactionText: { ...TYPOGRAPHY.buttonSmall,  color: COLORS.primary , },
+  queueButton: { minHeight: 48, padding: SPACING.md, marginBottom: SPACING.sm, borderWidth: 1, borderColor: COLORS.primary,
+    borderRadius: RADIUS.md, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
+  queueLabel: { ...TYPOGRAPHY.button, color: COLORS.primary },
+  photoViewer: { flex: 1, backgroundColor: COLORS.primaryDark },
+  photoClose: { minHeight: 48, width: 48, alignSelf: 'flex-end', alignItems: 'center', justifyContent: 'center', margin: SPACING.sm },
+  fullPhoto: { flex: 1, width: '100%' },
   detailsGroup: { marginBottom: SPACING.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
   detailRow: {
     minHeight: 76,

@@ -2,7 +2,7 @@ import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import * as Notifications from 'expo-notifications';
-import { FlatList, Linking, RefreshControl } from 'react-native';
+import { FlatList, Linking, RefreshControl, StyleSheet } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
 const mockUser = {
@@ -79,19 +79,45 @@ describe('InboxScreen', () => {
       openSettings.mockRestore();
     }
   });
-  it('keeps the private message list focused on people and the latest message', async () => {
+  it('shows the subject attached to the latest private message, ignoring a stale listing', async () => {
     api.getConversations.mockResolvedValue([{ id: 'conv-1', otherUser: { id: 'user-2', firstName: 'Alice' }, listing: { title: 'Old ladder' },
       lastMessage: 'About item: “Garden chairs”\n\nAre these available?', lastMessageAt: new Date().toISOString(), unreadCount: 1 }]);
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    await screen.findByText('Are these available?');
+    await screen.findByText('Garden chairs · Are these available?');
+    expect(screen.getByRole('button', { name: /Unread. Alice. Garden chairs/ })).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByText('Alice').props.style).fontWeight).toBe('600');
     expect(screen.queryByText('Old ladder')).toBeNull();
     expect(screen.queryByText(/About item:/)).toBeNull();
+  });
+  it('uses the shared title by itself and leaves unrelated messages unlabelled', async () => {
+    api.getConversations.mockResolvedValue([
+      { id: 'shared', otherUser: { firstName: 'Sam' }, lastMessage: 'About request: “Snow shovel”', unreadCount: 0 },
+      { id: 'other', otherUser: { firstName: 'Jamie' }, listing: { title: 'Ladder' }, lastMessage: 'Back by noon', unreadCount: 0 },
+    ]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'messages' } }} />);
+    await screen.findByText('Snow shovel');
+    expect(screen.getByText('Back by noon')).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByText('Sam').props.style).fontWeight).toBe('500');
+    expect(screen.queryByRole('button', {name:/^Unread/})).toBeNull();
+    expect(screen.queryByText(/Shared a post|Ladder/)).toBeNull();
+  });
+  it('previews a neighborhood photo with its caption instead of its upload URL', async () => {
+    const url='https://borrowhood-uploads.s3.us-east-1.amazonaws.com/messages/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222.jpg';
+    api.getConversations.mockResolvedValue([{
+      id: 'community:hood', kind: 'community', communityId: 'hood', name: 'Maple Grove',
+      unreadCount: 1, lastMessage: '📷 ' + url + '\nThe long ladder',
+    }]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Photo · The long ladder');
+    expect(screen.queryByText(/amazonaws/)).toBeNull();
   });
   it('keeps filtering and all-read actions in the header menu on both tabs', async () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    await screen.findByText('All caught up!');
+    await screen.findByText('No activity yet');
     expect(screen.queryByRole('switch', { name: 'Unread only' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Mark all as read' })).toBeNull();
     let menu = openOptions(screen);
@@ -179,7 +205,7 @@ describe('InboxScreen', () => {
     api.getConversations.mockResolvedValue([{ id: 'chat', otherUser: { firstName: 'Alex' }, unreadCount: 2 }]);
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'activity' } }} />);
-    await screen.findByText('All caught up!');
+    await screen.findByText('No activity yet');
     screen.rerender(<Screen navigation={mockNavigation} route={{ params: { tab: 'messages' } }} />);
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Messages (1)' }).props.accessibilityState.selected).toBe(true));
     fireEvent.press(screen.getByText('Activity'));
@@ -423,7 +449,7 @@ describe('InboxScreen', () => {
     api.getTransactions.mockResolvedValue([]);
     mockUser.id = 'second-account';
     screen.rerender(<Screen navigation={mockNavigation} onRead={onRead} />);
-    await screen.findByText('All caught up!');
+    await screen.findByText('No activity yet');
     const calls = onRead.mock.calls.length;
     await act(async () => finishRead({}));
     expect(screen.queryByText('Private ladder')).toBeNull();

@@ -1,15 +1,15 @@
 import useReduceMotion from '../hooks/useReduceMotion';
 import TextInput from '../components/AppTextInput';
-import { useFocusEffect } from '@react-navigation/native';
 import GiveawayOptions from '../components/GiveawayOptions';
 import SalePriceInput from '../components/SalePriceInput';
 import { isSaleListing, isTransferListing } from '../utils/directFee';
+import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import DirectFeePicker from '../components/DirectFeePicker';
 import { directFeePayload } from '../utils/directFee';
-import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/config';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { ENABLE_PAYMENTS } from '../utils/config';
+import { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -29,10 +29,9 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import { haptics } from '../utils/haptics';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, CONDITION_LABELS, VISIBILITY_LABELS } from '../utils/config';
+import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, CONDITION_LABELS } from '../utils/config';
 
 const CONDITIONS = ['like_new', 'good', 'fair', 'worn'];
-const VISIBILITIES = ['close_friends', 'neighborhood', 'town'];
 
 export default function EditListingScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
@@ -40,6 +39,7 @@ export default function EditListingScreen({ navigation, route }) {
   const { user } = useAuth();
   const { showError } = useError();
   const scrollRef = useRef(null);
+  const titleRef = useRef(null);
   const fieldPositions = useRef({});
 
   const [categories, setCategories] = useState([]);
@@ -52,7 +52,6 @@ export default function EditListingScreen({ navigation, route }) {
     categoryId: listing.categoryId || null,
     visibility: listing.sharingReviewRequired ? ['private'] : (Array.isArray(listing.visibility) ? listing.visibility : (listing.visibility || 'private').split(',')),
     circleId: listing.circleId || null,
-    communityId: listing.communityId || null,
     isFree: listing.isFree ?? true,
     chargeFee: Boolean(listing.directFee),
     directFeeAmount: listing.directFee?.amount?.toString() || '',
@@ -68,7 +67,7 @@ export default function EditListingScreen({ navigation, route }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Membership refreshes are not user edits and must not trigger discard prompts.
   const finishSaving = useUnsavedChanges(navigation, {
-    formData: { ...formData, communityId: undefined }, newPhotos, removedPhotos,
+    formData, newPhotos, removedPhotos,
   });
 
   useEffect(() => {
@@ -83,13 +82,7 @@ export default function EditListingScreen({ navigation, route }) {
     fetchCategories();
   }, []);
 
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    api.getCommunities({ member: true }).then(communities => {
-      if (active) setFormData(previous => ({ ...previous, communityId: communities?.[0]?.id || null }));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []));
+  const audience = usePostAudiences({ user, navigation, formData, setFormData, originalCommunityId: listing.communityId });
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -117,7 +110,7 @@ export default function EditListingScreen({ navigation, route }) {
   const handleTakePhoto = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      showError({ type: 'permission', title: 'Camera Access Needed', message: 'BorrowHood needs camera access to take photos. You can enable it in your device Settings.' });
+      showError({ type: 'permission', title: 'Camera Access Needed', message: 'Allow camera access in Settings to take a photo.' });
       return;
     }
 
@@ -144,6 +137,7 @@ export default function EditListingScreen({ navigation, route }) {
   };
 
   const handleSubmit = async () => {
+    if (isSubmitting || audience.problem) return;
     const totalPhotos = formData.photos.length - removedPhotos.length + newPhotos.length;
 
     const errors = {
@@ -161,14 +155,7 @@ export default function EditListingScreen({ navigation, route }) {
         scrollRef.current.scrollToPosition(0, Math.max(0, y - SPACING.xl), !reduceMotion);
       }
 
-      const missing = [];
-      if (errors.photos) missing.push('photos');
-      if (errors.title) missing.push('a title');
-      showError({
-        type: 'validation',
-        title: 'Almost There',
-        message: `Please add ${missing.join(' and ')} before saving.`,
-      });
+      if (errors.title && !errors.photos) titleRef.current?.focus();
       return;
     }
 
@@ -221,11 +208,11 @@ export default function EditListingScreen({ navigation, route }) {
         categoryId: formData.categoryId || undefined,
         visibility: formData.visibility,
         sharingConfirmed: true,
-        townPreviewEnabled: true,
+        townPreviewEnabled: formData.visibility.includes('town'),
         directFee,
         giveawayMode: listing.listingType === 'giveaway' ? 'free' : undefined,
         circleId: formData.circleId || undefined,
-        communityId: formData.communityId || undefined,
+        communityId: audience.communityId || undefined,
         isFree: !ENABLE_PAYMENTS || formData.isFree,
         pricePerDay: !ENABLE_PAYMENTS || formData.isFree ? null : parseFloat(formData.pricePerDay) || 0,
         depositAmount: ENABLE_PAYMENTS && formData.requireDeposit ? parseFloat(formData.depositAmount) || 0 : 0,
@@ -317,12 +304,14 @@ export default function EditListingScreen({ navigation, route }) {
             )}
           </View>
         </ScrollView>
+        {fieldErrors.photos && <Text accessibilityRole="alert" style={styles.errorText}>Add at least one photo.</Text>}
       </View>
 
       {/* Title */}
       <View onLayout={(e) => { fieldPositions.current.title = e.nativeEvent.layout.y; }} style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>Title *</Text>
         <TextInput
+          ref={titleRef}
           style={[styles.input, fieldErrors.title && styles.fieldError]}
           value={formData.title}
           onChangeText={(v) => updateField('title', v)}
@@ -332,6 +321,7 @@ export default function EditListingScreen({ navigation, route }) {
           autoCorrect={true}
           spellCheck={true}
         />
+        {fieldErrors.title && <Text accessibilityRole="alert" style={styles.errorText}>Give this item a title.</Text>}
       </View>
 
       {/* Description */}
@@ -400,17 +390,6 @@ export default function EditListingScreen({ navigation, route }) {
         </View>
       )}
 
-      <View style={styles.section}>
-        {listing.sharingReviewRequired && <Text maxFontSizeMultiplier={1.4} style={styles.label}>This item is private until you review its audience.</Text>}
-
-        <SharingPicker value={formData.visibility} circleId={formData.circleId} listingType={listing.listingType}
-          neighborhoodAvailable={Boolean(formData.communityId)}
-          onJoinNeighborhood={() => navigation.navigate('JoinCommunity', { fromPosting: true })}
-          onCreateNeighborhood={() => navigation.navigate('JoinCommunity', { create: true, fromPosting: true })}
-          onChange={sharing => setFormData(previous => ({ ...previous, ...sharing }))} />
-
-      </View>
-
       {listing.listingType === 'giveaway' && <GiveawayOptions />}
       {isSaleListing(listing) && <SalePriceInput amount={formData.directFeeAmount} onChange={value => updateField('directFeeAmount', value)} />}
       {!isTransferListing(listing) && <DirectFeePicker enabled={formData.chargeFee} amount={formData.directFeeAmount}
@@ -444,17 +423,24 @@ export default function EditListingScreen({ navigation, route }) {
         </View>
       </View>}
 
+      <View style={styles.section}>
+        {listing.sharingReviewRequired && <Text maxFontSizeMultiplier={1.4} style={styles.label}>This item is private until you review its audience.</Text>}
+
+        <SharingPicker {...audience.pickerProps} listingType={listing.listingType} disabled={isSubmitting} />
+      </View>
+
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         haptic="light"
         style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
         onPress={handleSubmit}
-        disabled={isSubmitting}
+        disabled={isSubmitting || Boolean(audience.problem)}
+        accessibilityLabel={audience.label}
       >
         {isSubmitting ? (
           <ActivityIndicator color={COLORS.white} />
         ) : (
-          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>Save Changes</Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.submitButtonText}>{audience.label}</Text>
         )}
       </HapticPressable>
     </KeyboardAwareScrollView>
@@ -751,10 +737,12 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   submitButtonText: {
+    textAlign: 'center', paddingHorizontal: SPACING.md,
     ...TYPOGRAPHY.button,
     color: COLORS.white,
     fontSize: TYPOGRAPHY.body.fontSize,
   },
+  errorText: { ...TYPOGRAPHY.bodySmall, color: COLORS.danger, marginTop: SPACING.sm },
   fieldError: {
     borderColor: COLORS.danger,
     borderWidth: 1.5,

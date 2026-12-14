@@ -61,12 +61,12 @@ export const FEED_WOODLAND_SCENES = [
 
 export const getFeedWoodlandScene = index => FEED_WOODLAND_SCENES[index] || FEED_WOODLAND_SCENES[0];
 
-export function feedWoodlandSvg(index, width = 402, height = 176) {
+export function feedWoodlandSvg(index, width = 402, height = 176, baseColor = COLORS.background) {
   const w = Number.isFinite(width) ? Math.max(1, width) : 402;
   const h = Number.isFinite(height) ? Math.max(1, height) : 176;
   // Extend the sky for taller ribbons and crop it for shorter ones. Geometry stays 1:1.
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 ${176 - h} ${w} ${h}">
     ${getFeedWoodlandScene(index).draw(w)}
-    <path d="M0 161Q${w * 0.22} 150 ${w * 0.47} 163T${w} 145V176H0Z" fill="${COLORS.background}"/>
+    <path d="M0 161Q${w * 0.22} 150 ${w * 0.47} 163T${w} 145V176H0Z" fill="${baseColor}"/>
   </svg>`;
 }

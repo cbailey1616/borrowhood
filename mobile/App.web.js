@@ -13,6 +13,7 @@ import { ErrorProvider } from './src/context/ErrorContext';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import MainNavigator from './src/navigation/MainNavigator';
 import ChatScreen from './src/screens/ChatScreen';
+import CommunityChatScreen from './src/screens/CommunityChatScreen';
 import ConversationsScreen from './src/screens/ConversationsScreen';
 import ListingDetailScreen from './src/screens/ListingDetailScreen';
 import RequestDetailScreen from './src/screens/RequestDetailScreen';
@@ -31,7 +32,7 @@ import { COLORS, TYPOGRAPHY } from './src/utils/config';
 
 const Stack = createNativeStackNavigator();
 const query = new URLSearchParams(window.location.search);
-const choices = [['Projects', 'Project ideas'], ['Main', 'App screens'], ['Exchanges', 'Your exchanges'], ['RequestDetail', 'Request details'], ['Chat', 'Messages'], ['ListingDiscussion', 'Public comments'], ['PrivacySafety', 'Privacy & safety'], ['Ranks', 'Woodland ranks'], ['Artwork', 'Woodland artwork'], ['Icons', 'All icons']];
+const choices = [['Projects', 'Project ideas'], ['Main', 'App screens'], ['Exchanges', 'Your exchanges'], ['RequestDetail', 'Request details'], ['Chat', 'Messages'], ['CommunityChat', 'Neighborhood chat'], ['ListingDiscussion', 'Public comments'], ['PrivacySafety', 'Privacy & safety'], ['Ranks', 'Woodland ranks'], ['Artwork', 'Woodland artwork'], ['Icons', 'All icons']];
 
 function Artwork() {
   return <ScrollView style={{ backgroundColor: COLORS.background }} contentContainerStyle={{ padding: 24, gap: 24 }}>
@@ -75,13 +76,14 @@ function PreviewApp() {
         <Stack.Navigator initialRouteName={initialRouteName} screenOptions={{ header: renderBackHeader, headerTintColor: COLORS.primary, headerStyle: { backgroundColor: COLORS.surface }, headerShadowVisible: false, contentStyle: { backgroundColor: COLORS.background } }}>
           <Stack.Screen name="Main" component={MainNavigator} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} initialParams={{ conversationId: 'preview-chat' }} options={{ title: 'Chat' }} />
+          <Stack.Screen name="CommunityChat" component={CommunityChatScreen} initialParams={{ communityId: 'preview-group', communityName: 'Maplewood Estates' }} options={{ headerShown: false }} />
           <Stack.Screen name="Conversations" component={ConversationsScreen} options={{ title: 'Messages' }} />
           <Stack.Screen name="ListingDetail" component={ListingDetailScreen} options={{ title: 'Item details' }} />
           <Stack.Screen name="RequestDetail" component={RequestDetailScreen} initialParams={{ id: 'preview-request' }} options={{ title: 'Request details', header: renderBackHeader }} />
           <Stack.Screen name="ListingDiscussion" component={ListingDiscussionScreen} initialParams={{ listingId: 'preview-drill' }} options={{ title: 'Comments' }} />
           <Stack.Screen name="UserProfile" component={UserProfileScreen} options={{ title: 'Profile' }} />
           <Stack.Screen name="PrivacySafety" component={PrivacySafetyScreen} options={{ title: 'Privacy & safety' }} />
-          <Stack.Screen name="Projects" component={ProjectsScreen} initialParams={query.get('templateId') ? { templateId: query.get('templateId') } : undefined} options={{ title: 'Make a little happen', headerShown: false }} />
+          <Stack.Screen name="Projects" component={ProjectsScreen} initialParams={query.get('templateId') ? { templateId: query.get('templateId') } : undefined} options={{ title: 'Ideas', headerShown: false }} />
         <Stack.Screen name="Exchanges" component={ExchangesScreen} options={{ title: 'Your exchanges' }} />
           <Stack.Screen name="TransactionHistory" component={TransactionHistoryScreen} options={{ title: 'Past exchanges' }} />
           <Stack.Screen name="Ranks" component={Ranks} options={{ title: 'Borrowhood ranks' }} />

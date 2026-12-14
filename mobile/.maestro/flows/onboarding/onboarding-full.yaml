@@ -2,51 +2,22 @@ appId: com.borrowhood.app
 tags:
   - needs-fixtures
 ---
-# Onboarding flow: Full path with interactions
-# Welcome -> Location -> Join Neighborhood -> Add Friend -> Free Plan -> Complete
-
-- assertVisible: "Welcome to BorrowHood"
+# Start on step one with the fixture account's name, town and state prefilled.
+# The fixture town has an Oak Street neighborhood the account has not joined yet.
+- assertVisible: "Where do you live[?]"
 - tapOn:
-    id: "Onboarding.Welcome.getStarted"
-
-# Neighborhood screen - use location
-- assertVisible: "Join a Neighborhood"
-- tapOn:
-    id: "Onboarding.Neighborhood.useLocation"
-- waitForAnimationToEnd
-
-# If location permission dialog appears, allow it
-- tapOn:
-    text: "Allow While Using App"
-    optional: true
-
-# Wait for neighborhoods to load
+    id: "Onboarding.Town.continue"
 - extendedWaitUntil:
-    visible: "Continue"
+    visible: "Find your neighborhood"
     timeout: 10000
-
+- extendedWaitUntil:
+    visible: "Oak Street, .*"
+    timeout: 10000
+- tapOn: "Oak Street, .*"
+- assertVisible: "Join Oak Street"
 - tapOn:
     id: "Onboarding.Neighborhood.continue"
-
-# Friends screen - search for a user
-- assertVisible: "Find Friends"
-- tapOn:
-    id: "Onboarding.Friends.searchBar"
-- inputText: "Test"
-- waitForAnimationToEnd
-- tapOn:
-    id: "Onboarding.Friends.continue"
-
-# Plan screen
-- assertVisible: "Choose Your Plan"
-- tapOn:
-    id: "Onboarding.Plan.startFree"
-
-# Complete screen
-- assertVisible: "You're All Set!"
-- tapOn:
-    id: "Onboarding.Complete.startExploring"
-
-# Should land on main feed
-- assertVisible:
-    id: "Feed.searchBar"
+- extendedWaitUntil:
+    visible:
+      id: "Feed.searchBar"
+    timeout: 10000

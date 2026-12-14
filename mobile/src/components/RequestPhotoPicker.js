@@ -35,15 +35,14 @@ export default function RequestPhotoPicker({ uri, onChange, disabled }) {
       setPicking(false);
     }
   };
-  return <View style={{ marginBottom: 20, gap: 8 }}>
+  return <View style={{ width: uri ? '100%' : undefined, gap: 8 }}>
     {!!uri && <Image source={{ uri }} accessibilityLabel="Wanted item photo" resizeMode="contain"
       style={{ width: '100%', height: 180, borderRadius: RADIUS.md }} onError={() => setFailed(true)} />}
     {uri && failed && <Text accessibilityRole="alert" style={{ ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary }}>This photo couldn’t load. Remove it and choose it again.</Text>}
     <HapticPressable accessibilityRole="button" accessibilityLabel={uri ? 'Change request photo' : 'Add request photo'}
-      disabled={disabled || picking} onPress={() => setSourceVisible(true)} style={{ minHeight: 56, paddingHorizontal: 16, borderWidth: 1.5, borderColor: COLORS.primary, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: disabled || picking ? 0.5 : 1 }}>
-      <Ionicons name="image-outline" size={22} color={COLORS.primary} />
-      <Text maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.button, color: COLORS.primary, flex: 1 }}>{uri ? 'Change photo' : 'Add photo'}</Text>
+      disabled={disabled || picking} onPress={() => setSourceVisible(true)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: disabled || picking ? 0.5 : 1 }}>
       <Ionicons name="add" size={20} color={COLORS.primary} />
+      <Text maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.buttonSmall, color: COLORS.primary }}>{uri ? 'Change photo' : 'Add photo'}</Text>
     </HapticPressable>
     {!!uri && <HapticPressable accessibilityRole="button" accessibilityLabel="Remove request photo" disabled={disabled || picking}
       onPress={() => { setFailed(false); onChange(null); }} style={{ minHeight: 44, justifyContent: 'center' }}>

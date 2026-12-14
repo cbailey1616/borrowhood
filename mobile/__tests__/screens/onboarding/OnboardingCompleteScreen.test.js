@@ -1,57 +1,54 @@
 import React from 'react';
-import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { render, fireEvent, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';
+import Screen from '../../../src/screens/onboarding/OnboardingCompleteScreen';
+import navigationVisit from '../../setup/navigationVisit';
 
-const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'free', isVerified: false, profilePhotoUrl: null, onboardingCompleted: false, onboardingStep: 4 };
-const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true, replace: jest.fn(), reset: jest.fn() };
-const mockRefreshUser = jest.fn().mockResolvedValue({ isFounder: false });
-let mockReduceMotion = true;
-
-jest.mock('../../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true, refreshUser: mockRefreshUser }) }));
-jest.mock('../../../src/context/ErrorContext', () => ({ useError: () => ({ showError: jest.fn(), showToast: jest.fn() }) }));
-jest.mock('../../../src/hooks/useReduceMotion', () => () => mockReduceMotion);
+const mockRefreshUser = jest.fn();
+jest.mock('../../../src/context/AuthContext', () => ({
+  useAuth: () => ({ user: { id: 'user-1', city: 'Upton', onboardingStep: 4 }, refreshUser: mockRefreshUser }),
+}));
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockReduceMotion = true;
   api.completeOnboarding.mockResolvedValue({});
-  api.getCommunities.mockResolvedValue([]);
+  mockRefreshUser.mockResolvedValue({ onboardingCompleted: true });
 });
 
-describe('OnboardingCompleteScreen', () => {
-  it('renders success title', async () => {
-    const Screen = require('../../../src/screens/onboarding/OnboardingCompleteScreen').default;
-    const result = render(<Screen navigation={mockNavigation} />);
-    await waitFor(() => {
-      expect(result.getByText(/All Set/i)).toBeTruthy();
-    });
-  });
+it('resumes an older account without replaying ID verification or claiming success', async () => {
+  const { navigation } = navigationVisit();
+  const screen = render(<Screen navigation={navigation} />);
+  expect(screen.getByText('Browse near Upton')).toBeTruthy();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(api.getVerificationStatus).not.toHaveBeenCalled();
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(screen.getByTestId('Onboarding.Complete.startExploring')));
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
+});
 
-  it('renders Start Exploring button', async () => {
-    const Screen = require('../../../src/screens/onboarding/OnboardingCompleteScreen').default;
-    const result = render(<Screen navigation={mockNavigation} />);
-    await waitFor(() => {
-      expect(result.getByTestId('Onboarding.Complete.startExploring')).toBeTruthy();
-    });
-  });
+it('can retry a failed completion without a premature switch to Home', async () => {
+  const { navigation } = navigationVisit();
+  api.completeOnboarding.mockRejectedValueOnce(new Error('offline'));
+  const screen = render(<Screen navigation={navigation} />);
+  const button = screen.getByRole('button', { name: 'Continue to Borrowhood' });
+  await act(async () => fireEvent.press(button));
+  expect(screen.getByText('Could not finish setup. Please try again.')).toBeTruthy();
+  expect(mockRefreshUser).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(button));
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+});
 
-  it('Start Exploring calls completeOnboarding', async () => {
-    const Screen = require('../../../src/screens/onboarding/OnboardingCompleteScreen').default;
-    const result = render(<Screen navigation={mockNavigation} />);
-    const btn = await result.findByTestId('Onboarding.Complete.startExploring');
-    await act(async () => { fireEvent.press(btn); });
-    expect(api.completeOnboarding).toHaveBeenCalled();
-  });
-
-  it('removes confetti when Reduce Motion is enabled while completion stays usable', async () => {
-    const Screen = require('../../../src/screens/onboarding/OnboardingCompleteScreen').default;
-    const Confetti = require('react-native-confetti-cannon');
-    mockReduceMotion = false;
-    const screen = render(<Screen navigation={mockNavigation} />);
-    await waitFor(() => expect(screen.UNSAFE_queryByType(Confetti)).toBeTruthy());
-    mockReduceMotion = true;
-    await act(async () => screen.rerender(<Screen navigation={mockNavigation} />));
-    expect(screen.UNSAFE_queryByType(Confetti)).toBeNull();
-    expect(screen.getByTestId('Onboarding.Complete.startExploring')).toBeEnabled();
-  });
+it('avoids duplicate completion calls and drops results from previous visits', async () => {
+  const visit = navigationVisit();
+  let finish;
+  api.completeOnboarding.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const screen = render(<Screen navigation={visit.navigation} />);
+  const button = screen.getByRole('button', { name: 'Continue to Borrowhood' });
+  act(() => { fireEvent.press(button); fireEvent.press(button); });
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  act(() => visit.blur());
+  await act(async () => finish({}));
+  expect(mockRefreshUser).not.toHaveBeenCalled();
 });

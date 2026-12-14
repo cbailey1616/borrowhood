@@ -77,7 +77,7 @@ export default function OnboardingVerifyScreen({ navigation }) {
   const processing = ['submitted', 'processing'].includes(status);
   const readyToFinish = verified || processing;
   const busy = finishing || purchase.busy;
-  return <OnboardingLayout step={3} compact scene="onboardingVerify"
+  return <OnboardingLayout
     title={verified ? 'You’re verified' : processing ? 'We’re checking your ID' : 'Verify your identity'}
     description={verified ? 'You’re ready to borrow across Town.' : processing
       ? 'Your badge will appear once verification is complete.' : 'You can verify now or later from your profile.'}

@@ -4,13 +4,12 @@ import MessageBubble, { ChatDateDivider } from './MessageBubble';
 import { chatMessageMeta } from '../utils/chatPresentation';
 import { communityMessageContent, communityPhotoContent, PHOTO_CAPTION_LIMIT } from '../utils/communityChatPhoto';
 import NeighborhoodChatHeader from './NeighborhoodChatHeader';
-import QuietChatPrompt from './QuietChatPrompt';
 import ShimmerImage from './ShimmerImage';
 import * as ImagePicker from 'expo-image-picker';
 import ContentSafetyActions from './ContentSafetyActions';
 import React, { useCallback, useRef, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator, AppState, Keyboard, Modal } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Crypto from 'expo-crypto';
 import { useAuth } from '../context/AuthContext';
@@ -55,14 +54,16 @@ export default function CommunityChat({ community, navigation }) {
   const retry = useRef(null);
   const list = useRef(null);
   const nearBottom = useRef(true);
+  const channelOffset = useRef(0);
+  const resumeOffset = useRef(null);
+  const focusReply = useRef(false);
+  const isFocused = useIsFocused();
   const requestNumber = useRef(0);
   const draft = useRef(new Map());
   const id = community.id;
   // The server state stays newest-first; the visible chat reads top-to-bottom.
   const chronologicalMessages = [...messages].reverse();
-  const lastDate = new Date(chronologicalMessages.at(-1)?.createdAt).getTime();
-  const quiet = !thread && !keyboardVisible && !loading && !error && chronologicalMessages.length > 0
-    && chronologicalMessages.length <= 3 && lastDate < Date.now() - 24 * 60 * 60 * 1000;
+  const groupName = group.name || community.name;
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -97,7 +98,7 @@ export default function CommunityChat({ community, navigation }) {
 
   useFocusEffect(useCallback(() => {
     alive.current = true; generation.current += 1;
-    setMessages([]); setLoading(true); nearBottom.current = true;
+    setMessages([]); setLoading(true); setNextBefore(null); nearBottom.current = resumeOffset.current === null;
     refresh();
     const timer = setInterval(() => {
       if (AppState.currentState === 'active' && nearBottom.current) refresh();
@@ -106,10 +107,36 @@ export default function CommunityChat({ community, navigation }) {
   }, [refresh, user?.id]));
 
   const changeThread = next => {
-    draft.current.set(thread?.id || 'main', { text, attachment });
+    if (sendLock.current || pickingPhoto.current) return;
+    const key = thread?.id || 'main';
+    if (text || attachment) draft.current.set(key, { text, attachment, retry: retry.current });
+    else draft.current.delete(key);
     const saved = draft.current.get(next?.id || 'main');
     setText(saved?.text || ''); setAttachment(saved?.attachment || null);
-    setThread(next); retry.current = null;
+    retry.current = saved?.retry || null;
+    if (next) {
+      channelOffset.current = nearBottom.current ? null : channelOffset.current;
+      focusReply.current = !next.replyCount;
+    } else {
+      resumeOffset.current = channelOffset.current;
+      focusReply.current = false;
+    }
+    if (!focusReply.current) input.current?.blur();
+    setError(''); setThread(next);
+  };
+  usePreventRemove(isFocused && !!thread, () => changeThread(null));
+  React.useEffect(() => {
+    if (thread && focusReply.current && !loading && !error && !thread.replyCount) {
+      focusReply.current = false;
+      input.current?.focus();
+    }
+  }, [thread, loading, error]);
+
+  const restorePosition = () => {
+    if (!thread && resumeOffset.current !== null) {
+      list.current?.scrollToOffset({ offset: resumeOffset.current, animated: false });
+      resumeOffset.current = null;
+    } else if (nearBottom.current) list.current?.scrollToEnd({ animated: false });
   };
   const pickPhoto = async (camera = false) => {
     if (pickingPhoto.current || sending || loading) return;
@@ -147,6 +174,7 @@ export default function CommunityChat({ community, navigation }) {
       if (content.length > 2000) throw new Error('Shorten your photo caption to send this message.');
       await api.sendCommunityMessage(id, { content, parentId: thread?.id || null, clientRequestId: pending.clientRequestId });
       if (!alive.current || token !== generation.current) return;
+      draft.current.delete(thread?.id || 'main');
       setText(''); setAttachment(null); retry.current = null; nearBottom.current = true;
       await refresh(); list.current?.scrollToEnd({ animated: !reduceMotion });
     } catch (err) { if (alive.current && token === generation.current) setError(err.message || 'Message not sent. Try again.'); }
@@ -189,26 +217,34 @@ export default function CommunityChat({ community, navigation }) {
   ] : menu ? [
     ...(!menu.deleted && communityMessageContent(menu.content).photoUrl ? [{ label: 'View photo', onPress: () => setFullscreenPhoto(communityMessageContent(menu.content).photoUrl) }] : []),
     ...(!menu.deleted && menu.sender.id !== user?.id ? [{ label: 'Report or block', onPress: () => setSafetyTarget(menu.id) }] : []),
-    ...(!menu.deleted ? [{ label: 'Add reaction', onPress: () => openReactions(menu) }, { label: 'Reply in thread', onPress: () => changeThread(menu.parentId ? thread : menu) }, { label: 'Copy text', onPress: () => Clipboard.setStringAsync(menu.content) }] : []),
+    ...(!menu.deleted ? [
+      { label: 'Add reaction', onPress: () => openReactions(menu) },
+      ...(!thread ? [{ label: 'Reply in thread', onPress: () => changeThread(menu) }] : []),
+      ...(communityMessageContent(menu.content).text ? [{ label: 'Copy text', onPress: () => Clipboard.setStringAsync(communityMessageContent(menu.content).text) }] : []),
+    ] : []),
     ...(role === 'organizer' || menu.sender.id === user?.id ? [{ label: 'Remove message', destructive: true, onPress: () => remove(menu) }] : []),
   ] : [];
 
   const renderMessage = ({ item, index, isRoot = false }) => {
     const previous = isRoot ? null : chronologicalMessages[index - 1] || thread;
     const meta = chatMessageMeta(item, previous, undefined, { groupAcrossPauses: true });
+    const next = !isRoot && chronologicalMessages[index + 1];
+    const continues = next && !next.deleted && !chatMessageMeta(next, item).startsGroup;
     const own = item.sender.id === user?.id;
     const content = item.deleted ? { text: 'Message removed' } : communityMessageContent(item.content);
     return <View>
-      {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} quiet />}
-      <MessageBubble testID={`CommunityChat.message.${item.id}`} own={own} startsGroup={meta.startsGroup} quiet
-        senderName={item.sender.name} showSender avatarUrl={item.sender.photoUrl}
+      {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} />}
+      <MessageBubble testID={`CommunityChat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet neighborhood
+        senderName={item.sender.name} avatarUrl={item.sender.photoUrl}
         onProfile={() => navigation.navigate('UserProfile', { id: item.sender.id })}
         profileAccessibilityLabel={`View ${item.sender.name}'s profile`}
+        hideTime={own ? !!continues && !item.replyCount : !!previous && !meta.startsGroup && !chatMessageMeta(item, previous).startsGroup}
         time={isRoot ? `${meta.day} · ${meta.time}` : meta.time} deleted={item.deleted}
         accessibilityLabel={`${item.sender.name}: ${content.photoUrl ? 'Photo. ' : ''}${content.text}`}
         onLongPress={() => setMenu(item)}
         reactions={item.reactions} userId={user.id} onToggleReaction={emoji => react(item, emoji)}
-        onReply={!thread && item.replyCount > 0 ? () => changeThread(item) : undefined}
+        onReply={!thread && ((!item.deleted && !continues) || item.replyCount > 0) ? () => changeThread(item) : undefined}
+        replyDisabled={sending || photoPreparing}
         replyLabel={item.replyCount ? `${item.replyCount} ${item.replyCount === 1 ? 'reply' : 'replies'}` : 'Reply'}
         replyAccessibilityLabel={`Reply to ${item.sender.name}`}>
         {!!content.photoUrl && <HapticPressable haptic={null} scaleDown={1} onPress={() => setFullscreenPhoto(content.photoUrl)} onLongPress={() => setMenu(item)} longPressHaptic="selection" accessibilityLabel="View chat photo">
@@ -220,19 +256,21 @@ export default function CommunityChat({ community, navigation }) {
   };
 
   return <ComposerKeyboardView style={styles.container} testID="CommunityChat.keyboardLayout" onKeyboardVisibilityChange={setKeyboardVisible}>
-    <NeighborhoodChatHeader name={group.name || community.name} memberCount={group.memberCount} muted={muted} thread={!!thread}
+    <NeighborhoodChatHeader name={groupName} memberCount={group.memberCount} muted={muted} thread={!!thread}
+      threadTitle={thread && (thread.sender.id === user?.id ? 'Replies to you' : `Replies to ${thread.sender.name}`)}
       onBack={() => thread ? changeThread(null) : navigation.canGoBack?.() ? navigation.goBack() : navigation.navigate('Main', { screen: 'Inbox' })}
       onOptions={() => setMenu('channel')} />
     {!!error && <HapticPressable haptic={null} scaleDown={1} onPress={() => refresh()} style={styles.error}><Text style={styles.errorText}>{error}</Text></HapticPressable>}
     {loading ? <ActivityIndicator style={styles.conversation} color={COLORS.spinner} /> : <FlatList
       ref={list} style={styles.conversation} data={chronologicalMessages} keyExtractor={item => item.id}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
-      contentContainerStyle={[styles.messages, !chronologicalMessages.length && styles.emptyMessages, { paddingLeft: SPACING.lg, paddingRight: SPACING.lg }]}
+      contentContainerStyle={[styles.messages, !thread && !chronologicalMessages.length && styles.emptyMessages, { paddingLeft: SPACING.lg, paddingRight: SPACING.lg }]}
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
       onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+        if (!thread && resumeOffset.current === null) channelOffset.current = Math.max(0, contentOffset.y);
         nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80;
       }} scrollEventThrottle={100}
-      onContentSizeChange={() => { if (nearBottom.current) list.current?.scrollToEnd({ animated: false }); }}
+      onContentSizeChange={restorePosition}
       onLayout={() => { if (nearBottom.current) list.current?.scrollToEnd({ animated: false }); }}
       ListHeaderComponent={<>
         {nextBefore && <HapticPressable haptic={null} scaleDown={1} onPress={() => { nearBottom.current = false; refresh(nextBefore); }} style={styles.more}><Text maxFontSizeMultiplier={1.4} style={styles.link}>Earlier messages</Text></HapticPressable>}
@@ -241,9 +279,7 @@ export default function CommunityChat({ community, navigation }) {
           <View style={styles.replyDivider}><Text maxFontSizeMultiplier={1.4} style={styles.replyDividerText}>Replies</Text><View style={styles.replyDividerLine} /></View>
         </View>}
       </>}
-      ListEmptyComponent={!error && (thread ? <Text style={styles.empty}>No replies yet.</Text> : <QuietChatPrompt onChoose={message => { setText(message); input.current?.focus(); }} />)}
-      ListFooterComponent={quiet ? <QuietChatPrompt onChoose={message => { setText(message); input.current?.focus(); }} /> : null}
-      ListFooterComponentStyle={quiet ? styles.quietFooter : undefined}
+      ListEmptyComponent={!error && <Text style={styles.empty}>{thread ? 'No replies yet.' : 'No messages yet.'}</Text>}
       renderItem={renderMessage}
     />}
     <View testID="CommunityChat.composerDock" style={[styles.dock, { paddingBottom: keyboardVisible ? SPACING.sm : Math.max(insets.bottom, SPACING.lg), paddingLeft: SPACING.lg, paddingRight: SPACING.lg }]}>
@@ -254,11 +290,14 @@ export default function CommunityChat({ community, navigation }) {
           <Ionicons name="close" size={20} color={COLORS.primary} illustrated={false} />
         </HapticPressable>
       </View>}
-      <MessageComposer ref={input} value={text} onChangeText={setText} onSend={send} softSend
+      <MessageComposer ref={input} resetKey={thread?.id || 'main'}
+        inputAccessibilityLabel={thread ? 'Thread reply' : 'Message'}
+        sendAccessibilityLabel={thread ? 'Send reply' : 'Send message'} value={text} onChangeText={setText} onSend={send} softSend
         maxLength={attachment ? PHOTO_CAPTION_LIMIT : 2000}
         leadingAction={<HapticPressable haptic={null} scaleDown={1} onPress={() => setMenu('attachments')} disabled={sending || loading || photoPreparing}
           style={styles.attachmentRemove} accessibilityLabel="Add attachment"><Ionicons name="add" size={24} color={COLORS.primary} illustrated={false} /></HapticPressable>}
-        placeholder={attachment ? 'Add a caption…' : thread ? 'Write a reply…' : 'Message your neighbors…'} disabled={(!text.trim() && !attachment) || loading || photoPreparing} editable={!sending} loading={sending} />
+        placeholder={attachment ? 'Caption…' : thread ? 'Reply in thread…' : 'Message group…'}
+        disabled={(!text.trim() && !attachment) || loading || photoPreparing} editable={!sending} loading={sending} />
     </View>
     {!!safetyTarget && <ContentSafetyActions key={safetyTarget} type="community_message" id={safetyTarget} open
       onClose={() => setSafetyTarget(null)} onBlocked={() => { setMessages([]); changeThread(null); refresh(); }} />}
@@ -274,7 +313,7 @@ export default function CommunityChat({ community, navigation }) {
   </ComposerKeyboardView>;
 }
 const styles = StyleSheet.create({
-  emptyMessages: { justifyContent: 'center' }, quietFooter: { flexGrow: 1, justifyContent: 'center' },
+  emptyMessages: { justifyContent: 'center' },
   messagePhoto: { width: 220, maxWidth: '100%', aspectRatio: 1, borderRadius: RADIUS.md }, photoCaption: { marginTop: SPACING.sm },
   attachment: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, padding: SPACING.sm, marginBottom: SPACING.sm, backgroundColor: COLORS.surface, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border },
   attachmentPhoto: { width: 48, height: 48, borderRadius: RADIUS.sm }, attachmentLabel: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flex: 1 },
@@ -284,11 +323,12 @@ const styles = StyleSheet.create({
   replyDivider: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingVertical: SPACING.sm },
   replyDividerText: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   replyDividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.separator },
-  container: { flex: 1, backgroundColor: COLORS.background },
+  container: { flex: 1, backgroundColor: COLORS.surface },
   more: { padding: 12, alignItems: 'center' }, messages: { flexGrow: 1, justifyContent: 'flex-start', paddingVertical: SPACING.sm },
   conversation: { flex: 1 },
   body: { ...TYPOGRAPHY.chatBody, color: COLORS.text }, deleted: { color: COLORS.textSecondary, fontStyle: 'italic' },
   link: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary },
-  dock: { paddingTop: SPACING.sm, backgroundColor: COLORS.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator }, empty: { ...TYPOGRAPHY.body, textAlign: 'center', color: COLORS.text },
+  dock: { paddingTop: SPACING.sm, backgroundColor: COLORS.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
+  empty: { ...TYPOGRAPHY.subheadline, textAlign: 'center', color: COLORS.textSecondary, paddingVertical: SPACING.lg },
   error: { padding: 12 }, errorText: { ...TYPOGRAPHY.footnote, color: COLORS.danger },
 });

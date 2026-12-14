@@ -76,8 +76,11 @@ export function trackedExchanges(transactions = [], userId, now = new Date(), di
   }).sort((a, b) => a.priority - b.priority || a.time - b.time || String(a.id).localeCompare(String(b.id)));
 }
 
-export function exchangeRows(exchanges) {
-  return SECTIONS.flatMap(section => {
+export function exchangeRows(exchanges, sectionOrder) {
+  const sections = sectionOrder
+    ? [...SECTIONS].sort((a, b) => sectionOrder.indexOf(a.key) - sectionOrder.indexOf(b.key))
+    : SECTIONS;
+  return sections.flatMap(section => {
     const items = exchanges.filter(exchange => exchange.section === section.key);
     return items.length ? [{ ...section, id: `section:${section.key}`, type: 'section', count: items.length },
       ...items.map(item => ({ ...item, type: 'exchange' }))] : [];

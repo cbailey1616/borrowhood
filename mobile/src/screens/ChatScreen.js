@@ -1,4 +1,3 @@
-import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { StatusBar } from 'expo-status-bar';
 import ContentSafetyActions from '../components/ContentSafetyActions';
@@ -13,7 +12,7 @@ import { mergeMessages } from '../utils/chatMessages';
 import ConversationHeader from '../components/ConversationHeader';
 import MessageBubble, { ChatDateDivider } from '../components/MessageBubble';
 import { chatMessageMeta } from '../utils/chatPresentation';
-import { useIsFocused } from '@react-navigation/native';
+import { UNSTABLE_usePreventRemove as usePreventRemove, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import {
@@ -34,7 +33,6 @@ import * as Crypto from 'expo-crypto';
 import useFormDraft from '../hooks/useFormDraft';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '../components/Icon';
-import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
 import ShimmerImage from '../components/ShimmerImage';
@@ -44,6 +42,13 @@ import { useAuth } from '../context/AuthContext';
 import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+
+function messageSummary(message) {
+  if (!message) return '';
+  if (message.isDeleted) return 'Message deleted';
+  const { context, text } = messagePresentation(message.content);
+  return [context?.title, message.imageUrl && 'Photo', text].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim();
+}
 
 export default function ChatScreen(props) {
   const { width, fontScale } = useWindowDimensions();
@@ -59,7 +64,6 @@ export default function ChatScreen(props) {
 }
 
 function ChatConversation({ route, navigation }) {
-  const reservedBottom = useTopReservedSpace();
   const reduceMotion = useReduceMotion();
   const { conversationId, recipientId, recipient, threadContext, listingId, listing: passedListing } = route.params || {};
   const isFocused = useIsFocused();
@@ -68,6 +72,12 @@ function ChatConversation({ route, navigation }) {
   const nearBottom = useRef(true);
   const sending = useRef(false);
   const [chatError, setChatError] = useState('');
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [deferredAction, setDeferredAction] = useState(null);
+  const messageInput = useRef(null);
+  const focusReply = useRef(false);
+  const conversationOffset = useRef(null);
+  const restoreOffset = useRef(null);
   const { user } = useAuth();
   const [conversation, setConversation] = useState(null);
   const otherUser = conversation?.otherUser || recipient || passedListing?.owner;
@@ -77,12 +87,14 @@ function ChatConversation({ route, navigation }) {
   const [messages, setMessages] = useState([]);
   const [activeThreadId, setActiveThreadId] = useState(route.params?.threadId || null);
   const [threadRoot, setThreadRoot] = useState(null);
+  const rootHeight = useRef(0);
+  const [rootOffscreen, setRootOffscreen] = useState(false);
   const [threadMessages, setThreadMessages] = useState([]);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadPage, setThreadPage] = useState(1);
   const pageRef = useRef(1);
   const [hasEarlier, setHasEarlier] = useState(false);
-  const [safeThreads, setSafeThreads] = useState(false);
+  const [safeThreads, setSafeThreads] = useState(null);
   const scope = `${conversationId || ''}:${activeThreadId || ''}`;
   const currentScope = useRef(scope);
   currentScope.current = scope;
@@ -99,13 +111,14 @@ function ChatConversation({ route, navigation }) {
   // removing it consumes only this reference, never the whole conversation.
   useEffect(() => { setUsedContextKey(null); }, [threadContext, listingId, passedListing]);
   const draftTarget = recipientId || conversation?.otherUser?.id;
-  const [composer, setComposer, draft] = useFormDraft(user?.id && draftTarget ? `${user.id}.chat.${draftTarget}${contextId ? `.${threadContext?.type || 'listing'}.${contextId}` : ''}${activeThreadId ? `.thread.${activeThreadId}` : ''}` : null, { text: '', pending: null });
+  const draftScope = user?.id && draftTarget ? `${user.id}.chat.${draftTarget}${contextId ? `.${threadContext?.type || 'listing'}.${contextId}` : ''}${activeThreadId ? `.thread.${activeThreadId}` : ''}` : null;
+  const [composer, setComposer, draft] = useFormDraft(draftScope, { text: '', pending: null });
   const newMessage = composer.text;
   const setNewMessage = text => setComposer(current => ({ ...current, text }));
   const [safeRetries, setSafeRetries] = useState(false);
   useEffect(() => {
     let active = true;
-    api.getMessageCapabilities().then(data => { if (active) { setSafeRetries(data.idempotentMessages === true); setSafeThreads(data.threadedMessages === true); } }).catch(() => {});
+    api.getMessageCapabilities().then(data => { if (active) { setSafeRetries(data.idempotentMessages === true); setSafeThreads(data.threadedMessages === true); } }).catch(() => { if (active) setSafeThreads(false); });
     return () => { active = false; };
   }, []);
   const [isLoading, setIsLoading] = useState(true);
@@ -115,7 +128,16 @@ function ChatConversation({ route, navigation }) {
   const [safetyTarget, setSafetyTarget] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [photoMenuVisible, setPhotoMenuVisible] = useState(false);
-  const [attachment, setAttachment] = useState(null);
+  // A selected photo stays local to its draft, even when a picker returns after navigation.
+  const [photos, setPhotos] = useState({});
+  const attachment = photos[draftScope];
+  const setAttachment = next => setPhotos(previous => {
+    const photo = typeof next === 'function' ? next(previous[draftScope]) : next;
+    const updated = { ...previous };
+    if (photo) updated[draftScope] = photo;
+    else delete updated[draftScope];
+    return updated;
+  });
   const preparingPhoto = useRef(false);
   const [fullscreenImage, setFullscreenImage] = useState(null);
   const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
@@ -129,7 +151,13 @@ function ChatConversation({ route, navigation }) {
   useEffect(() => {
     if (!isFocused) return;
     if (conversationId) {
-      if (activeThreadId && safeThreads) setThreadLoading(true);
+      // A legacy fetch marks replies as read. Wait until we know which request to use.
+      if (safeThreads === null) return;
+      if (activeThreadId && !safeThreads) {
+        setIsLoading(false);
+        return;
+      }
+      if (activeThreadId) setThreadLoading(true);
       fetchMessages();
       // Poll for new messages every 5 seconds
       const interval = setInterval(() => {
@@ -160,11 +188,11 @@ function ChatConversation({ route, navigation }) {
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerShown: !(safeThreads && activeThreadId),
+      headerShown: !activeThreadId,
       title: profileName === 'neighbor' ? 'Messages' : profileName,
       header: () => <ConversationHeader navigation={navigation} person={otherUser} userId={profileId} />,
     });
-  }, [otherUser, profileId, profileName, navigation, safeThreads, activeThreadId]);
+  }, [otherUser, profileId, profileName, navigation, activeThreadId]);
 
   // Recheck when returning from a profile, where blocking is managed.
   useEffect(() => {
@@ -190,6 +218,11 @@ function ChatConversation({ route, navigation }) {
       setConversation(data.conversation);
       if (page === 1 && !nearBottom.current && (data.messages || []).some(message => !knownMessageIds.current.has(message.id))) setShowNewMessages(true);
       if (safeThreads && activeThreadId) {
+        if (data.thread?.id !== activeThreadId) {
+          setThreadRoot(null);
+          setRefreshFailed(true);
+          return;
+        }
         setThreadRoot(data.thread);
         setThreadMessages(previous => mergeMessages(previous, data.messages || []));
       } else {
@@ -197,38 +230,61 @@ function ChatConversation({ route, navigation }) {
       }
       // Refreshing the newest page must not reset pagination for older replies.
       if (page === 1 && pageRef.current === 1 || page > 1) { setHasEarlier(data.hasMore === true); pageRef.current = page; setThreadPage(page); }
-      setChatError('');
+      setRefreshFailed(false);
     } catch (error) {
-      if (currentScope.current === requestScope) setChatError('Couldn’t refresh messages. Check your connection and try again.');
+      if (currentScope.current === requestScope) setRefreshFailed(true);
     } finally {
       if (currentScope.current === requestScope) { setIsLoading(false); setThreadLoading(false); }
     }
   };
 
-  const openThread = message => {
-    if (sending.current || composer.pending || isUploading || !draft.ready) return;
+  const switchThread = (id, root = null) => {
+    focusReply.current = !!root && !root.replyCount && !root.isDeleted;
+    if (!focusReply.current) Keyboard.dismiss();
     setEmojiPickerMessage(null);
-    setThreadRoot(message.parentId ? threadRoot : message);
+    setChatError('');
+    setRefreshFailed(false);
+    setThreadLoading(!!id);
+    setThreadRoot(root);
+    rootHeight.current = 0;
+    setRootOffscreen(false);
     setThreadMessages([]);
     pageRef.current = 1;
     setThreadPage(1);
     setHasEarlier(false);
-    setAttachment(null);
-    setActiveThreadId(message.parentId || message.id);
+    setActiveThreadId(id);
     setShowNewMessages(false);
-    nearBottom.current = true;
+    restoreOffset.current = id ? null : conversationOffset.current;
+    nearBottom.current = restoreOffset.current == null;
+  };
+  const openThread = message => {
+    if (!safeThreads || sending.current || composer.pending || isUploading || !draft.ready) return;
+    switchThread(message.id, message);
   };
   const closeThread = () => {
-    if (sending.current || composer.pending || isUploading) return;
-    setActiveThreadId(null);
-    setThreadMessages([]);
-    pageRef.current = 1;
-    setThreadPage(1);
-    setHasEarlier(false);
-    setAttachment(null);
-    setShowNewMessages(false);
-    nearBottom.current = true;
+    if (sending.current || (safeThreads && composer.pending) || isUploading) return false;
+    switchThread(null);
+    return true;
   };
+
+  usePreventRemove(isFocused && !!activeThreadId, ({ data } = {}) => {
+    if (!closeThread()) return;
+    // A tablet sidebar selection should still navigate after the thread closes.
+    if (data?.action?.type === 'REPLACE') setDeferredAction(data.action);
+  });
+
+  useEffect(() => {
+    if (activeThreadId || !deferredAction) return;
+    navigation.dispatch(deferredAction);
+    setDeferredAction(null);
+  }, [activeThreadId, deferredAction, navigation]);
+
+  useEffect(() => {
+    if (focusReply.current && activeThreadId && threadRoot && !threadLoading && draft.ready && !messagesBlocked) {
+      focusReply.current = false;
+      messageInput.current?.focus?.();
+    }
+  }, [activeThreadId, threadRoot, threadLoading, draft.ready, messagesBlocked]);
 
   const deliver = async pending => {
     if (sending.current || !draft.ready || messagesBlocked) return;
@@ -277,7 +333,11 @@ function ChatConversation({ route, navigation }) {
       else await draft.clear();
     } catch (error) {
       if (acknowledged) return;
-      setChatError(error.message === 'draft-storage' ? 'Couldn’t save this send attempt on your device. Nothing was sent.' : 'Send not confirmed. Your message is kept here until you check or retry.');
+      if (error.message === 'draft-storage') {
+        // The request never left the device. Leave the editable draft ready to send.
+        setComposer(current => ({ ...current, pending: null }));
+        setChatError('Couldn’t save this message on your device. Nothing was sent.');
+      }
       haptics.error();
     } finally {
       sending.current = false;
@@ -286,6 +346,7 @@ function ChatConversation({ route, navigation }) {
   };
 
   const handleSend = async () => {
+    if (activeThreadId && (!safeThreads || threadRoot?.id !== activeThreadId)) return;
     if ((!newMessage.trim() && !attachment) || sending.current || preparingPhoto.current || isUploading || composer.pending || !draft.ready || messagesBlocked) return;
     const recipient = recipientId || conversation?.otherUser?.id;
     if (!recipient) return setChatError('Couldn’t identify the recipient. Reopen this conversation.');
@@ -307,7 +368,7 @@ function ChatConversation({ route, navigation }) {
         ...(safeRetries ? { clientRequestId: Crypto.randomUUID() } : {}),
       } });
     } catch {
-      setChatError('Couldn’t upload the photo. It’s still here—tap send to try again.');
+      setChatError('Couldn’t upload the photo. Tap send to try again.');
       haptics.error();
     } finally {
       preparingPhoto.current = false;
@@ -318,15 +379,16 @@ function ChatConversation({ route, navigation }) {
   useEffect(() => {
     const notifiedThread = route.params?.threadId;
     if (!notifiedThread || notifiedThread === activeThreadId) return;
-    if (sending.current || composer.pending) { setChatError('Finish your current send before opening the reply.'); return; }
-    setThreadRoot(null); setThreadMessages([]); setAttachment(null);
-    pageRef.current = 1; setThreadPage(1); setHasEarlier(false);
-    setActiveThreadId(notifiedThread);
+    if (sending.current || composer.pending || isUploading) { setChatError('Finish your current send before opening the reply.'); return; }
+    switchThread(notifiedThread);
   }, [route.params?.threadId]);
 
-  const dismissPending = () => Alert.alert('Stop tracking this send?', 'This does not unsend anything. Check the conversation first: the message may already have arrived.', [
+  const dismissPending = () => Alert.alert('Clear this send attempt?', 'The message may have arrived. Clearing this notice won’t remove any delivered messages.', [
     { text: 'Keep it here', style: 'cancel' },
-    { text: 'I checked — clear it', onPress: () => setComposer(current => ({ ...current, pending: null })) },
+    { text: 'Clear it', onPress: () => {
+      setComposer(current => ({ ...current, pending: null }));
+      setChatError('');
+    } },
   ]);
 
   const handleMessageLongPress = useCallback((message) => {
@@ -482,26 +544,31 @@ function ChatConversation({ route, navigation }) {
   }, [handleCopyMessage, handleDeleteMessage, profileId, navigation, safeThreads, activeThreadId, composer.pending, draft.ready, isUploading]);
 
   const renderMessage = ({ item, index, isRoot = false }) => {
-    const previous = isRoot ? null : visibleMessages[index - 1];
+    const previous = isRoot ? null : visibleMessages[index - 1] || threadRoot;
+    const next = isRoot ? null : visibleMessages[index + 1];
     const meta = chatMessageMeta(item, previous, undefined, { groupAcrossPauses: true });
+    const endsGroup = !next || chatMessageMeta(next, item, undefined, { groupAcrossPauses: true }).startsGroup;
+    const hasReplies = item.replyCount > 0;
+    const offerReply = safeThreads && !activeThreadId && (hasReplies || (endsGroup && !item.isDeleted));
+    const replyLabel = hasReplies ? `${item.replyCount} ${item.replyCount === 1 ? 'reply' : 'replies'}` : 'Reply';
     const own = item.isOwnMessage ?? item.senderId === user.id;
     const { text, context } = messagePresentation(item.content);
     return <View>
-      {!isRoot && !activeThreadId && meta.showDate && <ChatDateDivider label={meta.day} quiet />}
+      {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} />}
       <MessageBubble ref={ref => { if (ref) messageRefs.current[item.id] = ref; }}
-        testID={`Chat.message.${item.id}`} own={own} startsGroup={meta.startsGroup} quiet showSender
+        testID={`Chat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet hideTime={!endsGroup}
         senderName={own ? user?.firstName || 'You' : profileName}
         avatarUrl={otherUser?.profilePhotoUrl} onProfile={!own && profileId ? openProfile : undefined}
         profileAccessibilityLabel={`View ${profileName}’s profile`} avatarTestID={`Chat.avatar.${item.id}`}
         time={isRoot ? `${meta.day} · ${meta.time}` : meta.time} deleted={item.isDeleted}
         onLongPress={() => { setSelectedMessage({ ...item, isOwnMessage: own }); setActionSheetVisible(true); }}
-        accessibilityLabel={`${own ? 'You' : profileName}: ${item.isDeleted ? 'Message deleted' : `${item.imageUrl ? 'Photo. ' : ''}${text || ''}`}`}
+        accessibilityLabel={[`${own ? 'You' : profileName}: ${messageSummary(item)}`, !endsGroup && meta.time].filter(Boolean).join('. ')}
         reactions={item.reactions} userId={user.id} onToggleReaction={emoji => handleToggleReaction(item, emoji)}
         onAddReaction={() => handleMessageLongPress(item)}
         onOptions={() => { setSelectedMessage(item); setActionSheetVisible(true); }}
-        onReply={safeThreads && !activeThreadId && item.replyCount > 0 ? () => openThread(item) : undefined}
-        replyLabel={`${item.replyCount} ${item.replyCount === 1 ? 'reply' : 'replies'}`}
-        replyAccessibilityLabel={`View ${item.replyCount} replies to message`}
+        onReply={offerReply ? () => openThread(item) : undefined}
+        replyLabel={replyLabel}
+        replyAccessibilityLabel={hasReplies ? `View ${replyLabel} to message` : own ? 'Reply to your message' : `Reply to ${profileName}`}
         replyDisabled={isSending || isUploading || !!composer.pending || !draft.ready} unreadReplyCount={item.unreadReplyCount}>
         {item.isDeleted ? <Text style={styles.deletedMessageText}>This message was deleted</Text> : <>
           {context && <View style={styles.messageContext}>
@@ -520,33 +587,48 @@ function ChatConversation({ route, navigation }) {
     </View>;
   };
 
+  const threadHeader = activeThreadId && <ConversationHeader navigation={navigation} person={otherUser} userId={profileId}
+    thread={{
+      preview: rootOffscreen ? messageSummary(threadRoot) : undefined,
+      onBack: closeThread,
+      backDisabled: isSending || isUploading || !!(safeThreads && composer.pending),
+      onOptions: threadRoot && !threadRoot.isDeleted ? () => {
+        setSelectedMessage(threadRoot);
+        setActionSheetVisible(true);
+      } : undefined,
+    }} />;
+
   if (isLoading) {
-    return (
+    return <View style={styles.container}>
+      {threadHeader}
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.spinner} />
+        <ActivityIndicator size="large" color={COLORS.spinner} accessibilityLabel={activeThreadId ? 'Loading replies' : 'Loading messages'} />
       </View>
-    );
+    </View>;
   }
 
+  if (activeThreadId && !safeThreads) {
+    return <View style={styles.container}>
+      {threadHeader}
+      <View style={styles.emptyMessages}>
+        <Text accessibilityRole="alert" style={styles.emptyText}>Replies are unavailable. Go back to the conversation to send a message.</Text>
+      </View>
+    </View>;
+  }
+
+  const pending = !isSending && composer.pending;
+  const pendingPreview = pending && messageSummary(pending.payload);
+  const threadUnavailable = !!activeThreadId && threadRoot?.id !== activeThreadId;
   return (
     <ComposerKeyboardView
       testID="Chat.keyboardLayout"
-      style={[styles.container, activeThreadId && styles.threadSurface]}
+      style={styles.container}
       onKeyboardVisibilityChange={setKeyboardVisible}
     >
-      <StatusBar style="dark"/>
-      {safeThreads && activeThreadId && <View style={[styles.threadBar, { paddingTop: insets.top + 8, minHeight: reservedBottom, paddingLeft: Math.max(insets.left, SPACING.lg), paddingRight: Math.max(insets.right, SPACING.lg) }]}>
-        <HapticPressable accessibilityLabel="Back to conversation" onPress={closeThread} disabled={isSending || isUploading || !!composer.pending} style={styles.threadBack}>
-          <Ionicons name="chevron-back" size={25} color={COLORS.text}/>
-        </HapticPressable>
-        <HapticPressable accessibilityLabel="View conversation profile" onPress={openProfile} style={styles.threadHeading}>
-          <Text style={styles.threadTitle}>Thread</Text><Text style={styles.threadSubtitle} numberOfLines={1}>{profileName}</Text>
-        </HapticPressable>
-        <HapticPressable accessibilityLabel="Thread options" disabled={!threadRoot} onPress={() => { setSelectedMessage(threadRoot); setActionSheetVisible(true); }} style={styles.threadBack}><Ionicons name="ellipsis-horizontal" size={23} color={COLORS.text}/></HapticPressable>
-        {threadLoading && <ActivityIndicator color={COLORS.spinner}/>}
-      </View>}
-      {/* Messages List */}
+      <StatusBar style="dark" />
+      {threadHeader}
       <FlatList
+        testID="Chat.messages" key={activeThreadId || 'conversation'}
         ref={flatListRef}
         data={visibleMessages}
         renderItem={renderMessage}
@@ -556,23 +638,42 @@ function ChatConversation({ route, navigation }) {
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => { setEmojiPickerMessage(null); setEmojiPickerPos(null); }}
-        onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => { nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100; }}
+        onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+          nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100;
+          if (activeThreadId) setRootOffscreen(rootHeight.current > 0 && contentOffset.y >= rootHeight.current);
+          else conversationOffset.current = nearBottom.current ? null : Math.max(0, contentOffset.y);
+        }}
         scrollEventThrottle={100}
-        onContentSizeChange={() => { if (nearBottom.current) flatListRef.current?.scrollToEnd({ animated: false }); }}
+        onContentSizeChange={() => {
+          if (!activeThreadId && restoreOffset.current != null) {
+            flatListRef.current?.scrollToOffset({ offset: restoreOffset.current, animated: false });
+            restoreOffset.current = null;
+          } else if (nearBottom.current) flatListRef.current?.scrollToEnd({ animated: false });
+        }}
         onLayout={() => { if (nearBottom.current) flatListRef.current?.scrollToEnd({ animated: false }); }}
         ListHeaderComponent={<>
-          {hasEarlier && <HapticPressable accessibilityLabel="Load earlier messages" onPress={()=>{ nearBottom.current = false; fetchMessages(threadPage + 1); }} style={styles.earlier}><Text maxFontSizeMultiplier={1.4} style={styles.threadLinkText}>Earlier messages</Text></HapticPressable>}
-          {safeThreads && activeThreadId && threadRoot && <View style={styles.threadParent}>
-            {renderMessage({ item: threadRoot, index: 0, isRoot: true })}
-            <View style={styles.replyDivider}><Text maxFontSizeMultiplier={1.4} style={styles.replyDividerText}>{threadMessages.length} {threadMessages.length === 1 ? 'reply' : 'replies'}</Text><View style={styles.replyDividerLine}/></View>
+          {activeThreadId && threadRoot && <View style={styles.threadParent}>
+            <View testID="Chat.threadRoot" onLayout={event => { rootHeight.current = event.nativeEvent.layout.height; }}>
+              {renderMessage({ item: threadRoot, index: 0, isRoot: true })}
+            </View>
+            {threadMessages.length > 0 && <View style={styles.replyDivider}>
+              <Text maxFontSizeMultiplier={1.4} style={styles.replyDividerText}>
+                {hasEarlier ? 'Replies' : `${threadMessages.length} ${threadMessages.length === 1 ? 'reply' : 'replies'}`}
+              </Text>
+              <View style={styles.replyDividerLine} />
+            </View>}
           </View>}
+          {hasEarlier && <HapticPressable accessibilityLabel={activeThreadId ? 'Load earlier replies' : 'Load earlier messages'}
+            onPress={() => { nearBottom.current = false; fetchMessages(threadPage + 1); }} style={styles.earlier}>
+            <Text maxFontSizeMultiplier={1.4} style={styles.threadLinkText}>{activeThreadId ? 'Earlier replies' : 'Earlier messages'}</Text>
+          </HapticPressable>}
         </>}
-        ListEmptyComponent={
-          <View style={styles.emptyMessages}>
-            <HeroIcon icon="chatbubble-outline" size={80} />
-<Text style={styles.emptyText}>{activeThreadId ? 'Start the conversation here.' : 'Say hello and arrange the details here.'}</Text>
+        ListEmptyComponent={!refreshFailed && !messagesBlocked && (
+          threadLoading ? <ActivityIndicator color={COLORS.spinner} accessibilityLabel="Loading replies" /> :
+          <View style={[styles.emptyMessages, activeThreadId && styles.emptyReplies]}>
+            <Text style={styles.emptyText}>{activeThreadId ? 'No replies yet.' : 'No messages yet.'}</Text>
           </View>
-        }
+        )}
       />
 
       {messagesBlocked && <View style={styles.blockedNotice}>
@@ -580,23 +681,31 @@ function ChatConversation({ route, navigation }) {
         <HapticPressable onPress={openProfile} style={styles.profileLink}><Text maxFontSizeMultiplier={1.4} style={styles.profileLinkText}>View profile</Text></HapticPressable>
       </View>}
       {showNewMessages && <HapticPressable accessibilityRole="button" onPress={() => { nearBottom.current = true; setShowNewMessages(false); flatListRef.current?.scrollToEnd({ animated: !reduceMotion }); }} style={{ alignSelf: 'center', padding: 14, minHeight: 44, backgroundColor: COLORS.primaryMuted, borderRadius: 22, margin: 8 }}><Text maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.buttonSmall, color: COLORS.primary }}>New messages ↓</Text></HapticPressable>}
-      {!!chatError && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.warningMuted }}>
-        <Text accessibilityRole="alert" style={{ color: COLORS.text, ...TYPOGRAPHY.bodySmall, lineHeight: 20 }}>{chatError}</Text>
-        {!!conversationId && <ActionButton onPress={() => fetchMessages()} label="Refresh conversation" style={{ marginTop: 8 }} />}
+      {refreshFailed && (!pending || threadUnavailable) && <View style={[styles.notice, styles.refreshNotice]}>
+        <Text accessibilityRole="alert" style={[styles.noticeText, { flex: 1 }]}>{activeThreadId ? 'Couldn’t load replies.' : 'Couldn’t load messages.'}</Text>
+        <HapticPressable accessibilityLabel={activeThreadId ? 'Refresh replies' : 'Refresh conversation'} onPress={() => fetchMessages()} style={styles.noticeAction}>
+          <Text style={styles.threadLinkText}>Try again</Text>
+        </HapticPressable>
       </View>}
-      {!!composer.pending && !isSending && <View style={{ paddingHorizontal: 16, backgroundColor: COLORS.warningMuted }}>
-        <Text accessibilityRole="alert" style={{ color: COLORS.text, ...TYPOGRAPHY.footnote, paddingTop: 8 }}>Unconfirmed {composer.pending.payload.imageUrl ? 'photo' : 'message'}{composer.pending.payload.content ? `: ${composer.pending.payload.content.slice(0, 90)}` : ''}</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 8 }}>
-          {composer.pending.retryable && safeRetries && !messagesBlocked && <ActionButton onPress={() => deliver(composer.pending)} label="Retry send" />}
-          <ActionButton onPress={dismissPending} label="Clear after checking" />
+      {!!chatError && !pending && <View style={styles.notice}>
+        <Text accessibilityRole="alert" style={styles.noticeText}>{chatError}</Text>
+      </View>}
+      {!!pending && <View style={styles.notice}>
+        <Text accessibilityRole="alert" style={styles.noticeText}>Delivery unconfirmed. Check the {activeThreadId ? 'replies' : 'conversation'} before sending again.</Text>
+        {!!pendingPreview && <Text style={styles.noticePreview} numberOfLines={1}>{pendingPreview}</Text>}
+        <View style={styles.noticeActions}>
+          {pending.retryable && safeRetries && !messagesBlocked && !threadUnavailable &&
+            <ActionButton onPress={() => deliver(pending)} label="Retry send" />}
+          <HapticPressable onPress={dismissPending} style={styles.noticeAction} accessibilityLabel="Clear after checking">
+            <Text style={styles.threadLinkText}>Clear after checking</Text>
+          </HapticPressable>
         </View>
-        {!composer.pending.retryable && <Text maxFontSizeMultiplier={1.4} style={{ color: COLORS.textSecondary, ...TYPOGRAPHY.caption1, paddingBottom: 8 }}>Check the conversation before sending again. Safe retries need the updated server.</Text>}
       </View>}
-      {draft.error && !!newMessage.trim() && <Text accessibilityRole="alert" style={{ color: COLORS.danger, paddingHorizontal: 16, paddingVertical: 8, ...TYPOGRAPHY.footnote }}>Couldn’t save your unsent message. Keep this conversation open.</Text>}
+      {draft.error && !chatError && !pending && !!newMessage.trim() && <Text accessibilityRole="alert" style={styles.draftError}>Couldn’t save your unsent message. Keep this conversation open.</Text>}
       {!!attachment && <View style={styles.attachmentPreview}>
         <Image source={{ uri: attachment.uri }} style={styles.attachmentThumbnail} accessibilityLabel="Photo ready to send" />
         <Text maxFontSizeMultiplier={1.4} style={styles.attachmentLabel}>{isUploading ? 'Sending photo…' : 'Photo ready to send'}</Text>
-        <HapticPressable accessibilityRole="button" accessibilityLabel="Remove attached photo" disabled={isUploading || isSending || !!composer.pending} onPress={() => setAttachment(null)} style={styles.removeAttachment}>
+        <HapticPressable accessibilityRole="button" accessibilityLabel="Remove attached photo" disabled={isUploading || isSending || !!composer.pending} onPress={() => { setAttachment(null); setChatError(''); }} style={styles.removeAttachment}>
           <Ionicons name="close" size={22} color={COLORS.primary} />
         </HapticPressable>
       </View>}
@@ -616,21 +725,21 @@ function ChatConversation({ route, navigation }) {
           </HapticPressable>
         </View>}
         <MessageComposer
-          testID="Chat.composer" softSend
+          ref={messageInput} testID="Chat.composer" softSend
           value={newMessage}
           onChangeText={setNewMessage}
           onSend={handleSend}
-          placeholder={safeThreads && activeThreadId ? 'Add a reply…' : 'Message…'}
-          inputAccessibilityLabel={safeThreads && activeThreadId ? 'Thread reply' : 'Message'}
-          sendAccessibilityLabel={safeThreads && activeThreadId ? 'Send reply' : 'Send message'}
+          placeholder={activeThreadId ? 'Reply in thread…' : 'Message…'}
+          inputAccessibilityLabel={activeThreadId ? 'Thread reply' : 'Message'}
+          sendAccessibilityLabel={activeThreadId ? 'Send reply' : 'Send message'}
           resetKey={activeThreadId}
           inputTestID="Chat.input.message"
           maxLength={2000 - contextPrefix.length}
           loading={isSending || isUploading}
-          editable={!messagesBlocked}
-          disabled={(safeThreads && activeThreadId && !threadRoot) || (!newMessage.trim() && !attachment) || !!composer.pending || !draft.ready || messagesBlocked}
+          editable={!!draftTarget && !messagesBlocked && !threadUnavailable}
+          disabled={threadUnavailable || (!newMessage.trim() && !attachment) || !!composer.pending || !draft.ready || messagesBlocked}
           leadingAction={
-            <HapticPressable accessibilityLabel="Attach a photo" accessibilityRole="button" style={styles.attachPhotoButton} onPress={() => setPhotoMenuVisible(true)} disabled={isUploading || isSending || !!composer.pending || !draft.ready || messagesBlocked}>
+            <HapticPressable accessibilityLabel="Attach a photo" accessibilityRole="button" style={styles.attachPhotoButton} onPress={() => setPhotoMenuVisible(true)} disabled={threadUnavailable || isUploading || isSending || !!composer.pending || !draft.ready || messagesBlocked}>
               {isUploading ? <ActivityIndicator color={COLORS.spinner} /> : <Ionicons name="add" size={26} color={COLORS.primary} />}
             </HapticPressable>
           }
@@ -677,20 +786,21 @@ function ChatConversation({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  threadSurface: { backgroundColor: COLORS.background },
-  replyDivider: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18, marginBottom: 16 },
+  replyDivider: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginTop: SPACING.md, marginBottom: SPACING.sm },
   replyDividerText: { ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary, fontFamily: 'DMSans_500Medium', fontWeight: '500', },
   replyDividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.separator },
-  threadBar: { paddingHorizontal: 12, paddingBottom: 8, gap: 10, flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.background },
-  threadBack: { width: 44, height: 44, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.separator },
-  threadHeading: { flex: 1, minHeight: 44, paddingHorizontal: 16, paddingVertical: 5, backgroundColor: COLORS.surface, borderRadius: 24, borderWidth: 1, borderColor: COLORS.separator },
-  threadSubtitle: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: 1, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
-  threadTitle: { ...TYPOGRAPHY.headline, color: COLORS.text, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
-  threadParent: { marginBottom: 4 },
+  notice: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, backgroundColor: COLORS.warningMuted, gap: SPACING.xs },
+  refreshNotice: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  noticeActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.md },
+  noticeAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: SPACING.xs },
+  noticeText: { ...TYPOGRAPHY.bodySmall, color: COLORS.text },
+  noticePreview: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  draftError: { ...TYPOGRAPHY.footnote, color: COLORS.danger, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
+  threadParent: { marginBottom: SPACING.xs },
   threadLinkText: { ...TYPOGRAPHY.footnote, fontFamily: 'DMSans_500Medium', color: COLORS.primary, fontWeight: '500', },
   earlier: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   attachmentPreview: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, backgroundColor: COLORS.surface },
-  attachmentThumbnail: { width: 72, height: 72, borderRadius: RADIUS.md },
+  attachmentThumbnail: { width: 48, height: 48, borderRadius: RADIUS.md },
   attachmentLabel: { flex: 1, color: COLORS.primary, ...TYPOGRAPHY.bodySmall, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
   removeAttachment: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   container: {
@@ -750,13 +860,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 80,
+    padding: SPACING.lg,
   },
-  emptyText: {
-    ...TYPOGRAPHY.subheadline,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.lg,
-  },
+  emptyReplies: { flex: 0, alignItems: 'flex-start', padding: 0 },
+  emptyText: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary, textAlign: 'center' },
   inputContainer: {
     paddingHorizontal: SPACING.md,
     paddingTop: SPACING.sm,

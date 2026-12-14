@@ -17,6 +17,24 @@ let projects = [];
 const projectIdeas = () => seasonalProjects(new Date(),previewUser).sort((a,b)=>b.seasonPriority-a.seasonPriority).map(p=>({...p,items:p.items.map(i=>({...i,matches:available.filter(l=>matchesProjectItem(l.title,i.terms))}))}));
 const setDemoReaction = (collection,id,emoji) => collection.map(m => m.id !== id ? m : {...m,reactions:[...(m.reactions||[]).filter(r=>r.userId!==previewUser.id),...(emoji?[{userId:previewUser.id,emoji}]:[])]});
 const reactDemoComment = (id,emoji) => { discussion=setDemoReaction(discussion,id,emoji);replies=setDemoReaction(replies,id,emoji); };
+// In-memory neighborhood conversation for checking inbox, thread and draft UI.
+const group = { id: 'preview-group', name: 'Maplewood Estates', memberCount: 18 };
+const jamie = { id: neighbor.id, name: 'Jamie Miller' };
+const alex = { id: previewUser.id, name: previewUser.displayName };
+const morgan = { id: 'preview-morgan', name: 'Morgan Lee' };
+const groupMessage = (sequence, sender, content, parentId = null, minutesAgo = 0) => ({
+  id: 'group-' + sequence, sequence, sender, content, parentId,
+  createdAt: new Date(Date.now() - minutesAgo * 60000).toISOString(),
+});
+let groupChat = emptyPreview ? [] : [
+  groupMessage(1, jamie, 'Does anyone have a folding table I could borrow Saturday?', null, 30),
+  groupMessage(2, morgan, 'I have a six-footer.', 'group-1', 27),
+  groupMessage(3, jamie, 'That would be great. I’ll text you.', 'group-1', 25),
+  groupMessage(4, alex, 'I can bring chairs if you need them.', null, 14),
+  groupMessage(5, jamie, 'Could we borrow four?', null, 9),
+  groupMessage(6, jamie, 'We can pick them up after work.', null, 8),
+];
+let groupMuted = false;
 const api = {
   getProjectIdeas: async () => projectIdeas(),
   getProjects: async () => projects,
@@ -80,7 +98,26 @@ const api = {
   getRequestDiscussions: async () => ({ posts: [], total: 0 }),
   getBadgeCount: async () => ({ messages: 0, notifications: emptyPreview ? 0 : 1, actions: 0, total: emptyPreview ? 0 : 1 }),
   getNotifications: async () => ({ notifications: emptyPreview ? [] : [{ id: 'preview-notification', type: 'new_message', title: 'Jamie sent you a message', body: 'Saturday morning works for the drill.', createdAt: new Date().toISOString(), conversationId: conversation.id, isRead: false }], unreadCount: emptyPreview ? 0 : 1 }),
-  getConversations: async () => emptyPreview ? [] : [conversation],
+  getConversations: async () => emptyPreview ? [] : [conversation, {
+    id: group.id, communityId: group.id, kind: 'community', name: group.name,
+    lastMessage: groupChat.at(-1)?.content, lastMessageAt: groupChat.at(-1)?.createdAt, unreadCount: 0,
+  }],
+  getCommunity: async () => group,
+  getCommunityChat: async (_, { parentId = null } = {}) => {
+    const rows = groupChat.map(row => ({ ...row, replyCount: groupChat.filter(m => m.parentId === row.id).length }));
+    return { messages: rows.filter(row => row.parentId === parentId).reverse(), parent: rows.find(row => row.id === parentId),
+      muted: groupMuted, role: 'member', readSequence: rows.length };
+  },
+  sendCommunityMessage: async (_, { content, parentId }) => {
+    const row = groupMessage(groupChat.length + 1, alex, content, parentId);
+    groupChat.push(row);
+    return row;
+  },
+  deleteCommunityMessage: async (_, id) => { groupChat = groupChat.map(row => row.id === id ? { ...row, deleted: true, content: '' } : row); },
+  markCommunityChatRead: noop,
+  setCommunityChatMuted: async (_, muted) => { groupMuted = muted; return { muted }; },
+  reactToCommunityMessage: async (_, id, emoji) => { groupChat = setDemoReaction(groupChat, id, emoji); },
+  removeCommunityReaction: async (_, id) => { groupChat = setDemoReaction(groupChat, id); },
   getMessageCapabilities: async () => ({ idempotentMessages: false, threadedMessages: true }),
   getConversation: async (_id, params = {}) => {
     const rows = chat.map(message => ({ ...message, replyCount: chat.filter(reply => reply.parentId === message.id).length }));

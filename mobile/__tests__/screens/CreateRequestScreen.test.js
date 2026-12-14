@@ -17,25 +17,25 @@ beforeEach(() => { readDraft.mockResolvedValue(null); saveDraft.mockResolvedValu
 beforeEach(() => { jest.clearAllMocks(); mockUser.isVerified = true; delete mockUser.city; delete mockUser.state; api.getFriends.mockResolvedValue([{ id: 'friend-1' }]); api.getCommunities.mockResolvedValue([]); api.getCategories.mockResolvedValue([{ id: 'cat-1', name: 'Tools', slug: 'tools-hardware' }]); api.createRequest.mockResolvedValue({ id: 'req-1' }); });
 
 describe('CreateRequestScreen', () => {
-  it.each([false, true])('includes all available audiences and preserves manual choices on refocus (opt out=%s)', async optOut => {
+  it.each([false, true])('defaults to the named neighborhood and preserves Town opt-in on refocus (%s)', async optIn => {
     mockUser.city = 'Upton'; mockUser.state = 'MA';
-    api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);
+    api.getCommunities.mockResolvedValue([{ id: 'community-1', name: 'Maplewood Estates' }]);
     const Screen = require('../../src/screens/CreateRequestScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    await waitFor(() => ['Friends', 'Neighborhood', 'Town'].forEach(label =>
-      expect(screen.getByLabelText(label).props.accessibilityState.checked).toBe(true)));
-    if (optOut) {
-      fireEvent.press(screen.getByLabelText('Friends'));
-      mockUser.city = 'West Upton';
-      screen.rerender(<Screen navigation={mockNavigation} />);
-      await act(async () => { useFocusEffect.mock.calls[0][0](); useFocusEffect.mock.calls[1][0](); });
-      expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
-    }
+
+    await screen.findByText('Post to Maplewood Estates');
+    expect(screen.getByLabelText('Maplewood Estates').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByText('Only members of Maplewood Estates can see this request.')).toBeTruthy();
+    expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
+    expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+    if (optIn) fireEvent.press(screen.getByLabelText('Town'));
+    await act(async () => { useFocusEffect.mock.calls[0][0](); });
+    expect(screen.getByLabelText(optIn ? 'Post to Maplewood Estates and Town (Upton)' : 'Post to Maplewood Estates')).toBeEnabled();
     fireEvent.changeText(screen.getByPlaceholderText(/Power drill/), 'Weekend ladder');
     await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
     expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
-      visibility: optOut ? ['neighborhood', 'town'] : ['close_friends', 'neighborhood', 'town'],
-      communityId: 'community-1',
+      visibility: optIn ? ['neighborhood', 'town'] : ['neighborhood'],
+      communityId: 'community-1', townPreviewEnabled: optIn,
     }));
   });
 
@@ -48,7 +48,8 @@ describe('CreateRequestScreen', () => {
     await screen.findByPlaceholderText(/Power drill/);
     expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
     await act(async () => finishFriends([{ id: 'friend-1' }]));
-    for (const label of ['Friends', 'Town']) expect(screen.getByLabelText(label).props.accessibilityState.checked).toBe(true);
+    expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
   });
 
   it.each([['town'], ['close_friends']])('does not expand a restored %s request draft', async scope => {
@@ -68,7 +69,11 @@ describe('CreateRequestScreen', () => {
     api.getFriends.mockResolvedValue([]);
     const Screen = require('../../src/screens/CreateRequestScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    await waitFor(() => expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(true));
+    await screen.findByText('Choose who can see your post.');
+    expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+    expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+    fireEvent.press(screen.getByLabelText('Town'));
+    expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
     fireEvent.changeText(screen.getByPlaceholderText(/Power drill/), 'A ladder for the weekend');
     await waitFor(() => expect(screen.getByTestId('CreateRequest.button.submit')).not.toBeDisabled());
     fireEvent.press(screen.getByTestId('CreateRequest.button.submit'));
@@ -87,9 +92,8 @@ describe('CreateRequestScreen', () => {
 
   it('renders description input', async () => {
     const CreateRequestScreen = require('../../src/screens/CreateRequestScreen').default;
-    const { findByPlaceholderText, findByText } = render(<CreateRequestScreen navigation={mockNavigation} />);
-    fireEvent.press(await findByText('Add details'));
-    await findByPlaceholderText(/Add more details/);
+    const { findByLabelText } = render(<CreateRequestScreen navigation={mockNavigation} />);
+    await findByLabelText('Details');
   });
 
   it('post request validates required fields', async () => {
@@ -99,14 +103,15 @@ describe('CreateRequestScreen', () => {
     // Title is the required field (Category is optional). Submit with an empty
     // title and validation should fire.
     await waitFor(() => expect(getByTestId('CreateRequest.button.submit')).not.toBeDisabled());
-    await act(async () => { fireEvent.press(getByText('Post in Wanted')); });
-    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ type: 'validation' }));
+    await act(async () => { fireEvent.press(getByText('Post to Friends')); });
+    expect(mockShowError).not.toHaveBeenCalled();
+    expect(getByText('What do you need to borrow?')).toBeTruthy();
   });
 
-  it('renders Post in Wanted button', async () => {
+  it('renders Post to Friends button', async () => {
     const CreateRequestScreen = require('../../src/screens/CreateRequestScreen').default;
     const { findByText } = render(<CreateRequestScreen navigation={mockNavigation} />);
-    await findByText('Post in Wanted');
+    await findByText('Post to Friends');
   });
 
   it('blocks a request nobody can see and offers an explicit next step', async () => {
@@ -114,21 +119,21 @@ describe('CreateRequestScreen', () => {
     api.getFriends.mockResolvedValue([]);
     const Screen = require('../../src/screens/CreateRequestScreen').default;
     const { findByText, getByTestId, getByPlaceholderText } = render(<Screen navigation={mockNavigation} />);
-    await findByText('Choose who can see your post');
+    await findByText('Choose who can see your post.');
     fireEvent.changeText(getByPlaceholderText(/Power drill/), 'A drill');
     expect(getByTestId('CreateRequest.button.submit')).toBeDisabled();
     expect(api.createRequest).not.toHaveBeenCalled();
-    expect(await findByText('Choose who can see your post')).toBeTruthy();
+    expect(await findByText('Choose who can see your post.')).toBeTruthy();
   });
 
   it('shows date presets without requiring typed date strings or optional details', async () => {
     const Screen = require('../../src/screens/CreateRequestScreen').default;
-    const { findByText, getByLabelText, queryByPlaceholderText } = render(<Screen navigation={mockNavigation} />);
+    const { findByText, getByLabelText, queryByText, queryByPlaceholderText } = render(<Screen navigation={mockNavigation} />);
     await findByText('Today');
     fireEvent.press(await findByText('Choose dates'));
     expect(getByLabelText('Choose needed from date')).toBeTruthy();
     expect(queryByPlaceholderText('YYYY-MM-DD')).toBeNull();
-    expect(queryByPlaceholderText(/Add more details/)).toBeNull();
+    expect(queryByText('Select a category')).toBeNull();
   });
 });
 
@@ -181,6 +186,61 @@ it('opens Ask with the item prefilled instead of an unrelated saved wanted draft
  await screen.findByDisplayValue('Life jackets');
  expect(readDraft).toHaveBeenCalledWith('user-1.request.project.slot-1');
  expect(screen.queryByDisplayValue('Unrelated old draft')).toBeNull();
- fireEvent.press(screen.getByText('Add details'));
+ fireEvent.press(screen.getByText('Category and expiry'));
  expect(screen.queryByText('Discard draft and start fresh')).toBeNull();
+});
+
+it('holds a draft with a changed neighborhood until the old choice is cleared', async () => {
+  api.getCommunities.mockResolvedValue([{ id: 'other-group', name: 'Laurel Hill' }]);
+  readDraft.mockResolvedValueOnce({ title: 'Power saw', visibility: ['neighborhood'], audienceCommunityId: 'old-group' });
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText(/Your neighborhood changed/);
+  fireEvent.press(screen.getByLabelText('Friends'));
+  expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+  fireEvent.press(screen.getByLabelText('Neighborhood'));
+  expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+  fireEvent.press(screen.getByLabelText('Laurel Hill'));
+  await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
+  expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
+    communityId: 'other-group', visibility: ['close_friends', 'neighborhood'],
+  }));
+});
+
+it('shows service-specific inline validation and allows fixing it in place', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Post to Friends');
+  fireEvent.press(screen.getByText('Help'));
+  expect(screen.queryByLabelText('Add request photo')).toBeNull();
+  fireEvent.press(screen.getByTestId('CreateRequest.button.submit'));
+  expect(screen.getByText('What do you need help with?')).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('Help needed'), 'Move a sofa');
+  expect(screen.queryByText('What do you need help with?')).toBeNull();
+  expect(mockShowError).not.toHaveBeenCalled();
+});
+
+it('blocks even a legacy private draft until an audience is chosen', async () => {
+  readDraft.mockResolvedValueOnce({ title: 'Old draft', visibility: ['private'] });
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Choose who can see your post.');
+  expect(screen.queryByLabelText('Only me')).toBeNull();
+  expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+  fireEvent.press(screen.getByLabelText('Friends'));
+  expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+});
+
+
+it('requires a new Town choice after a move without losing draft text', async () => {
+  mockUser.city = 'Upton'; mockUser.state = 'MA';
+  readDraft.mockResolvedValueOnce({ title: 'Power saw', visibility: ['town'], audienceTown: 'Milford, MA' });
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText(/Your town changed/);
+  expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+  fireEvent.press(screen.getByLabelText('Town'));
+  fireEvent.press(screen.getByLabelText('Town'));
+  expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
+  expect(screen.getByDisplayValue('Power saw')).toBeTruthy();
 });

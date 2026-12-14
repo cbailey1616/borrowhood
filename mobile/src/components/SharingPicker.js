@@ -1,81 +1,76 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Text, View, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
 import ActionSheet from './ActionSheet';
-import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
-import { availableSharingAudiences } from '../utils/sharingAudiences';
-
-const audiences = [
-  ['close_friends', 'Friends', 'Only people you have accepted as friends.', 'people'],
-  ['neighborhood', 'Neighborhood', 'People in your neighborhood can see this item.', 'home'],
-  ['town', 'Town', 'People in your town.', 'location'],
-];
+import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 export default function SharingPicker({ value = ['private'], onChange, request = false, listingType = 'lend',
-  neighborhoodAvailable = true, onJoinNeighborhood, onCreateNeighborhood,
-  friendsAvailable = true, onInviteFriends, audienceProblem, audienceLoading = false, onRetryAudience }) {
+  neighborhoodAvailable = true, communityName, onJoinNeighborhood, onCreateNeighborhood,
+  townName, onAddTown, circleId, friendsAvailable = true, onInviteFriends, audienceProblem,
+  audienceLoading = false, onRetryAudience, disabled = false }) {
   const [neighborhoodPrompt, setNeighborhoodPrompt] = useState(false);
-  const excluded = useRef(new Set());
-  // Preserve opt-outs in restored Town posts as well as this editing session.
-  useEffect(() => {
-    for (const scope of ['close_friends', 'neighborhood']) {
-      if (value.includes(scope)) excluded.current.delete(scope);
-      else if (value.includes('town')) excluded.current.add(scope);
-    }
-  }, [value]);
   const townHint = request || ['giveaway', 'sell'].includes(listingType)
     ? 'Town members can see this post, your name, and your profile.'
     : 'People in your town can see this item.';
+  const options = [
+    ['close_friends', 'Friends', 'people', !friendsAvailable && 'Invite a friend to share with them.'],
+    ['neighborhood', communityName || 'Neighborhood', 'home', !neighborhoodAvailable && 'Join or create a neighborhood.'],
+    ['town', 'Town', 'location', onAddTown ? 'Add your town and state in Profile.' : townName],
+  ];
+  // A pre-existing group can be removed without losing it on unrelated changes.
+  if (!request && value.includes('circle')) options.push(['circle', 'Private group', 'people']);
+  if (!request) options.push(['private', 'Only me', 'lock-closed']);
 
-  const confirm = (scope) => {
-    if (value.includes(scope)) {
-      const remaining = value.filter(item => item !== scope && item !== 'private');
-      if (request && !remaining.length) return;
-      excluded.current.add(scope);
-      onChange({ visibility: remaining.length ? remaining : ['private'], circleId: null });
-      return;
+  const toggle = scope => {
+    let next;
+    if (scope === 'private') {
+      next = ['private'];
+    } else if (value.includes(scope)) {
+      next = value.filter(item => item !== scope && item !== 'private');
+      if (!next.length && !request) next = ['private'];
+    } else {
+      if (scope === 'neighborhood' && !neighborhoodAvailable) return setNeighborhoodPrompt(true);
+      if (scope === 'close_friends' && !friendsAvailable) return onInviteFriends?.();
+      if (scope === 'town' && onAddTown) return onAddTown();
+      next = [...value.filter(item => item !== 'private'), scope];
     }
-    if (scope === 'neighborhood' && !neighborhoodAvailable) {
-      setNeighborhoodPrompt(true);
-      return;
-    }
-    if (scope === 'close_friends' && !friendsAvailable && onInviteFriends) return onInviteFriends();
-    excluded.current.delete(scope);
-    const additions = scope === 'town'
-      ? availableSharingAudiences({ friendsAvailable, neighborhoodAvailable, townAvailable: true })
-        .filter(item => !excluded.current.has(item))
-      : [scope];
-    onChange({ visibility: [...new Set([...value.filter(item => item !== 'private'), ...additions])], circleId: null });
+    onChange({ visibility: next, circleId: next.includes('circle') ? circleId : null });
   };
 
   return (
-    <View style={styles.container}>
+    <View>
       <Text style={styles.title}>{request ? 'Who can see this post?' : 'Who can see this item?'}</Text>
-      <Text maxFontSizeMultiplier={1.4} style={styles.hint}>{request ? 'Select all that apply.' : 'Select all that apply. Your other items and pickup address stay private.'}</Text>
-      {request && audienceProblem && <Text maxFontSizeMultiplier={1.4} accessibilityRole="alert" style={styles.hint}>
-        {audienceLoading ? 'Checking your audience…' : 'Choose who can see your post'}
-      </Text>}
-      {audiences.map(([scope, title, hint, icon]) => (
-        <HapticPressable haptic="selection" pressedBackgroundColor={COLORS.cardHover} key={scope} accessibilityRole="checkbox" accessibilityState={{ checked: value.includes(scope) }}
-          accessibilityLabel={title} style={[styles.option, value.includes(scope) && styles.selected]}
-          onPress={() => confirm(scope)}>
-          <Ionicons name={icon} size={22} color={COLORS.primary} />
-          <View style={styles.copy}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.label}>{title}</Text>
-            <Text maxFontSizeMultiplier={1.4} style={styles.hint}>{scope === 'close_friends' && !friendsAvailable ? 'Invite a friend to share with them.'
-              : scope === 'neighborhood' && !neighborhoodAvailable ? 'Join or create a neighborhood.'
-              : scope === 'town' ? townHint : request ? hint.replace('item', 'post') : hint}</Text>
-          </View>
-          <Ionicons name={value.includes(scope) ? 'checkbox' : 'square-outline'} size={20} color={COLORS.primary} />
-        </HapticPressable>
-      ))}
-      {!request && !audiences.some(([scope]) => value.includes(scope)) && <Text maxFontSizeMultiplier={1.4} style={styles.hint}>Only you can see this item.</Text>}
+      {options.map(([scope, title, icon, hint]) => {
+        const checked = value.includes(scope);
+        const unavailable = disabled || (audienceLoading && !checked && ['neighborhood', 'close_friends'].includes(scope));
+        return (
+          <HapticPressable key={scope} haptic="selection" pressedBackgroundColor={COLORS.cardHover}
+            accessibilityRole="checkbox" accessibilityState={{ checked, disabled: unavailable }}
+            accessibilityLabel={title} accessibilityHint={hint || undefined} disabled={unavailable}
+            style={styles.option} onPress={() => toggle(scope)}>
+            <Ionicons name={icon} size={22} color={COLORS.primary} illustrated={false} />
+            <View style={styles.copy}>
+              <Text style={styles.label}>{title}</Text>
+              {!!hint && !audienceLoading && <Text style={styles.hint}>{hint}</Text>}
+            </View>
+            <View style={[styles.checkbox, checked && styles.checked]}>
+              {checked && <Ionicons name="checkmark" size={20} color={COLORS.white} />}
+            </View>
+          </HapticPressable>
+        );
+      })}
+      {!!audienceProblem && <Text accessibilityRole="alert" style={styles.caption}>{audienceProblem}</Text>}
+      {!audienceProblem && value.includes('town') && <Text style={styles.caption}>{townHint}</Text>}
+      {request && !audienceProblem && value.length === 1 && value.includes('neighborhood') && !!communityName &&
+        <Text style={styles.caption}>Only members of {communityName} can see this request.</Text>}
+      {!request && !audienceProblem && <Text style={styles.caption}>{value.includes('private')
+        ? 'Only you can see this item.' : 'Your other items and pickup address stay private.'}</Text>}
       {onRetryAudience && <HapticPressable accessibilityRole="button" onPress={onRetryAudience} style={styles.option}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>Couldn’t check friends. Try again</Text>
+        <Text style={styles.label}>Couldn’t check all audiences. Try again</Text>
       </HapticPressable>}
       <ActionSheet isVisible={neighborhoodPrompt} onClose={() => setNeighborhoodPrompt(false)}
-        title="Find your neighborhood" message="Join neighbors nearby, or start a neighborhood of your own. Your draft will be here when you return."
+        title="Find your neighborhood" message="Join a nearby neighborhood or start one of your own."
         cancelLabel="Not now" actions={[
           { label: 'Join a neighborhood', icon: <Ionicons name="home-outline" size={24} />, onPress: onJoinNeighborhood },
           { label: 'Create a neighborhood', icon: <Ionicons name="people-outline" size={24} />, onPress: onCreateNeighborhood || onJoinNeighborhood },
@@ -85,13 +80,14 @@ export default function SharingPicker({ value = ['private'], onChange, request =
 }
 
 const styles = StyleSheet.create({
-  container: { gap: SPACING.sm },
-  title: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  label: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text },
-  hint: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary },
-  copy: { flex: 1, gap: 3 },
-  option: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, padding: SPACING.md,
-    minHeight: 64, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface,
-  },
-  selected: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
+  title: { ...TYPOGRAPHY.headline, marginBottom: SPACING.xs, color: COLORS.text },
+  label: { ...TYPOGRAPHY.body, color: COLORS.text },
+  hint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  caption: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: SPACING.sm },
+  copy: { flex: 1, gap: 2 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, paddingVertical: SPACING.md,
+    minHeight: 54, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: COLORS.textSecondary,
+    alignItems: 'center', justifyContent: 'center' },
+  checked: { borderColor: COLORS.primary, backgroundColor: COLORS.primary },
 });

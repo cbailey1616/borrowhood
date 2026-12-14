@@ -100,6 +100,26 @@ it('enforces owner blocks on the server for requests and approvals', async () =>
 });
 
 it.each([
+  ['2027-11-06', '2027-11-07'],
+  ['2027-11-06T17:00:00.000Z', '2027-11-07T18:00:00.000Z'], // 1 pm Eastern on both days
+  ['2027-03-13T18:00:00.000Z', '2027-03-14T17:00:00.000Z'],
+  ['2027-11-06T23:30:00-04:00', '2027-11-07T23:30:00-05:00'],
+])('counts one calendar day and stores the requested dates from %s to %s', async (startDate, endDate) => {
+  await state.db.exec('UPDATE listings SET max_duration=1');
+  await send(borrower, { startDate, endDate }).expect(201);
+  expect(await rows('SELECT requested_start_date::text, requested_end_date::text, rental_days FROM borrow_transactions')).toEqual([{
+    requested_start_date: startDate.slice(0, 10), requested_end_date: endDate.slice(0, 10), rental_days: 1,
+  }]);
+});
+
+it('checks the same calendar dates against owner blocks for legacy clients', async () => {
+  await state.db.query("INSERT INTO listing_availability(listing_id,start_date,end_date,is_available) VALUES($1,'2027-11-06','2027-11-06',false)", [listing]);
+  await send(borrower, { startDate: '2027-11-06T23:30:00-04:00', endDate: '2027-11-07T23:30:00-05:00' }).expect(409);
+  expect(await rows('SELECT id FROM borrow_transactions')).toEqual([]);
+});
+
+it.each([
+  { startDate: '2027-11-06T04:00:00Z', endDate: '2027-11-06T23:00:00Z' },
   { startDate: '2026-02-30', endDate: '2026-03-03' },
   { startDate: '2026-10-03', endDate: '2026-10-01' },
   { startDate: '2026-10-03', endDate: '2026-10-03' },

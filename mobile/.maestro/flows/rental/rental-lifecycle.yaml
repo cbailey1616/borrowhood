@@ -13,19 +13,18 @@ tags:
     element:
       text: "See queue"
 - tapOn: "See queue"
+- tapOn:
+    id: "Queue.review.*"
+    index: 0
 - assertVisible:
     id: "Queue.approve.*"
 - assertVisible:
     id: "Queue.decline.*"
-- tapOn: "View request"
-- assertVisible:
-    id: "Transaction.button.queue"
-- assertNotVisible:
-    id: "Transaction.button.approve"
-- assertNotVisible:
-    id: "Transaction.button.decline"
 - tapOn:
-    id: "Transaction.button.queue"
+    id: "Queue.decline.*"
 - assertVisible:
-    id: "Queue.approve.*"
+    id: "Queue.confirmDecline"
+- tapOn: "Close confirmation"
+- assertVisible:
+    id: "Queue.review.*"
 - takeScreenshot: rental-lifecycle-queue

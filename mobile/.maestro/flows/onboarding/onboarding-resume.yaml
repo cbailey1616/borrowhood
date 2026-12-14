@@ -2,24 +2,15 @@ appId: com.borrowhood.app
 tags:
   - needs-fixtures
 ---
-# Onboarding resume test: Start flow, kill app, verify resume at correct step
-
-# Start the onboarding
-- assertVisible: "Welcome to BorrowHood"
+# Start on step one with the fixture account's name, town and state prefilled.
+- assertVisible: "Where do you live[?]"
 - tapOn:
-    id: "Onboarding.Welcome.getStarted"
-
-# Get to neighborhood screen
-- assertVisible: "Join a Neighborhood"
-- tapOn:
-    id: "Onboarding.Neighborhood.continue"
-
-# Get to friends screen
-- assertVisible: "Find Friends"
-
-# Kill and relaunch the app
+    id: "Onboarding.Town.continue"
+- extendedWaitUntil:
+    visible: "Find your neighborhood"
+    timeout: 10000
 - stopApp
 - launchApp
-
-# Should resume at the Friends screen (step 3), not start over
-- assertVisible: "Find Friends"
+- extendedWaitUntil:
+    visible: "Find your neighborhood"
+    timeout: 10000

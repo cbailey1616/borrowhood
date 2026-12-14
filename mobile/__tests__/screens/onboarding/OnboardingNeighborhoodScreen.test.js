@@ -17,7 +17,7 @@ beforeEach(() => {
   api.getCommunities.mockResolvedValue([]);
   api.joinCommunity.mockResolvedValue({ success: true });
   api.createCommunity.mockResolvedValue({ id: 'new-1', isFounder: true });
-  api.updateOnboardingStep.mockResolvedValue({});
+  api.completeOnboarding.mockResolvedValue({});
   mockRefreshUser.mockResolvedValue(mockUser);
 });
 const press = async (screen, label) => { const button = await screen.findByRole('button', { name: label }); await act(async () => fireEvent.press(button)); };
@@ -29,13 +29,16 @@ it('offers create and skip when the town has no neighborhoods without requesting
   expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   expect(api.getNearbyNeighborhoods).not.toHaveBeenCalled();
 });
-it('skips directly to verification without joining or completing onboarding', async () => {
+it('finishes setup when skipping the optional neighborhood without prompting for ID', async () => {
   const screen = render(<Screen navigation={navigation} />);
   await press(screen, 'Not now');
-  expect(api.updateOnboardingStep).toHaveBeenCalledWith(3);
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(screen.getByRole('progressbar').props.accessibilityValue.text).toBe('Step 2 of 2');
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(api.updateOnboardingStep).not.toHaveBeenCalled();
+  expect(navigation.navigate).not.toHaveBeenCalled();
   expect(api.joinCommunity).not.toHaveBeenCalled();
-  expect(api.completeOnboarding).not.toHaveBeenCalled();
+  expect(api.startIdentityVerification).not.toHaveBeenCalled();
 });
 it('shows retry rather than an empty town after a failed lookup', async () => {
   api.getCommunities.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([neighborhood]);
@@ -52,7 +55,8 @@ it('joins only the selected neighborhood before advancing', async () => {
   await press(screen, 'Join Oak Street');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
   expect(api.joinCommunity).toHaveBeenCalledWith('n-1');
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
 });
 it('clears the selection when filtered out and only joins a visible, explicitly selected result', async () => {
   api.getCommunities.mockResolvedValue([neighborhood, { id: 'n-2', name: 'Elm Street', memberCount: 1 }]);
@@ -69,21 +73,22 @@ it('clears the selection when filtered out and only joins a visible, explicitly 
   expect(api.joinCommunity).not.toHaveBeenCalled();
   fireEvent.changeText(search, '');
   expect(screen.getByRole('radio', { name: /Oak Street/ })).not.toBeChecked();
-  fireEvent.press(screen.getByRole('radio', { name: /Elm Street/ }));
+  fireEvent.press(screen.getByRole('radio', { name: 'Elm Street, 1 neighbor' }));
   await press(screen, 'Join Elm Street');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
   expect(api.joinCommunity).toHaveBeenCalledWith('n-2');
 });
 it('keeps a successful join when saving progress fails so retry does not join twice', async () => {
   api.getCommunities.mockResolvedValue([neighborhood]);
-  api.updateOnboardingStep.mockRejectedValueOnce(new Error('Could not save progress'));
+  api.completeOnboarding.mockRejectedValueOnce(new Error('Could not save progress'));
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(await screen.findByRole('radio', { name: 'Oak Street, 12 neighbors' }));
   await press(screen, 'Join Oak Street');
   expect(navigation.navigate).not.toHaveBeenCalled();
   await press(screen, 'Continue');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
 });
 it('does not advance when joining fails', async () => {
   api.getCommunities.mockResolvedValue([neighborhood]);
@@ -92,7 +97,7 @@ it('does not advance when joining fails', async () => {
   fireEvent.press(await screen.findByRole('radio', { name: 'Oak Street, 12 neighbors' }));
   await press(screen, 'Join Oak Street');
   expect(screen.getByText('Could not join')).toBeTruthy();
-  expect(api.updateOnboardingStep).not.toHaveBeenCalled();
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
 });
 it('creates a neighborhood using the saved town without sending coordinates or joining twice', async () => {
   const screen = render(<Screen navigation={navigation} />);
@@ -102,10 +107,11 @@ it('creates a neighborhood using the saved town without sending coordinates or j
   await press(screen, 'Create neighborhood');
   expect(api.createCommunity).toHaveBeenCalledWith({ name: 'Oak Street' });
   expect(api.joinCommunity).not.toHaveBeenCalled();
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
 });
 it('keeps the new neighborhood if progress fails and prevents a second creation on retry', async () => {
-  api.updateOnboardingStep.mockRejectedValueOnce(new Error('Progress save failed'));
+  api.completeOnboarding.mockRejectedValueOnce(new Error('Progress save failed'));
   const screen = render(<Screen navigation={navigation} />);
   await screen.findByText('No neighborhoods nearby yet');
   await press(screen, 'Create a neighborhood');
@@ -114,9 +120,11 @@ it('keeps the new neighborhood if progress fails and prevents a second creation 
   expect(screen.getByText('Progress save failed')).toBeTruthy();
   await press(screen, 'Continue');
   expect(api.createCommunity).toHaveBeenCalledTimes(1);
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
 });
-it.each(['join', 'continue', 'skip', 'create'])('can return from verification and continue after %s', async mode => {
+it.each(['join', 'continue', 'skip', 'create'])('can retry a failed account refresh after %s without repeating a membership change', async mode => {
+  mockRefreshUser.mockRejectedValueOnce(new Error('Could not refresh'));
   const joined = { ...neighborhood, id: mode === 'create' ? 'new-1' : neighborhood.id, isMember: true };
   api.getCommunities.mockResolvedValue(mode === 'create' ? [] : [mode === 'continue' ? joined : neighborhood]);
   const screen = render(<Screen navigation={navigation} />);
@@ -131,8 +139,10 @@ it.each(['join', 'continue', 'skip', 'create'])('can return from verification an
     fireEvent.press(await screen.findByRole('radio', { name: /Oak Street/ }));
     await press(screen, mode === 'continue' ? 'Continue' : 'Join Oak Street');
   }
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
-  expect(navigation.isFocused()).toBe(false);
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
+  expect(screen.getByText('Could not refresh')).toBeTruthy();
+  act(() => visit.blur());
 
   api.getCommunities.mockResolvedValue([mode === 'skip' ? neighborhood : joined]);
   await act(async () => visit.focus());
@@ -140,7 +150,8 @@ it.each(['join', 'continue', 'skip', 'create'])('can return from verification an
   expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled();
   expect(screen.getByRole('radio', { name: /Oak Street/ })).toBeEnabled();
   await press(screen, mode === 'skip' ? 'Not now' : 'Continue');
-  expect(navigation.navigate).toHaveBeenCalledTimes(2);
+  expect(mockRefreshUser).toHaveBeenCalledTimes(2);
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(2);
   expect(api.joinCommunity).toHaveBeenCalledTimes(mode === 'join' ? 1 : 0);
   expect(api.createCommunity).toHaveBeenCalledTimes(mode === 'create' ? 1 : 0);
 });
@@ -156,11 +167,12 @@ it('ignores a join from a previous visit and releases its controls when it settl
   await act(async () => visit.focus());
   expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
   await act(async () => resolve({ success: true }));
-  expect(api.updateOnboardingStep).not.toHaveBeenCalled();
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
   expect(navigation.navigate).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
   await press(screen, 'Not now');
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
 });
 it('lets a removed neighbor request approval and continue onboarding without joining', async () => {
   api.getCommunities.mockResolvedValue([{ ...neighborhood, rejoinStatus: 'removed' }]);
@@ -170,8 +182,21 @@ it('lets a removed neighbor request approval and continue onboarding without joi
   await press(screen, 'Request to rejoin Oak Street');
   expect(screen.getByText(/Waiting for a neighborhood steward/)).toBeTruthy();
   expect(screen.queryByText(/· Joined/)).toBeNull();
-  expect(api.updateOnboardingStep).not.toHaveBeenCalled();
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
   await press(screen, 'Continue');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
-  expect(navigation.navigate).toHaveBeenCalledWith('OnboardingVerify');
+  expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  expect(navigation.navigate).not.toHaveBeenCalled();
+});
+
+it('locks repeated skips and ignores a completion after the screen loses focus', async () => {
+  let finish;
+  api.completeOnboarding.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const screen = render(<Screen navigation={navigation} />);
+  const skip = await screen.findByRole('button', { name: 'Not now' });
+  act(() => { fireEvent.press(skip); fireEvent.press(skip); });
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  act(() => visit.blur());
+  await act(async () => finish({}));
+  expect(mockRefreshUser).not.toHaveBeenCalled();
 });

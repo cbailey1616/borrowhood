@@ -72,3 +72,23 @@ it('fills the larger Duo status gap without moving the heading', () => {
     expect(174 - folded.height).toBeLessThanOrEqual(8);
   } finally { reserved.mockRestore(); }
 });
+
+it('shortens Home artwork without moving controls into the reserved area', () => {
+  const NativeHeader = require('../../../src/components/NativeHeader').default;
+  const regions = require('../../../src/context/ReservedRegionsContext');
+  const reserved = jest.spyOn(regions, 'useTopReservedSpace').mockReturnValue(0);
+  try {
+    const header = compact => <NativeHeader compactBackdrop={compact} includeTopInset={false}
+      title="Home" backdrop={<View />}><Text>Search</Text></NativeHeader>;
+    const screen = render(header(false));
+    const height = () => StyleSheet.flatten(screen.getByTestId('Header.artworkBand', { includeHiddenElements: true }).props.style).height;
+    const regular = height();
+    screen.rerender(header(true));
+    expect(height()).toBe(regular - 32);
+    const clearance = () => StyleSheet.flatten(screen.getByTestId('Header.controls').props.style).marginTop;
+    const initial = clearance();
+    reserved.mockReturnValue(164);
+    screen.rerender(header(true));
+    expect(clearance() - initial).toBe(164 - 80);
+  } finally { reserved.mockRestore(); }
+});

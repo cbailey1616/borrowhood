@@ -72,3 +72,10 @@ it('routes issues to their details, and highlights only the participant who must
   expect(track({ status: 'disputed' }, 'me', [{ ...dispute, claimant: { id: 'other' }, respondent: { id: 'other' } }]).section).toBe('waiting');
   expect(track({}, 'me', [{ ...dispute, status: 'dismissed' }]).section).toBe('in-use');
 });
+
+it('can group waiting requests before loans without changing the default exchange order', () => {
+  const requests = [track(), track({ id: 'request', status: 'pending' })];
+  const groups = order => exchangeRows(requests, order).filter(row => row.type === 'section').map(row => row.key);
+  expect(groups(['needs-you', 'pickup', 'waiting', 'in-use'])).toEqual(['waiting', 'in-use']);
+  expect(groups()).toEqual(['in-use', 'waiting']);
+});
