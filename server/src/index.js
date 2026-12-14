@@ -1,8 +1,8 @@
+import 'dotenv/config';
 import projectRoutes from './routes/projects.js';
 import returnRecoveryRoutes from './routes/returnRecovery.js';
 import { protectMediaResponses, servePrivatePhoto, blockPublicListingPhoto, assertPrivatePhotoStorage } from './services/privatePhotos.js';
 import insightsRoutes from './routes/insights.js';
-import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -59,9 +59,10 @@ import rentalRoutes from './routes/rentals.js';
 import onboardingRoutes from './routes/onboarding.js';
 import earningsRoutes from './routes/earnings.js';
 import { startScheduler } from './services/scheduler.js';
-import { healthCheck } from './services/health.js';
+import { healthCheck, checkApiCapacity } from './services/health.js';
 import { observeRequest, startPoolMonitoring } from './services/observability.js';
-import { closeDatabase } from './utils/db.js';
+import { closeDatabase, createSchedulerSession } from './utils/db.js';
+import { electScheduler } from './services/schedulerLeader.js';
 import { IDENTITY_RETURN_PATH, serveIdentityReturn } from './services/identityReturn.js';
 
 const app = express();
@@ -122,6 +123,10 @@ app.use('/api/payments', stripeLimiter);
 app.use('/api/subscriptions', stripeLimiter);
 app.use('/api/identity', stripeLimiter);
 app.use('/api/rentals', stripeLimiter);
+
+// Reject new API work before parsing bodies or starting writes. Health probes
+// and webhook deliveries have their own paths and stay outside this check.
+app.use('/api', checkApiCapacity);
 
 // Stripe webhooks need raw body (before JSON parsing)
 app.use('/webhooks/stripe', express.raw({ type: 'application/json' }));
@@ -277,7 +282,7 @@ runMigrations().then(ensureNotificationSchema).then(ensurePublicationSchema)
   const stopMonitoring = startPoolMonitoring();
   const server = app.listen(PORT, '0.0.0.0', () => {
     logger.info(`Borrowhood server running on port ${PORT}`);
-    if (process.env.SCHEDULER_ENABLED !== 'false') stopScheduler = startScheduler();
+    if (process.env.SCHEDULER_ENABLED !== 'false') stopScheduler = electScheduler(createSchedulerSession, startScheduler);
   });
   let shuttingDown = false;
   const shutdown = async () => {

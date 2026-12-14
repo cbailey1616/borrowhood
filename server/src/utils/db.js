@@ -5,19 +5,43 @@ import logger from './logger.js';
 const { Pool } = pg;
 
 const context = new AsyncLocalStorage();
-const positiveInteger = (value, fallback) => Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
-function createPool(max, name) {
-  const value = new Pool({
+const positiveInteger = (value, fallback) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : fallback;
+};
+const apiMax = positiveInteger(process.env.DATABASE_POOL_MAX, 10);
+const connectionTimeoutMillis = positiveInteger(process.env.DATABASE_CONNECTION_TIMEOUT_MS, 5000);
+const waitingLimit = process.env.DATABASE_POOL_WAITING_MAX?.trim() === '0'
+  ? 0 : positiveInteger(process.env.DATABASE_POOL_WAITING_MAX, 20 * apiMax);
+
+function connectionOptions(name) {
+  return {
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-    max, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30000,
+    connectionTimeoutMillis,
     statement_timeout: 15000, idle_in_transaction_session_timeout: 30000,
     application_name: `borrowhood-${name}`,
-  });
+  };
+}
+
+// A session-level advisory lock must never be returned to a general-purpose pool.
+export function createSchedulerSession() {
+  return new pg.Client({ ...connectionOptions('scheduler'), keepAlive: true, query_timeout: 5000 });
+}
+
+function createPool(max, name) {
+  const value = new Pool({ ...connectionOptions(name), max, idleTimeoutMillis: 30000 });
   value.on('error', error => logger.error('Database connection failed', { pool: name, code: error.code || 'unknown' }));
   return value;
 }
-export const pool = createPool(positiveInteger(process.env.DATABASE_POOL_MAX, 10), 'api');
+export const pool = createPool(apiMax, 'api');
+
+// Check only at HTTP admission. A request already in progress may still need
+// multiple queries to complete a write. Background work has a separate pool.
+export function apiPoolBacklogged() {
+  return waitingLimit > 0 && pool.idleCount === 0 && pool.waitingCount >= waitingLimit;
+}
+
 let backgroundPool;
 export function withBackgroundDatabase(callback) {
   backgroundPool ||= createPool(positiveInteger(process.env.BACKGROUND_DATABASE_POOL_MAX, 8), 'jobs');

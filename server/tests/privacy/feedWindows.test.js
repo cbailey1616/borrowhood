@@ -148,3 +148,43 @@ it('preserves microseconds when persisting and reusing a feed snapshot',async()=
     expect(next.snapshot_at).toBe(exact);
   }
 });
+
+it('keeps cross-town grants and rejects hidden authors when narrowing the feed by town', async () => {
+  const reader = randomUUID(), local = randomUUID(), distant = randomUUID();
+  const blocked = randomUUID(), suspended = randomUUID(), group = randomUUID(), circle = randomUUID();
+  const readerToken = jwt.sign({ userId: reader }, process.env.JWT_SECRET);
+  const session = randomUUID();
+  await state.db.query(`INSERT INTO users(id, city, state, status) VALUES
+    ($1, 'Upton', 'MA', 'verified'), ($2, ' uPTon ', ' ma ', 'verified'),
+    ($3, 'Mendon', 'MA', 'verified'), ($4, 'Upton', 'MA', 'verified'), ($5, 'Upton', 'MA', 'suspended')`,
+  [reader, local, distant, blocked, suspended]);
+  await state.db.query('INSERT INTO user_blocks VALUES ($1, $2)', [blocked, reader]);
+  await state.db.query("INSERT INTO friendships VALUES ($1, $2, 'accepted')", [distant, reader]);
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES ($1,$2),($1,$3)', [group, reader, distant]);
+  await state.db.query("INSERT INTO lending_circle_members VALUES ($1,$2,'active'),($1,$3,'active')", [circle, reader, distant]);
+  await state.db.query(`INSERT INTO listings(owner_id, title, visibility, community_id, circle_id, town_preview_enabled) VALUES
+    ($1, 'Fixture nearby', 'town', NULL, NULL, true),
+    ($2, 'Fixture outside', 'town', NULL, NULL, true),
+    ($2, 'Fixture friend', 'town,close_friends', NULL, NULL, false),
+    ($2, 'Fixture group', 'neighborhood', $5, NULL, false),
+    ($2, 'Fixture circle', 'circle', NULL, $6, false),
+    ($3, 'Fixture blocked', 'town', NULL, NULL, true),
+    ($4, 'Fixture suspended', 'town', NULL, NULL, true)`, [local, distant, blocked, suspended, group, circle]);
+  await state.db.query(`INSERT INTO item_requests(user_id, title, visibility) VALUES
+    ($1, 'Fixture local ask', 'town'), ($2, 'Fixture far ask', 'town'),
+    ($2, 'Fixture friend ask', 'close_friends,town'), ($3, 'Fixture blocked ask', 'town'),
+    ($4, 'Fixture suspended ask', 'town')`, [local, distant, blocked, suspended]);
+  const params = { search: 'Fixture', session };
+  const first = await get(params, readerToken);
+  expect(first.status).toBe(200);
+  expect(first.body.items.map(row => row.title).sort()).toEqual([
+    'Fixture circle', 'Fixture friend', 'Fixture friend ask', 'Fixture group', 'Fixture local ask', 'Fixture nearby',
+  ]);
+  // A previously granted multi-audience post must disappear on revocation,
+  // including when the request reuses its saved window.
+  await state.db.query("UPDATE users SET status='suspended' WHERE id=$1", [distant]);
+  const second = await get(params, readerToken);
+  expect(second.body.items.map(row => row.title).sort()).toEqual(['Fixture local ask', 'Fixture nearby']);
+  const hidden = await get({ search: 'Fixture blocked', summary: 'true' }, readerToken);
+  expect(hidden.body.latestPostAt).toBeNull();
+});

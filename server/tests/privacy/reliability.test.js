@@ -49,3 +49,79 @@ it('shares an in-flight health probe and returns 503 within its deadline',async(
     release({rows:[{}]});await Promise.resolve();
   }finally{vi.useRealTimers();}
 });
+
+async function loadCapacitySettings(waiters, timeout) {
+  vi.resetModules();
+  vi.stubEnv('DATABASE_POOL_MAX', '3');
+  vi.stubEnv('DATABASE_POOL_WAITING_MAX', waiters);
+  vi.stubEnv('DATABASE_CONNECTION_TIMEOUT_MS', timeout);
+  const db = await import('../../src/utils/db.js');
+  const { checkApiCapacity } = await import('../../src/services/health.js');
+  db.pool.idleCount = 0;
+  db.pool.waitingCount = 0;
+  const api = express();
+  api.use('/api', checkApiCapacity);
+  api.get('/health', healthCheck);
+  api.post('/webhooks/stripe', (_req, res) => res.sendStatus(204));
+  return { db, api };
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+it('rejects new API requests before work starts and recovers as the API queue clears', async () => {
+  const { db, api } = await loadCapacitySettings('2', '750');
+  expect(db.pool.config.connectionTimeoutMillis).toBe(750);
+  const handler = vi.fn((_req, res) => res.sendStatus(201));
+  api.post('/api/requests', express.json(), handler);
+  db.pool.waitingCount = 1;
+  await request(api).post('/api/requests').expect(201);
+  db.pool.waitingCount = 2;
+  const result = await request(api).post('/api/requests')
+    .type('json').send('invalid JSON').expect(503);
+  expect(result.headers['retry-after']).toBe('2');
+  expect(result.headers['cache-control']).toBe('no-store');
+  expect(result.body).toMatchObject({ code: 'SERVICE_BUSY', retryAfter: 2 });
+  expect(handler).toHaveBeenCalledTimes(1);
+  await request(api).get('/health').expect(200);
+  await request(api).post('/webhooks/stripe').expect(204);
+  db.pool.waitingCount = 0;
+  await request(api).post('/api/requests').expect(201);
+  expect(handler).toHaveBeenCalledTimes(2);
+});
+
+it('allows a previously admitted write to finish during saturation', async () => {
+  const { db, api } = await loadCapacitySettings('1', '5000');
+  const write = vi.spyOn(db.pool, 'query');
+  api.post('/api/requests', async (_req, res) => {
+    db.pool.waitingCount = 3;
+    await db.query('SELECT 1');
+    res.sendStatus(201);
+  });
+  await request(api).post('/api/requests').expect(201);
+  await request(api).post('/api/requests').expect(503);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('uses safe defaults for invalid capacity settings and ignores background queue pressure', async () => {
+  const { db } = await loadCapacitySettings('bad', '2147483648');
+  expect(db.pool.config.connectionTimeoutMillis).toBe(5000);
+  db.withBackgroundDatabase(() => {
+    const jobs = state.pools.at(-1);
+    jobs.waitingCount = 1000;
+    jobs.idleCount = 0;
+  });
+  expect(db.apiPoolBacklogged()).toBe(false);
+  db.pool.waitingCount = 59;
+  expect(db.apiPoolBacklogged()).toBe(false);
+  db.pool.waitingCount = 60;
+  expect(db.apiPoolBacklogged()).toBe(true);
+  db.pool.idleCount = 1;
+  expect(db.apiPoolBacklogged()).toBe(false);
+});
+
+it('allows disabling API queue admission independently of connection timeouts', async () => {
+  const { db } = await loadCapacitySettings('0', '0');
+  db.pool.waitingCount = 1000;
+  expect(db.apiPoolBacklogged()).toBe(false);
+  expect(db.pool.config.connectionTimeoutMillis).toBe(5000);
+});

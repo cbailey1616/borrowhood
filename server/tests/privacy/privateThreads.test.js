@@ -110,3 +110,31 @@ describe('private message threads against isolated PostgreSQL', () => {
     expect(second.body.messages.some(m=>first.body.messages.some(old=>old.id===m.id))).toBe(false);
   });
 });
+
+it('keeps idle polls read-only while preserving profile masking and per-account read state', async () => {
+  await state.db.query("UPDATE users SET last_name='Miller' WHERE id=$1", [b]);
+  const incoming = (await send(b, a, { content: 'Which day?' })).body.id;
+  const outgoing = (await send(a, b, { content: 'Friday' })).body.id;
+  const reply = (await send(b, a, { content: 'After 5?', parentId: incoming })).body.id;
+  const versions = async () => (await state.db.query(
+    'SELECT id, is_read, ctid::text AS version FROM messages WHERE id=ANY($1::uuid[]) ORDER BY id',
+    [[incoming, outgoing, reply]]
+  )).rows;
+  const page = await read(a, { threaded: true });
+  expect(page.body.conversation.otherUser).toMatchObject({ id: b, firstName: 'Jamie', lastName: 'M.' });
+  expect(page.body.messages.find(m => m.id === incoming)).toMatchObject({ replyCount: 1, unreadReplyCount: 1 });
+  const first = await versions();
+  expect(first.find(m => m.id === incoming).is_read).toBe(true);
+  expect(first.find(m => m.id === outgoing).is_read).toBe(false);
+  expect(first.find(m => m.id === reply).is_read).toBe(false);
+  await read(a, { threaded: true }).expect(200);
+  expect(await versions()).toEqual(first);
+  const thread = await read(a, { threadId: incoming }).expect(200);
+  expect(JSON.stringify(thread.body)).not.toMatch(/is_read|isRead|Miller/);
+  const afterThread = await versions();
+  expect(afterThread.find(m => m.id === reply).is_read).toBe(true);
+  expect(afterThread.find(m => m.id === incoming)).toEqual(first.find(m => m.id === incoming));
+  await read(a, { threadId: incoming }).expect(200);
+  await read(outsider, { threaded: true }).expect(404);
+  expect(await versions()).toEqual(afterThread);
+});

@@ -15,10 +15,15 @@ export function normalizeSharing(value) {
   return [...new Set(scopes)];
 }
 
-function sharingAudienceSql(alias, ownerColumn, viewer, { circle = false, town = true, townIdentityRequired = 'true' } = {}) {
+function sharingAudienceSql(alias, ownerColumn, viewer, { circle = false, town = true, townIdentityRequired = 'true', joinedOwner = null } = {}) {
   const owner = `${alias}.${ownerColumn}`;
   const scope = s => `'${s}' = ANY(string_to_array(${alias}.visibility::text, ','))`;
-  return `(EXISTS (SELECT 1 FROM users audience_owner WHERE audience_owner.id=${owner} AND audience_owner.status != 'suspended') AND (
+  // Feed queries already join users by this post's immutable author key. Use
+  // that row for the same suspension check instead of scanning users again.
+  const activeOwner = joinedOwner
+    ? `${joinedOwner}.status != 'suspended'`
+    : `EXISTS (SELECT 1 FROM users audience_owner WHERE audience_owner.id=${owner} AND audience_owner.status != 'suspended')`;
+  return `(${activeOwner} AND (
     ${owner} = ${viewer} OR
     (${scope('close_friends')} AND EXISTS (
       SELECT 1 FROM friendships sf WHERE sf.status = 'accepted'
@@ -50,10 +55,10 @@ export function audienceSql(alias, ownerColumn, viewer, options = {}) {
   return `(${unblockedSql(`${alias}.${ownerColumn}`, viewer)} AND ${sharingAudienceSql(alias, ownerColumn, viewer, options)})`;
 }
 
-export function listingAccessSql(alias, viewer, { discovery = false } = {}) {
+export function listingAccessSql(alias, viewer, { discovery = false, joinedOwner = null } = {}) {
   return `COALESCE((${unblockedSql(`${alias}.owner_id`, viewer)} AND ${alias}.status != 'deleted' AND (
     ${alias}.owner_id = ${viewer} OR
-    (${alias}.privacy_version = 1 AND ${sharingAudienceSql(alias, 'owner_id', viewer, { circle: true, townIdentityRequired: `COALESCE(${alias}.listing_type, 'lend') NOT IN ('giveaway', 'sell')` })})
+    (${alias}.privacy_version = 1 AND ${sharingAudienceSql(alias, 'owner_id', viewer, { circle: true, joinedOwner, townIdentityRequired: `COALESCE(${alias}.listing_type, 'lend') NOT IN ('giveaway', 'sell')` })})
     ${discovery ? '' : `OR EXISTS (SELECT 1 FROM listing_shares ss
       JOIN item_requests sr ON sr.id = ss.request_id
       WHERE ss.listing_id = ${alias}.id AND ss.user_id = ${viewer}
@@ -65,4 +70,5 @@ export function listingAccessSql(alias, viewer, { discovery = false } = {}) {
   )), false)`;
 }
 
-export const requestAccessSql = (alias, viewer) => audienceSql(alias, 'user_id', viewer, { townIdentityRequired: 'false' });
+export const requestAccessSql = (alias, viewer, { joinedOwner = null } = {}) =>
+  audienceSql(alias, 'user_id', viewer, { joinedOwner, townIdentityRequired: 'false' });

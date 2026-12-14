@@ -191,3 +191,43 @@ it('keeps neighborhood reactions scoped to visible messages, replies and current
  expect((await react(b,reply)).status).toBe(404);
  await state.db.query('DELETE FROM community_memberships WHERE user_id=$1',[b]);expect((await react(b,root)).status).toBe(403);
 });
+
+it('does not rewrite memberships on idle polls, duplicate or stale acknowledgements', async () => {
+  const ack = sequence => request(app).post(`${url}/read`).set('x-user',b).send({ sequence }).expect(200);
+  const version = async () => (await state.db.query(
+    'SELECT ctid::text AS version, chat_read_sequence::text AS position FROM community_memberships WHERE community_id=$1 AND user_id=$2',
+    [group, b]
+  )).rows[0];
+  const initial = await version();
+  await ack('0');
+  expect(await version()).toEqual(initial);
+  await send(a,'Ready for pickup');
+  const { readSequence } = (await request(app).get(url).set('x-user',b)).body;
+  await ack(readSequence);
+  const read = await version();
+  expect(read.position).toBe(readSequence);
+  await ack(readSequence);
+  await ack('0');
+  await ack('999999999999999999');
+  expect(await version()).toEqual(read);
+  await send(a,'New message');
+  await ack(readSequence);
+  expect((await communityConversations(b))[0].unreadCount).toBe(1);
+});
+
+it('only counts replies visible in the selected neighborhood, including deleted placeholders', async () => {
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2)',[group,outsider]);
+  const root=(await send(a,'Table available')).body.id;
+  const removed=(await send(a,'Private detail',{parentId:root})).body.id;
+  await send(b,'Can I pick up?',{parentId:root});
+  await send(outsider,'Hidden reply',{parentId:root});
+  await request(app).delete(`${url}/${removed}`).set('x-user',a).expect(200);
+  await state.db.query('INSERT INTO user_blocks VALUES($1,$2)',[outsider,b]);
+  const page = await request(app).get(url).set('x-user',b).expect(200);
+  expect(page.body.messages[0]).toMatchObject({id:root,replyCount:2});
+  const thread=await request(app).get(`${url}?parentId=${root}`).set('x-user',b).expect(200);
+  expect(thread.body.messages.filter(m=>m.parentId===root)).toHaveLength(2);
+  expect(thread.body.messages.find(m=>m.id===removed)).toMatchObject({deleted:true,content:'Message removed'});
+  expect(JSON.stringify(thread.body)).not.toMatch(/Private detail|Hidden reply/);
+  expect((await request(app).get(url).set('x-user',a)).body.messages[0].replyCount).toBe(3);
+});

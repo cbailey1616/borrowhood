@@ -122,7 +122,10 @@ router.get('/conversations/:id', authenticate, async (req, res) => {
   try {
     // Verify user is part of conversation
     const convCheck = await query(
-      'SELECT * FROM conversations WHERE id = $1 AND (user1_id = $2 OR user2_id = $2)',
+      `SELECT c.id, c.listing_id, u.id AS other_id, u.first_name, u.last_name, u.display_name, u.profile_photo_url
+       FROM conversations c
+       LEFT JOIN users u ON u.id = CASE WHEN c.user1_id = $2 THEN c.user2_id ELSE c.user1_id END
+       WHERE c.id = $1 AND (c.user1_id = $2 OR c.user2_id = $2)`,
       [req.params.id, req.user.id]
     );
 
@@ -133,17 +136,10 @@ router.get('/conversations/:id', authenticate, async (req, res) => {
     const conv = convCheck.rows[0];
     let root = null;
     if (threadId) {
-      const parent = await query('SELECT id, sender_id, content, image_url, deleted_at, created_at FROM messages WHERE id=$1 AND conversation_id=$2 AND parent_id IS NULL', [threadId, req.params.id]);
+      const parent = await query('SELECT id, sender_id, content, image_url, deleted_at, created_at, is_read FROM messages WHERE id=$1 AND conversation_id=$2 AND parent_id IS NULL', [threadId, req.params.id]);
       root = parent.rows[0];
       if (!root) return res.status(404).json({ error: 'Message thread not found' });
     }
-
-    // Get other user info
-    const otherUserId = conv.user1_id === req.user.id ? conv.user2_id : conv.user1_id;
-    const otherUser = await query(
-      'SELECT id, first_name, last_name, display_name, profile_photo_url FROM users WHERE id = $1',
-      [otherUserId]
-    );
 
     // Get listing info if exists
     let listing = null;
@@ -172,19 +168,36 @@ router.get('/conversations/:id', authenticate, async (req, res) => {
 
     // Get messages
     const messages = await query(
-      `SELECT m.id, m.sender_id, m.content, m.created_at, m.deleted_at, m.image_url, m.parent_id, m.reply_to_id,
-         (SELECT COUNT(*)::int FROM messages r WHERE r.conversation_id=m.conversation_id AND r.parent_id=m.id) AS reply_count,
-         (SELECT COUNT(*)::int FROM messages r WHERE r.conversation_id=m.conversation_id AND r.parent_id=m.id AND r.sender_id!=$4 AND r.is_read=false) AS unread_reply_count
-       FROM messages m
-       WHERE m.conversation_id = $1 ${threadId ? 'AND m.parent_id=$5' : threaded ? 'AND m.parent_id IS NULL' : ''}
-       ORDER BY m.created_at DESC, m.id DESC
-       LIMIT $2 OFFSET $3`,
+      `SELECT m.*, replies.reply_count, replies.unread_reply_count
+       FROM (
+         SELECT id, sender_id, content, created_at, deleted_at, image_url, parent_id, reply_to_id, is_read
+         FROM messages
+         WHERE conversation_id = $1 ${threadId ? 'AND parent_id=$5' : threaded ? 'AND parent_id IS NULL' : ''}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $2 OFFSET $3
+       ) m
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*)::int AS reply_count,
+           (COUNT(*) FILTER (WHERE r.sender_id != $4 AND r.is_read = false))::int AS unread_reply_count
+         FROM messages r WHERE r.conversation_id = $1 AND r.parent_id = m.id
+       ) replies
+       ORDER BY m.created_at DESC, m.id DESC`,
       [req.params.id, limit, offset, req.user.id, ...(threadId ? [threadId] : [])]
     );
-    if (threaded) await query('UPDATE messages SET is_read=true WHERE id=ANY($1::uuid[]) AND sender_id!=$2', [messages.rows.map(m=>m.id).concat(root ? [root.id] : []), req.user.id]);
+    const loaded = root ? [...messages.rows, root] : messages.rows;
+    if (threaded) {
+      // Idle polling must not rewrite read messages. Concurrent readers still
+      // recheck the predicate after obtaining the row lock.
+      const unreadIds = loaded.filter(m => m.sender_id !== req.user.id && !m.is_read).map(m => m.id);
+      if (unreadIds.length) await query(
+        `UPDATE messages SET is_read = true
+         WHERE conversation_id = $1 AND sender_id != $2 AND id = ANY($3::uuid[]) AND is_read IS NOT TRUE`,
+        [req.params.id, req.user.id, unreadIds]
+      );
+    }
 
     // Batch-load reactions for returned messages
-    const messageIds = messages.rows.map(m => m.id).concat(root ? [root.id] : []);
+    const messageIds = loaded.map(m => m.id);
     let reactionsMap = {};
     if (messageIds.length > 0) {
       const reactions = await query(
@@ -201,11 +214,11 @@ router.get('/conversations/:id', authenticate, async (req, res) => {
       conversation: {
         id: conv.id,
         listing,
-        otherUser: otherUser.rows[0] ? {
-          id: otherUser.rows[0].id,
-          firstName: otherUser.rows[0].display_name || otherUser.rows[0].first_name,
-          lastName: otherUser.rows[0].display_name ? '' : (otherUser.rows[0].last_name ? otherUser.rows[0].last_name.charAt(0) + '.' : ''),
-          profilePhotoUrl: otherUser.rows[0].profile_photo_url,
+        otherUser: conv.other_id ? {
+          id: conv.other_id,
+          firstName: conv.display_name || conv.first_name,
+          lastName: conv.display_name ? '' : (conv.last_name ? conv.last_name.charAt(0) + '.' : ''),
+          profilePhotoUrl: conv.profile_photo_url,
         } : null,
       },
       thread: root ? { id: root.id, senderId: root.sender_id, content: root.deleted_at ? null : root.content,
@@ -364,7 +377,7 @@ router.post('/conversations/:id/read', authenticate, async (req, res) => {
     }
 
     await query(
-      'UPDATE messages SET is_read = true WHERE conversation_id = $1 AND sender_id != $2',
+      'UPDATE messages SET is_read = true WHERE conversation_id = $1 AND sender_id != $2 AND is_read IS NOT TRUE',
       [req.params.id, req.user.id]
     );
 

@@ -1,12 +1,12 @@
 import { listingAvailabilitySql } from '../utils/listingAvailability.js';
-import { townPreviewSql, canPreviewTownPost, townListingPreview, townRequestPreview } from '../services/townPreview.js';
+import { townPreviewSql, townListingPreview, townRequestPreview } from '../services/townPreview.js';
 import { listingAccessSql, requestAccessSql } from '../utils/sharingPolicy.js';
 import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/constants.js';
 import { Router } from 'express';
 import { query } from '../utils/db.js';
 import { authenticate, ENABLE_PAID_TIERS } from '../middleware/auth.js';
 import { rankFeed } from '../utils/feedRanking.js';
-import { canViewListing, canViewRequest } from '../services/listingAccess.js';
+import { feedRankingSignals, recordFeedEvents } from '../services/feedEvents.js';
 import { requestActiveSql } from '../utils/requestState.js';
 import { WINDOW_PAGES, loadFeedWindow, saveFeedWindow, boundFeedQuery } from '../services/feedWindows.js';
 import { endorsementSummaries } from '../services/endorsements.js';
@@ -14,24 +14,33 @@ import { attachFeedCommentCounts } from '../services/feedCommentCounts.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// Resolve each author's primary key once. The bounded lateral join prevents
+// a poor selectivity estimate from triggering a full users scan for every post.
+const feedAuthor = owner => `JOIN LATERAL (
+    SELECT id, first_name, last_name, display_name, profile_photo_url, lender_rating,
+           lender_rating_count, is_verified, total_transactions, city, state, status
+    FROM users WHERE id = ${owner} LIMIT 1
+  ) u ON TRUE`;
+
+// Reject distant Town-only posts before evaluating the full audience policy.
+// Multi-audience, friendship, neighborhood and circle posts may cross towns.
+// Every retained candidate still goes through the original policy checks.
+const feedAccess = (alias, owner, viewer, fullAccess) => `CASE
+    WHEN ${alias}.visibility::text = 'town'
+      AND (LOWER(TRIM(u.city)), LOWER(TRIM(u.state))) <>
+        (SELECT LOWER(TRIM(v.city)), LOWER(TRIM(v.state)) FROM users v WHERE v.id = ${viewer})
+      THEN false
+    ELSE (${fullAccess} OR ${townPreviewSql(alias, owner, viewer, { listing: alias === 'l' })})
+  END`;
+
 const router = Router();
 router.post('/events', authenticate, async (req, res) => {
-  const events = req.body.events;
-  if (!Array.isArray(events) || events.length > 30 || events.some(e => !e || !UUID.test(e.id) || !['listing', 'request'].includes(e.type) || !['seen', 'click'].includes(e.event))) {
+  const events = req.body?.events;
+  if (!Array.isArray(events) || events.length > 30 || events.some(e => !e || typeof e.id !== 'string' || !UUID.test(e.id) || !['listing', 'request'].includes(e.type) || !['seen', 'click'].includes(e.event))) {
     return res.status(400).json({ error: 'Invalid feed events' });
   }
   try {
-    for (const event of events) {
-      let allowed = event.type === 'listing' ? await canViewListing(event.id, req.user.id, { discovery: true }) : await canViewRequest(event.id, req.user.id);
-      if (!allowed) allowed = await canPreviewTownPost(event.id, req.user.id, event.type);
-      if (!allowed) continue;
-      const owner = await query(event.type === 'listing' ? 'SELECT owner_id AS id FROM listings WHERE id=$1' : 'SELECT user_id AS id FROM item_requests WHERE id=$1', [event.id]);
-      const countClick = event.event === 'click' && owner.rows[0]?.id !== req.user.id;
-      await query(`INSERT INTO feed_events(user_id,item_type,item_id,seen_at,clicked_at)
-        VALUES($1,$2,$3,NOW(),CASE WHEN $4 THEN NOW() ELSE NULL END)
-        ON CONFLICT(user_id,item_type,item_id) DO UPDATE SET seen_at=NOW(),
-        clicked_at=CASE WHEN $4 THEN NOW() ELSE feed_events.clicked_at END`, [req.user.id,event.type,event.id,countClick]);
-    }
+    await recordFeedEvents(req.user.id, events);
     res.json({ ok: true });
   } catch { res.status(500).json({ error: 'Could not record feed events' }); }
 });
@@ -113,10 +122,10 @@ router.get('/', authenticate, async (req, res) => {
           cat.icon as category_icon,
           (SELECT url FROM listing_photos WHERE listing_id = l.id ORDER BY sort_order LIMIT 1) as photo_url`}
         FROM listings l
-        JOIN users u ON l.owner_id = u.id
+        ${feedAuthor('l.owner_id')}
         LEFT JOIN categories cat ON l.category_id = cat.id
         WHERE l.status = 'active'
-          ${!ENABLE_PAYMENTS ? 'AND l.is_free = true AND COALESCE(l.price_per_day, 0) = 0 AND COALESCE(l.deposit_amount, 0) = 0' : ''}
+          ${!ENABLE_PAYMENTS ? 'AND l.is_free = true AND (l.price_per_day IS NULL OR l.price_per_day = 0) AND (l.deposit_amount IS NULL OR l.deposit_amount = 0)' : ''}
           AND l.is_available = true
           AND NOT EXISTS (SELECT 1 FROM borrow_transactions active_exchange
             WHERE active_exchange.listing_id = l.id
@@ -144,9 +153,9 @@ router.get('/', authenticate, async (req, res) => {
         listingParams.push(categoryId);
       }
 
-      const fullAccess = listingAccessSql('l', '$' + (listingParams.length + 1), { discovery: true });
+      const fullAccess = listingAccessSql('l', '$' + (listingParams.length + 1), { discovery: true, joinedOwner: 'u' });
       if (!summary) listingQuery = listingQuery.replace('SELECT', `SELECT ${fullAccess} AS full_access,`);
-      listingQuery += ' AND (' + fullAccess + ' OR ' + townPreviewSql('l', 'owner_id', '$' + (listingParams.length + 1), { listing: true }) + ')';
+      listingQuery += ' AND ' + feedAccess('l', 'owner_id', '$' + (listingParams.length + 1), fullAccess);
       listingParams.push(req.user.id);
       listingQuery += ` AND l.owner_id != $${listingParams.length}`;
       if (visibilityFilters.length) {
@@ -191,16 +200,16 @@ router.get('/', authenticate, async (req, res) => {
           u.profile_photo_url,
           u.is_verified`}
         FROM item_requests r
-        JOIN users u ON r.user_id = u.id
+        ${feedAuthor('r.user_id')}
         WHERE r.status = 'open'
           AND r.user_id != $1
           AND ${requestActiveSql('r')}`;
 
       const requestParams = [req.user.id];
 
-      const fullAccess = requestAccessSql('r', '$1');
+      const fullAccess = requestAccessSql('r', '$1', { joinedOwner: 'u' });
       if (!summary) requestQuery = requestQuery.replace('SELECT', `SELECT ${fullAccess} AS full_access,`);
-      requestQuery += ' AND (' + fullAccess + ' OR ' + townPreviewSql('r', 'user_id', '$1') + ')';
+      requestQuery += ' AND ' + feedAccess('r', 'user_id', '$1', fullAccess);
       if (visibilityFilters.length) {
         requestQuery += " AND string_to_array(r.visibility::text, ',') && $" + (requestParams.length + 1) + '::text[]';
         requestParams.push(visibilityFilters);
@@ -317,16 +326,7 @@ router.get('/', authenticate, async (req, res) => {
       const batch = chronological.slice(0, windowSize);
       const ribbon = sections ? requests.slice(0, windowSize) : [];
       const rankingCandidates = [...batch, ...ribbon];
-      const listingIds = rankingCandidates.filter(item => item.type === 'listing').map(item => item.id);
-      const requestIds = rankingCandidates.filter(item => item.type === 'request').map(item => item.id);
-      const events = rankingCandidates.length ? await query(`SELECT item_type, item_id,
-        MAX(seen_at) FILTER(WHERE user_id=$1) AS last_seen_at,
-        COUNT(*) FILTER(WHERE user_id != $1 AND clicked_at > NOW()-INTERVAL '14 days') AS clicks
-        FROM feed_events WHERE (item_type='listing' AND item_id=ANY($2::uuid[])
-          OR item_type='request' AND item_id=ANY($3::uuid[]))
-        AND (seen_at>NOW()-INTERVAL '30 days' OR clicked_at>NOW()-INTERVAL '14 days')
-        GROUP BY item_type,item_id`, [req.user.id,listingIds,requestIds]) : { rows: [] };
-      const signals = new Map(events.rows.map(e => [e.item_type + ':' + e.item_id, e]));
+      const signals = await feedRankingSignals(req.user.id, rankingCandidates);
       const rank = items => rankFeed(items, signals, new Date(window.snapshot_at).getTime(), token || 'default')
         .map(item => item.type + ':' + item.id);
       const last = batch.at(-1);
