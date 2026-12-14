@@ -36,6 +36,8 @@ beforeEach(() => {
   Crypto.randomUUID.mockImplementation(() => `session-${++session}`);
   AppState.addEventListener.mockReturnValue({ remove: jest.fn() });
   AppState.currentState = 'active';
+  api.getCommunities.mockResolvedValue([]);
+  api.getFriends.mockResolvedValue([]);
   api.getFeed.mockResolvedValue({ items: [], hasMore: false });
   api.getSavedListings.mockResolvedValue([]);
   api.saveListing.mockResolvedValue({ saved: true });
@@ -422,6 +424,60 @@ describe('FeedScreen', () => {
     fireEvent.press(screen.getByLabelText('Post in Wanted'));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest');
     expect(api.createListing).not.toHaveBeenCalled();
+  });
+
+  it('offers one neighborhood link to a person without connections and loads posts after joining', async () => {
+    const focused = jest.spyOn(require('@react-navigation/native'), 'useIsFocused').mockReturnValue(true);
+    try {
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const link = await screen.findByRole('button', { name: 'Find a neighborhood' });
+      expect(api.getCommunities).toHaveBeenCalledWith({ member: true });
+      expect(screen.getByText('Join a neighborhood to see posts shared only with members.')).toBeTruthy();
+      fireEvent.press(link);
+      expect(mockNavigation.navigate).toHaveBeenCalledWith('JoinCommunity');
+      expect(api.joinCommunity).not.toHaveBeenCalled();
+      focused.mockReturnValue(false);
+      screen.rerender(<Screen navigation={mockNavigation} />);
+      api.getCommunities.mockResolvedValue([{ id: 'new-group', isMember: true }]);
+      api.getFeed.mockResolvedValue({ items: [{ id: 'ladder', title: 'Step ladder', type: 'listing', user: { id: 'sam' } }], hasMore: false });
+      focused.mockReturnValue(true);
+      screen.rerender(<Screen navigation={mockNavigation} />);
+      expect(await screen.findByText('Step ladder')).toBeTruthy();
+      expect(api.getFeed).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText('Find a neighborhood')).toBeNull();
+    } finally {
+      focused.mockRestore();
+    }
+  });
+
+  it.each(['joined', 'friends', 'unknown membership', 'unknown friends'])(
+    'keeps standard empty Home actions for %s', async (state) => {
+      if (state === 'joined') api.getCommunities.mockResolvedValue([{ id: 'hood' }]);
+      if (state === 'friends') api.getFriends.mockResolvedValue([{ id: 'sam' }]);
+      if (state === 'unknown membership') api.getCommunities.mockRejectedValue(new Error('Offline'));
+      if (state === 'unknown friends') api.getFriends.mockRejectedValue(new Error('Offline'));
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      await screen.findByText('What would you like to do?');
+      await waitFor(() => expect(api.getCommunities).toHaveBeenCalledWith({ member: true }));
+      if (state === 'joined') expect(api.getFriends).not.toHaveBeenCalled();
+      expect(screen.queryByText('Find a neighborhood')).toBeNull();
+      expect(screen.getByText('You choose who sees each post.')).toBeTruthy();
+      expect(screen.getByLabelText('Post in Wanted')).toBeTruthy();
+    }
+  );
+
+  it('skips connection checks for populated and filtered feeds', async () => {
+    api.getFeed.mockResolvedValueOnce({ items: [{ id: 'item', type: 'listing', title: 'Ladder', user: { firstName: 'Robin' } }], hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Ladder');
+    fireEvent.press(screen.getByText('For sale'));
+    await screen.findByText('No matching items yet');
+    expect(api.getCommunities).not.toHaveBeenCalled();
+    expect(api.getFriends).not.toHaveBeenCalled();
+    expect(screen.queryByText('Find a neighborhood')).toBeNull();
   });
 
   it('search bar renders', async () => {

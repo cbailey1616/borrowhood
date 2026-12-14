@@ -43,7 +43,7 @@ export default function BorrowRequestScreen({ route, navigation }) {
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardVisible(false));
     return () => { show.remove(); hide.remove(); };
   }, []);
-  const { user, isGracePeriodActive } = useAuth();
+  const { user, isGracePeriodActive, requestPushPermission } = useAuth();
   const { showError } = useError();
   const isGiveaway = isTransferListing(listing);
   useEffect(() => { navigation.setOptions({ title: isSaleListing(listing) ? 'Request to buy' : isGiveaway ? 'Request this item' : 'Request to borrow' }); }, [listing.listingType, listing.directFee, navigation]);
@@ -183,6 +183,7 @@ export default function BorrowRequestScreen({ route, navigation }) {
       if (!isCurrent()) return;
       haptics.success();
       navigation.replace('TransactionDetail', { id: result.id });
+      requestPushPermission?.('borrow_updates');
     } catch (error) {
       if (!isCurrent()) return;
       haptics.error();

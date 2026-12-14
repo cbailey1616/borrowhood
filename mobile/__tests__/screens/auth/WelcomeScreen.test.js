@@ -95,14 +95,30 @@ describe('WelcomeScreen', () => {
   it('offers account creation, returning sign-in and social sign-in on first launch', async () => {
     const WelcomeScreen = require('../../../src/screens/auth/WelcomeScreen').default;
     const screen = render(<WelcomeScreen navigation={mockNavigation} />);
-    expect(screen.getByRole('header', { name: 'Borrow from people nearby.' })).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Borrow from neighbors.' })).toBeTruthy();
     expect(screen.queryByTestId('Welcome.input.email')).toBeNull();
     expect(await screen.findByTestId('Auth.apple')).toBeTruthy();
     expect(screen.getByTestId('Auth.google')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Create an account' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Sign up with email' }));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Register');
     fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Login');
+  });
+
+  it('explains sharing, verified profiles and loan records before registration without starting setup', async () => {
+    const WelcomeScreen = require('../../../src/screens/auth/WelcomeScreen').default;
+    const screen = render(<WelcomeScreen navigation={mockNavigation} />);
+    await screen.findByTestId('Auth.apple');
+    const link = screen.getByRole('button', {name: 'Sharing and ID checks'});
+    fireEvent.press(link);
+    expect(await screen.findByText(/To keep an item private, choose Only me/)).toBeTruthy();
+    expect(screen.getByText(/Stripe verified their identity/)).toBeTruthy();
+    expect(screen.getByText(/You approve requests for your items/)).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Close guide'));
+    expect(screen.queryByText(/Stripe verified their identity/)).toBeNull();
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(mockGoogle).not.toHaveBeenCalled();
+    expect(mockApple).not.toHaveBeenCalled();
   });
 
   it('renders sign-in form', () => {

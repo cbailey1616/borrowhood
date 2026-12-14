@@ -69,6 +69,36 @@ describe('RegisterScreen', () => {
     expect(mockNavigation.navigate.mock.calls.at(-1)[1]).not.toHaveProperty('password');
   });
 
+  it('enables password managers and hides both fields when submitting a single challenge', async () => {
+    const RegisterScreen = require('../../../src/screens/auth/RegisterScreen').default;
+    const screen = render(<RegisterScreen navigation={mockNavigation} />);
+    let finish;
+    mockRegister.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.changeText(screen.getByLabelText('First name'), ' Jane ');
+    fireEvent.changeText(screen.getByLabelText('Last name'), ' Doe ');
+    fireEvent.changeText(screen.getByLabelText('Email address'), ' jane@test.com  ');
+    const fields = ['Password', 'Confirm password'];
+    for (const field of fields) {
+      const input = screen.getByLabelText(field);
+      expect(input.props.autoComplete).toBe('new-password');
+      expect(input.props.secureTextEntry).toBe(true);
+      fireEvent.changeText(input, '  Strong password  ');
+    }
+    fireEvent.press(screen.getByLabelText('Show both passwords'));
+    fields.forEach(field => expect(screen.getByLabelText(field).props.secureTextEntry).toBe(false));
+    const submit = screen.getByTestId('Register.button.createAccount');
+    fireEvent.press(submit);
+    fireEvent.press(submit);
+    expect(mockRegister).toHaveBeenCalledTimes(1);
+    expect(mockRegister).toHaveBeenCalledWith(expect.objectContaining({
+      firstName: 'Jane', lastName: 'Doe', email: 'jane@test.com', password: '  Strong password  ',
+    }));
+    fields.forEach(field => expect(screen.getByLabelText(field).props.secureTextEntry).toBe(true));
+    expect(screen.getByLabelText('Email address').props.editable).toBe(false);
+    await act(async () => finish({ challengeId: 'code' }));
+    expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
   it('only opens the optional phone field on request and submits it', async () => {
     const RegisterScreen = require('../../../src/screens/auth/RegisterScreen').default;
     const screen = render(<RegisterScreen navigation={mockNavigation} />);

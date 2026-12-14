@@ -13,6 +13,7 @@ import { Ionicons } from '../components/Icon';
 import HapticPressable from '../components/HapticPressable';
 import ActionButton from '../components/ActionButton';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { haptics } from '../utils/haptics';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
@@ -44,7 +45,9 @@ export default function NotificationSettingsScreen() {
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const savingRef = useRef(false);
-  const [notifsDenied, setNotifsDenied] = useState(false);
+  const { requestPushPermission } = useAuth();
+  const [permission, setPermission] = useState(null);
+  const canAsk = permission === 'undetermined' && !!requestPushPermission;
 
   useEffect(() => {
     fetchPreferences();
@@ -57,9 +60,15 @@ export default function NotificationSettingsScreen() {
 
   const checkNotifPermission = async () => {
     try {
-      const { status } = await Notifications.getPermissionsAsync();
-      setNotifsDenied(status !== 'granted');
+      const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+      setPermission(status === 'undetermined' && canAskAgain === false ? 'denied' : status);
     } catch { /* Retain the last confirmed permission state while offline. */ }
+  };
+
+  const enableDeviceNotifications = async () => {
+    if (!canAsk) return Linking.openSettings();
+    await requestPushPermission('settings');
+    await checkNotifPermission();
   };
 
   const fetchPreferences = async () => {
@@ -86,6 +95,7 @@ export default function NotificationSettingsScreen() {
       setIsSaving(true);
       await api.updateNotificationPreferences(patch);
       haptics.selection();
+      if (patch.push_enabled && canAsk) enableDeviceNotifications();
     } catch (error) {
       // Revert on error
       setPreferences(preferences);
@@ -124,16 +134,18 @@ export default function NotificationSettingsScreen() {
       {loadError ? <View style={{ gap: SPACING.md }}><Text maxFontSizeMultiplier={1.4} accessibilityRole="alert" style={styles.settingLabel}>Couldn’t load settings.</Text>
         <ActionButton label="Try again" icon="refresh-outline" onPress={fetchPreferences} />
       </View> : null}
-      {notifsDenied && (
+      {permission && permission !== 'granted' && preferences.push_enabled !== false && !loadError && (
         <View style={styles.section}>
           <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-            style={styles.notifBanner}
-            onPress={() => Linking.openSettings()}
+            style={[styles.notifBanner, canAsk && styles.optIn]}
+            accessibilityRole="button"
+            disabled={isSaving}
+            onPress={enableDeviceNotifications}
             haptic={null}
           >
-            <Ionicons name="notifications-off-outline" size={18} color={COLORS.warning} />
+            <Ionicons name={canAsk ? 'notifications-outline' : 'notifications-off-outline'} size={18} color={canAsk ? COLORS.primary : COLORS.warning} />
             <Text style={styles.notifBannerText}>
-              Notifications are off — tap to enable in Settings
+              {canAsk ? 'Enable notifications on this device' : 'Enable notifications in device settings'}
             </Text>
             <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
           </HapticPressable>
@@ -265,6 +277,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     gap: SPACING.sm,
   },
+  optIn: { backgroundColor: COLORS.primaryMuted, borderColor: COLORS.primaryMuted },
   notifBannerText: {
     ...TYPOGRAPHY.footnote,
     color: COLORS.text,

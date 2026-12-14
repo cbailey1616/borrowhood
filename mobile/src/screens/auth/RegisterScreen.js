@@ -1,6 +1,6 @@
 import TextInput from '../../components/AppTextInput';
 import useNavigationTask from '../../hooks/useNavigationTask';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -34,20 +34,30 @@ export default function RegisterScreen({ navigation }) {
   const [showPhone, setShowPhone] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [focusedField, setFocusedField] = useState(null);
+  const submitting = useRef(false);
+  const fieldProps = name => ({
+    editable: !isLoading,
+    onFocus: () => setFocusedField(name),
+    onBlur: () => setFocusedField(current => current === name ? null : current),
+  });
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
   const handleRegister = async () => {
-    const isCurrent = startNavigationTask();
-    const { firstName, lastName, email, phone, password, confirmPassword } = formData;
+    if (submitting.current) return;
+    const { password, confirmPassword } = formData;
+    const firstName = formData.firstName.trim();
+    const lastName = formData.lastName.trim();
+    const email = formData.email.trim();
 
     if (!firstName || !lastName || !email || !password) {
       showError({
         type: 'validation',
-        title: 'Missing Information',
-        message: 'Please fill in your name, email, and password to create an account.',
+        title: 'Complete your details',
+        message: 'Enter your first and last name, email address and password.',
       });
       return;
     }
@@ -55,8 +65,8 @@ export default function RegisterScreen({ navigation }) {
     if (password.length < 8) {
       showError({
         type: 'validation',
-        title: 'Password Too Short',
-        message: 'Your password needs to be at least 8 characters for security.',
+        title: 'Choose a longer password',
+        message: 'Use at least 8 characters.',
       });
       return;
     }
@@ -64,22 +74,27 @@ export default function RegisterScreen({ navigation }) {
     if (password !== confirmPassword) {
       showError({
         type: 'validation',
-        title: 'Passwords Don\'t Match',
-        message: 'Please make sure your passwords match.',
+        title: 'Passwords don’t match',
+        message: 'Enter the same password in both fields.',
       });
       return;
     }
 
+    const isCurrent = startNavigationTask();
+    submitting.current = true;
+    setShowPassword(false);
     setIsLoading(true);
     try {
-      const challenge = await register({ firstName, lastName, email, phone: phone || undefined, password, referralCode: formData.referralCode || undefined });
+      const challenge = await register({ firstName, lastName, email, phone: formData.phone.trim() || undefined, password, referralCode: formData.referralCode.trim() || undefined });
       if (!isCurrent()) return;
       navigation.navigate('VerifySignupEmail', challenge);
     } catch (error) {
+      if (!isCurrent()) return;
       showError({
         message: error.message || 'Couldn\'t create your account right now. Please check your connection and try again.',
       });
     } finally {
+      submitting.current = false;
       setIsLoading(false);
     }
   };
@@ -104,14 +119,15 @@ export default function RegisterScreen({ navigation }) {
           </HapticPressable>
 
           <Text style={styles.title} accessibilityRole="header">Create account</Text>
-          <Text style={styles.subtitle}>We’ll send a code to confirm your email.</Text>
+          <Text style={styles.subtitle}>We’ll email you a six-digit code to confirm your address.</Text>
 
           <View style={styles.form}>
             <View style={styles.row}>
               <View style={[styles.inputContainer, styles.nameField]}>
                 <Text style={styles.label}>First name</Text>
                 <TextInput
-                  style={styles.input}
+                  {...fieldProps('firstName')}
+                  style={[styles.input, focusedField === 'firstName' && styles.focusedInput]}
                   value={formData.firstName}
                   onChangeText={(v) => updateField('firstName', v)}
                   autoComplete="given-name"
@@ -124,7 +140,8 @@ export default function RegisterScreen({ navigation }) {
               <View style={[styles.inputContainer, styles.nameField]}>
                 <Text style={styles.label}>Last name</Text>
                 <TextInput
-                  style={styles.input}
+                  {...fieldProps('lastName')}
+                  style={[styles.input, focusedField === 'lastName' && styles.focusedInput]}
                   value={formData.lastName}
                   onChangeText={(v) => updateField('lastName', v)}
                   autoComplete="family-name"
@@ -138,7 +155,8 @@ export default function RegisterScreen({ navigation }) {
             <View style={styles.inputContainer}>
               <Text style={styles.label}>Email</Text>
               <TextInput
-                style={styles.input}
+                {...fieldProps('email')}
+                style={[styles.input, focusedField === 'email' && styles.focusedInput]}
                 value={formData.email}
                 onChangeText={(v) => updateField('email', v)}
                 placeholder="you@example.com"
@@ -153,8 +171,9 @@ export default function RegisterScreen({ navigation }) {
             </View>
             <View style={styles.inputContainer}>
               <Text style={styles.label}>Password</Text>
-              <View style={styles.passwordContainer}>
+              <View style={[styles.passwordContainer, focusedField === 'password' && styles.focusedInput]}>
                 <TextInput
+                  {...fieldProps('password')}
                   style={styles.passwordInput}
                   value={formData.password}
                   onChangeText={(v) => updateField('password', v)}
@@ -163,13 +182,15 @@ export default function RegisterScreen({ navigation }) {
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  autoComplete="off"
-                  textContentType="none"
+                  autoComplete="new-password"
+                  textContentType="newPassword"
                   testID="Register.input.password"
                   accessibilityLabel="Password"
                 />
                 <HapticPressable
-                  onPress={() => setShowPassword(!showPassword)}
+                  onPress={() => setShowPassword(value => !value)}
+                  accessibilityLabel={showPassword ? 'Hide both passwords' : 'Show both passwords'}
+                  disabled={isLoading}
                   style={styles.eyeButton}
                   haptic="selection"
                 >
@@ -182,7 +203,8 @@ export default function RegisterScreen({ navigation }) {
             <View style={styles.inputContainer}>
               <Text style={styles.label}>Confirm password</Text>
               <TextInput
-                style={styles.input}
+                {...fieldProps('confirmPassword')}
+                style={[styles.input, focusedField === 'confirmPassword' && styles.focusedInput]}
                 value={formData.confirmPassword}
                 onChangeText={(v) => updateField('confirmPassword', v)}
                 placeholder="Re-enter your password"
@@ -190,8 +212,8 @@ export default function RegisterScreen({ navigation }) {
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
                 autoCorrect={false}
-                autoComplete="off"
-                textContentType="none"
+                autoComplete="new-password"
+                textContentType="newPassword"
                 testID="Register.input.confirmPassword"
                 accessibilityLabel="Confirm password"
               />
@@ -200,7 +222,8 @@ export default function RegisterScreen({ navigation }) {
               <View style={styles.inputContainer}>
                 <Text style={styles.label}>Phone (optional)</Text>
                 <TextInput
-                  style={styles.input}
+                  {...fieldProps('phone')}
+                  style={[styles.input, focusedField === 'phone' && styles.focusedInput]}
                   value={formData.phone}
                   onChangeText={(v) => updateField('phone', v)}
                   placeholder="(555) 123-4567"
@@ -212,7 +235,7 @@ export default function RegisterScreen({ navigation }) {
                 />
               </View>
             ) : (
-              <HapticPressable style={styles.addPhone} onPress={() => setShowPhone(true)}>
+              <HapticPressable disabled={isLoading} style={styles.addPhone} onPress={() => setShowPhone(true)}>
                 <Ionicons name="add" size={18} color={COLORS.primary} />
                 <Text style={styles.phoneText}>Add a phone number (optional)</Text>
               </HapticPressable>
@@ -221,7 +244,8 @@ export default function RegisterScreen({ navigation }) {
               <View style={styles.inputContainer}>
                 <Text style={styles.label}>Referral code (optional)</Text>
                 <TextInput
-                  style={styles.input}
+                  {...fieldProps('referralCode')}
+                  style={[styles.input, focusedField === 'referralCode' && styles.focusedInput]}
                   value={formData.referralCode}
                   onChangeText={(v) => updateField('referralCode', v)}
                   placeholder="BH-XXXXXXXX"
@@ -236,22 +260,23 @@ export default function RegisterScreen({ navigation }) {
               onPress={handleRegister}
               disabled={isLoading}
               testID="Register.button.createAccount"
+              accessibilityState={{ busy: isLoading, disabled: isLoading }}
               accessibilityLabel="Create account"
               accessibilityRole="button"
             >
               {isLoading ? (
-                <ActivityIndicator color={COLORS.background} />
+                <ActivityIndicator color={COLORS.surface} />
               ) : (
                 <Text maxFontSizeMultiplier={1.4} style={styles.registerButtonText}>Create Account</Text>
               )}
             </HapticPressable>
             <Text style={styles.terms}>
               By creating an account, you agree to our{' '}
-              <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>
+              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>
                 Terms of Service
               </Text>
               {' '}and{' '}
-              <Text maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>
+              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>
                 Privacy Policy
               </Text>
             </Text>
@@ -307,9 +332,10 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   label: {
-    ...TYPOGRAPHY.buttonCaption,
-    color: COLORS.textSecondary,
+    ...TYPOGRAPHY.buttonSmall,
+    color: COLORS.text,
   },
+  focusedInput: { borderColor: COLORS.primary, backgroundColor: COLORS.surface },
   input: {
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACING.lg,
@@ -353,7 +379,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   registerButtonText: {
-    color: COLORS.background,
+    color: COLORS.surface,
     ...TYPOGRAPHY.headline,
   },
   terms: {

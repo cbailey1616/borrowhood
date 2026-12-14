@@ -85,6 +85,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const [notifsDenied, setNotifsDenied] = useState(false);
   const [unseenActivityUnread, setUnseenActivityUnread] = useState(0);
   const requestVersion = useRef(0);
+  const foreground = useRef(false);
+  const inboxRequest = useRef(null);
   const pageCount = useRef(1);
   const unreadFilter = useRef(false);
   const knownTransactions = useRef([]);
@@ -96,6 +98,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
 
   useEffect(() => {
     requestVersion.current += 1;
+    inboxRequest.current = null;
     tabChosen.current = !!route?.params?.tab;
     setActiveTab(route?.params?.tab === 'messages' ? 0 : 1);
     knownTransactions.current = [];
@@ -130,16 +133,25 @@ export default function InboxScreen({ navigation, route, onRead }) {
     } catch (_) {}
   }, []);
 
-  const fetchData = useCallback(async ({ more = false } = {}) => {
+  const fetchData = useCallback(async ({ more = false, poll = false } = {}) => {
+    if (!foreground.current || accountId.current !== user?.id) return;
+    // A slow refresh already covers the next tick. Coalesce explicit changes
+    // behind it, keeping only the latest filter, page or foreground refresh.
+    if (poll && (inboxRequest.current || readingRef.current)) return;
     const version = ++requestVersion.current;
+    if (inboxRequest.current) await inboxRequest.current;
+    if (version !== requestVersion.current || accountId.current !== user?.id) return;
     const pages = pageCount.current + (more ? 1 : 0);
-    const [activityResult, conversationResult, exchangeResult] = await Promise.allSettled([
+    const request = Promise.allSettled([
       Promise.all(Array.from({ length: pages }, (_, index) => api.getNotifications({
         page: index + 1, limit: PAGE_SIZE, ...(unreadFilter.current ? { unreadOnly: 'true' } : {}),
       }))),
       api.getConversations(),
       api.getTransactions(),
     ]);
+    inboxRequest.current = request;
+    const [activityResult, conversationResult, exchangeResult] = await request;
+    if (inboxRequest.current === request) inboxRequest.current = null;
     if (version !== requestVersion.current || accountId.current !== user?.id) return;
 
     if (exchangeResult.status === 'fulfilled') {
@@ -183,16 +195,33 @@ export default function InboxScreen({ navigation, route, onRead }) {
 
   useFocusEffect(
     useCallback(() => {
-      const task = runWhenIdle(() => {
-        fetchData();
-        checkNotifPermission();
-        onRead?.();
-      });
+      let task;
+      let timer;
+      const pause = () => {
+        foreground.current = false;
+        requestVersion.current += 1;
+        task?.cancel();
+        clearInterval(timer);
+      };
+      const resume = (initial = false) => {
+        if (foreground.current) return;
+        foreground.current = true;
+        const refresh = () => {
+          if (!foreground.current) return;
+          fetchData();
+          checkNotifPermission();
+          if (initial) onRead?.();
+        };
+        if (initial) task = runWhenIdle(refresh);
+        else refresh();
+        timer = setInterval(() => fetchData({ poll: true }), 10000);
+      };
+      if (AppState.currentState == null || AppState.currentState === 'active') resume(true);
       const appState = AppState.addEventListener('change', state => {
-        if (state === 'active') checkNotifPermission();
+        if (state === 'active') resume();
+        else if (foreground.current) pause();
       });
-      const timer = setInterval(fetchData, 10000);
-      return () => { task.cancel(); appState.remove(); clearInterval(timer); requestVersion.current += 1; };
+      return () => { pause(); appState.remove(); };
     }, [fetchData, checkNotifPermission, onRead])
   );
 

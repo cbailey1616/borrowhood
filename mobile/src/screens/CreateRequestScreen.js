@@ -37,7 +37,7 @@ const EXPIRATION_OPTIONS = [
 
 export default function CreateRequestScreen({ navigation, route }) {
   const startNavigationTask = useNavigationTask(navigation);
-  const { user } = useAuth();
+  const { user, requestPushPermission } = useAuth();
   const titleRef = useRef(null);
   const { showError, showToast } = useError();
   const requestSource = route?.params?.projectItemId ? `project.${route.params.projectItemId}` : route?.params?.initialTitle ? `idea.${route.params.initialTitle}` : 'new';
@@ -137,7 +137,10 @@ export default function CreateRequestScreen({ navigation, route }) {
       await draft.clear().catch(() => showToast('Wanted post published. The local draft could not be cleared.', 'info'));
       haptics.success();
       showToast('Wanted post published.', 'success');
-      if (isCurrent()) navigation.goBack();
+      if (isCurrent()) {
+        navigation.goBack();
+        requestPushPermission?.('post_replies');
+      }
     } catch (error) {
       showError({
         message: error.message || 'Couldn\'t publish your wanted post right now. Please check your connection and try again.',

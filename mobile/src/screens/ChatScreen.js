@@ -23,6 +23,7 @@ import {
   Image,
   Keyboard,
   ActivityIndicator,
+  AppState,
   Modal,
   Pressable,
   useWindowDimensions,
@@ -78,7 +79,7 @@ function ChatConversation({ route, navigation }) {
   const focusReply = useRef(false);
   const conversationOffset = useRef(null);
   const restoreOffset = useRef(null);
-  const { user } = useAuth();
+  const { user, requestPushPermission } = useAuth();
   const [conversation, setConversation] = useState(null);
   const otherUser = conversation?.otherUser || recipient || passedListing?.owner;
   const profileId = recipientId || otherUser?.id;
@@ -95,7 +96,10 @@ function ChatConversation({ route, navigation }) {
   const pageRef = useRef(1);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [safeThreads, setSafeThreads] = useState(null);
-  const scope = `${conversationId || ''}:${activeThreadId || ''}`;
+  const scope = `${user?.id || ''}:${conversationId || ''}:${activeThreadId || ''}`;
+  const foreground = useRef(false);
+  const fetchGeneration = useRef(0);
+  const messageRequest = useRef(null);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const visibleMessages = safeThreads && activeThreadId ? threadMessages : messages.filter(message => !safeThreads || !message.parentId);
@@ -157,15 +161,25 @@ function ChatConversation({ route, navigation }) {
         setIsLoading(false);
         return;
       }
-      if (activeThreadId) setThreadLoading(true);
-      fetchMessages();
-      // Poll for new messages every 5 seconds
-      const interval = setInterval(() => {
-        if (conversationId) {
-          fetchMessages();
-        }
-      }, 5000);
-      return () => clearInterval(interval);
+      let timer;
+      const pause = () => {
+        foreground.current = false;
+        fetchGeneration.current += 1;
+        clearInterval(timer);
+      };
+      const resume = () => {
+        if (foreground.current) return;
+        foreground.current = true;
+        if (activeThreadId) setThreadLoading(true);
+        fetchMessages();
+        timer = setInterval(() => fetchMessages(1, true), 5000);
+      };
+      if (AppState.currentState == null || AppState.currentState === 'active') resume();
+      const subscription = AppState.addEventListener('change', state => {
+        if (state === 'active') resume();
+        else if (foreground.current) pause();
+      });
+      return () => { pause(); subscription.remove(); };
     } else {
       // New conversation - set up initial state
       setIsLoading(false);
@@ -184,7 +198,7 @@ function ChatConversation({ route, navigation }) {
         return () => { current = false; };
       }
     }
-  }, [conversationId, recipientId, isFocused, safeThreads, activeThreadId]);
+  }, [conversationId, recipientId, user?.id, isFocused, safeThreads, activeThreadId]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -208,13 +222,25 @@ function ChatConversation({ route, navigation }) {
     if (profileId) navigation.navigate('UserProfile', { id: profileId });
   };
 
-  const fetchMessages = async (page = 1) => {
-    const requestScope = scope;
+  const fetchMessages = async (page = 1, poll = false) => {
+    const generation = fetchGeneration.current;
+    const isCurrent = () => foreground.current && currentScope.current === scope && fetchGeneration.current === generation;
+    if (!isCurrent()) return;
+    const previous = messageRequest.current;
+    if (previous?.scope === scope) {
+      // Never queue timer ticks. A page request or a return to the app still needs a fresh response.
+      if (poll || (previous.generation === generation && previous.page === page)) return;
+      await previous.promise.catch(() => {});
+      if (!isCurrent() || messageRequest.current?.scope === scope) return;
+    }
+    const request = { scope, generation, page };
     try {
-      const data = safeThreads
-        ? await api.getConversation(conversationId, { threaded: true, ...(activeThreadId ? { threadId: activeThreadId } : {}), page })
-        : await api.getConversation(conversationId);
-      if (currentScope.current !== requestScope) return;
+      request.promise = safeThreads
+        ? api.getConversation(conversationId, { threaded: true, ...(activeThreadId ? { threadId: activeThreadId } : {}), page })
+        : api.getConversation(conversationId);
+      messageRequest.current = request;
+      const data = await request.promise;
+      if (!isCurrent()) return;
       setConversation(data.conversation);
       if (page === 1 && !nearBottom.current && (data.messages || []).some(message => !knownMessageIds.current.has(message.id))) setShowNewMessages(true);
       if (safeThreads && activeThreadId) {
@@ -232,9 +258,10 @@ function ChatConversation({ route, navigation }) {
       if (page === 1 && pageRef.current === 1 || page > 1) { setHasEarlier(data.hasMore === true); pageRef.current = page; setThreadPage(page); }
       setRefreshFailed(false);
     } catch (error) {
-      if (currentScope.current === requestScope) setRefreshFailed(true);
+      if (isCurrent()) setRefreshFailed(true);
     } finally {
-      if (currentScope.current === requestScope) { setIsLoading(false); setThreadLoading(false); }
+      if (messageRequest.current === request) messageRequest.current = null;
+      if (isCurrent()) { setIsLoading(false); setThreadLoading(false); }
     }
   };
 
@@ -298,6 +325,7 @@ function ChatConversation({ route, navigation }) {
       if (!(await draft.retry())) throw new Error('draft-storage');
       const result = await api.sendMessage(pending.payload);
       acknowledged = true;
+      if (navigation.isFocused?.() !== false) requestPushPermission?.('new_message');
       if (pending.contextKey) setUsedContextKey(pending.contextKey);
       let remainingText;
       setComposer(current => {

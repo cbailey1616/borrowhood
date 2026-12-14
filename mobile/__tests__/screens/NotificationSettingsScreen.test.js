@@ -1,9 +1,15 @@
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import Screen from '../../src/screens/NotificationSettingsScreen';
 
+const mockPermission = jest.fn();
+jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ requestPushPermission: mockPermission }) }));
+
 beforeEach(() => {
+  Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
   jest.clearAllMocks();
   api.getNotificationPreferences.mockResolvedValue({ push_enabled: true });
   api.updateNotificationPreferences.mockResolvedValue({ success: true });
@@ -80,4 +86,26 @@ it('restores each request audience after leaving and reopening settings', async 
   expect(reopened.getByLabelText('Help wanted: Neighbors').props.value).toBe(false);
   expect(reopened.getByLabelText('Items wanted: Neighbors').props.value).toBe(true);
   expect(reopened.getByLabelText('Messages').props.value).toBe(true);
+});
+
+
+it('allows a first permission request from Settings only on a tap', async () => {
+  Notifications.getPermissionsAsync.mockResolvedValueOnce({ status: 'undetermined' });
+  const view = render(<Screen />);
+  const enable = await view.findByText('Enable notifications on this device');
+  expect(mockPermission).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(enable));
+  await waitFor(() => expect(mockPermission).toHaveBeenCalled());
+  await waitFor(() => expect(view.queryByText('Enable notifications on this device')).toBeNull());
+  expect(mockPermission).toHaveBeenCalledWith('settings');
+});
+
+it('routes an existing denial to device settings without asking again', async () => {
+  Notifications.getPermissionsAsync.mockResolvedValueOnce({ status: 'denied' });
+  const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+  const view = render(<Screen />);
+  fireEvent.press(await view.findByText('Enable notifications in device settings'));
+  expect(settings).toHaveBeenCalled();
+  expect(mockPermission).not.toHaveBeenCalled();
+  settings.mockRestore();
 });

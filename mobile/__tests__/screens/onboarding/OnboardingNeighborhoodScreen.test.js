@@ -25,13 +25,13 @@ it('offers create and skip when the town has no neighborhoods without requesting
   const screen = render(<Screen navigation={navigation} />);
   await screen.findByText('No neighborhoods nearby yet');
   expect(screen.getByRole('button', { name: 'Create a neighborhood' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Not now' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Join later' })).toBeTruthy();
   expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   expect(api.getNearbyNeighborhoods).not.toHaveBeenCalled();
 });
 it('finishes setup when skipping the optional neighborhood without prompting for ID', async () => {
   const screen = render(<Screen navigation={navigation} />);
-  await press(screen, 'Not now');
+  await press(screen, 'Join later');
   expect(screen.getByRole('progressbar').props.accessibilityValue.text).toBe('Step 2 of 2');
   expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
   expect(mockRefreshUser).toHaveBeenCalledTimes(1);
@@ -52,6 +52,9 @@ it('joins only the selected neighborhood before advancing', async () => {
   api.getCommunities.mockResolvedValue([neighborhood]);
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(await screen.findByRole('radio', { name: 'Oak Street, 12 neighbors' }));
+  expect(screen.queryByLabelText('Search neighborhoods')).toBeNull();
+  expect(screen.getByText(/Joining lets other members see you/)).toBeTruthy();
+  expect(api.joinCommunity).not.toHaveBeenCalled();
   await press(screen, 'Join Oak Street');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
   expect(api.joinCommunity).toHaveBeenCalledWith('n-1');
@@ -59,7 +62,8 @@ it('joins only the selected neighborhood before advancing', async () => {
   expect(navigation.navigate).not.toHaveBeenCalled();
 });
 it('clears the selection when filtered out and only joins a visible, explicitly selected result', async () => {
-  api.getCommunities.mockResolvedValue([neighborhood, { id: 'n-2', name: 'Elm Street', memberCount: 1 }]);
+  api.getCommunities.mockResolvedValue([neighborhood, { id: 'n-2', name: 'Elm Street', memberCount: 1 },
+    ...['Mill', 'Main', 'Park'].map(name => ({ id: name, name, memberCount: 2 }))]);
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(await screen.findByRole('radio', { name: /Oak Street/ }));
   const search = screen.getByLabelText('Search neighborhoods');
@@ -134,7 +138,7 @@ it.each(['join', 'continue', 'skip', 'create'])('can retry a failed account refr
     fireEvent.changeText(screen.getByLabelText('Neighborhood name'), 'Oak Street');
     await press(screen, 'Create neighborhood');
   } else if (mode === 'skip') {
-    await press(screen, 'Not now');
+    await press(screen, 'Join later');
   } else {
     fireEvent.press(await screen.findByRole('radio', { name: /Oak Street/ }));
     await press(screen, mode === 'continue' ? 'Continue' : 'Join Oak Street');
@@ -147,9 +151,9 @@ it.each(['join', 'continue', 'skip', 'create'])('can retry a failed account refr
   api.getCommunities.mockResolvedValue([mode === 'skip' ? neighborhood : joined]);
   await act(async () => visit.focus());
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Join later' })).toBeEnabled();
   expect(screen.getByRole('radio', { name: /Oak Street/ })).toBeEnabled();
-  await press(screen, mode === 'skip' ? 'Not now' : 'Continue');
+  await press(screen, mode === 'skip' ? 'Join later' : 'Continue');
   expect(mockRefreshUser).toHaveBeenCalledTimes(2);
   expect(api.completeOnboarding).toHaveBeenCalledTimes(2);
   expect(api.joinCommunity).toHaveBeenCalledTimes(mode === 'join' ? 1 : 0);
@@ -165,12 +169,12 @@ it('ignores a join from a previous visit and releases its controls when it settl
   await waitFor(() => expect(api.joinCommunity).toHaveBeenCalledTimes(1));
   act(() => visit.blur());
   await act(async () => visit.focus());
-  expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Join later' })).toBeDisabled();
   await act(async () => resolve({ success: true }));
   expect(api.completeOnboarding).not.toHaveBeenCalled();
   expect(navigation.navigate).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
-  await press(screen, 'Not now');
+  await press(screen, 'Join later');
   expect(mockRefreshUser).toHaveBeenCalledTimes(1);
   expect(navigation.navigate).not.toHaveBeenCalled();
 });
@@ -193,7 +197,7 @@ it('locks repeated skips and ignores a completion after the screen loses focus',
   let finish;
   api.completeOnboarding.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const screen = render(<Screen navigation={navigation} />);
-  const skip = await screen.findByRole('button', { name: 'Not now' });
+  const skip = await screen.findByRole('button', { name: 'Join later' });
   act(() => { fireEvent.press(skip); fireEvent.press(skip); });
   expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
   act(() => visit.blur());

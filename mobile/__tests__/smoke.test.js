@@ -13,6 +13,7 @@
  */
 
 import React from 'react';
+import { AppState } from 'react-native';
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 88 }));
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../src/services/api';
@@ -411,6 +412,11 @@ describe('BorrowRequest', () => {
 // 8. Can a user send a message?
 // ============================================
 describe('Chat', () => {
+  // The native Jest preset uses a mock function where devices supply a state string.
+  const originalState = AppState.currentState;
+  beforeEach(() => { AppState.currentState = 'active'; });
+  afterEach(() => { AppState.currentState = originalState; });
+
   it('should render chat and send a message via API', async () => {
     api.getConversation.mockResolvedValue({
       conversation: {

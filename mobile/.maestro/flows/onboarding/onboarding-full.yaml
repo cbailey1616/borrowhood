@@ -4,7 +4,7 @@ tags:
 ---
 # Start on step one with the fixture account's name, town and state prefilled.
 # The fixture town has an Oak Street neighborhood the account has not joined yet.
-- assertVisible: "Where do you live[?]"
+- assertVisible: "What’s your town[?]"
 - tapOn:
     id: "Onboarding.Town.continue"
 - extendedWaitUntil:

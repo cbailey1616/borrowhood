@@ -1,17 +1,18 @@
 import React from 'react';
-import { DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { AppState, DeviceEventEmitter, StyleSheet, View } from 'react-native';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import { UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
 import api from '../../src/services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as ImagePicker from 'expo-image-picker';
+const mockPushPermission = jest.fn();
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null };
 const mockNavigation = { navigate: jest.fn(), replace: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), setParams: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
 let mockHeaderHeight = 88;
 let mockWindowHeight = 844;
 let mockWindowWidth = 390;
 const mockInsets = { top: 44, bottom: 34, left: 0, right: 0 };
-jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
+jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ requestPushPermission: mockPushPermission, user: mockUser }) }));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => mockHeaderHeight }));
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true, default: () => ({ width: mockWindowWidth, height: mockWindowHeight, scale: 3, fontScale: 1 }),
@@ -21,9 +22,43 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
 }));
 jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: jest.fn(), showToast: jest.fn() }) }));
-beforeEach(() => { jest.clearAllMocks(); View.prototype.measureInWindow.mockReset(); mockHeaderHeight = 88; mockWindowHeight = 844; mockWindowWidth = 390; SecureStore.getItemAsync.mockResolvedValue(null); SecureStore.setItemAsync.mockResolvedValue(); api.getUser.mockResolvedValue({ id: 'user-2', firstName: 'Alice', lastName: 'Jones' }); api.getUserSafety.mockResolvedValue({ blocked: false }); api.getMessageCapabilities.mockResolvedValue({ idempotentMessages: false }); api.getConversation.mockResolvedValue({ conversation: { id: 'conv-1', otherUser: { id: 'user-2', firstName: 'Alice', lastName: 'Jones', profilePhotoUrl: null } }, messages: [] }); api.sendMessage.mockResolvedValue({ id: 'msg-1' }); });
+beforeEach(() => { jest.clearAllMocks(); AppState.currentState = 'active'; View.prototype.measureInWindow.mockReset(); mockHeaderHeight = 88; mockWindowHeight = 844; mockWindowWidth = 390; SecureStore.getItemAsync.mockResolvedValue(null); SecureStore.setItemAsync.mockResolvedValue(); api.getUser.mockResolvedValue({ id: 'user-2', firstName: 'Alice', lastName: 'Jones' }); api.getUserSafety.mockResolvedValue({ blocked: false }); api.getMessageCapabilities.mockResolvedValue({ idempotentMessages: false }); api.getConversation.mockResolvedValue({ conversation: { id: 'conv-1', otherUser: { id: 'user-2', firstName: 'Alice', lastName: 'Jones', profilePhotoUrl: null } }, messages: [] }); api.sendMessage.mockResolvedValue({ id: 'msg-1' }); });
 describe('ChatScreen', () => {
   const route = { params: { conversationId: 'conv-1' } };
+  it('pauses polling, discards stale results and resumes once without overlapping a slow chat fetch', async () => {
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const conversation = { otherUser: { id: 'user-2', firstName: 'Alice' } };
+    let finish;
+    api.getConversation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    api.getConversation.mockResolvedValue({ conversation, messages: [{ id: 'new', content: 'Fresh message', senderId: 'user-2' }] });
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} route={route} />);
+      await act(async () => {});
+      const state = AppState.addEventListener.mock.calls.at(-1)[1];
+      const remove = AppState.addEventListener.mock.results.at(-1).value.remove;
+      expect(api.getConversation).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTime(15000));
+      expect(api.getConversation).toHaveBeenCalledTimes(1);
+      await act(async () => { state('inactive'); state('background'); state('active'); state('active'); });
+      expect(api.getConversation).toHaveBeenCalledTimes(1);
+      await act(async () => finish({ conversation, messages: [{ id: 'old', content: 'Stale message', senderId: 'user-2' }] }));
+      expect(api.getConversation).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Fresh message')).toBeTruthy();
+      expect(screen.queryByText('Stale message')).toBeNull();
+      await act(async () => { state('background'); jest.advanceTimersByTime(20000); });
+      expect(api.getConversation).toHaveBeenCalledTimes(2);
+      await act(async () => { state('active'); state('active'); });
+      expect(api.getConversation).toHaveBeenCalledTimes(3);
+      await act(async () => jest.advanceTimersByTime(5000));
+      expect(api.getConversation).toHaveBeenCalledTimes(4);
+      screen.unmount();
+      expect(remove).toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTime(10000));
+      expect(api.getConversation).toHaveBeenCalledTimes(4);
+    } finally { jest.useRealTimers(); }
+  });
+
   it('places received, historical own, and newly sent messages on the correct side', async () => {
     api.getConversation.mockResolvedValue({ conversation: { otherUser: { id: 'user-2', firstName: 'Alice' } }, messages: [
       { id: 'received', content: 'Can I collect it?', senderId: 'user-2', isOwnMessage: false, createdAt: '2026-10-02T10:00:00Z' },
@@ -426,6 +461,7 @@ describe('ChatScreen', () => {
     await act(async () => fireEvent.press(screen.getByText('Retry send')));
     expect(api.sendMessage).toHaveBeenLastCalledWith(firstPayload);
     expect(input.props.value).toBe('Another thought');
+    expect(mockPushPermission).toHaveBeenCalledWith('new_message');
     expect(screen.queryByTestId('Chat.postReference')).toBeNull();
     await act(async () => fireEvent.press(screen.getByLabelText('Send message')));
     expect(api.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'Another thought' }));
@@ -461,11 +497,13 @@ describe('ChatScreen', () => {
     await waitFor(() => expect(getByLabelText('Send message')).not.toBeDisabled());
     await act(async () => fireEvent.press(getByLabelText('Send message')));
     const retry = await findByText('Retry send');
+    expect(mockPushPermission).not.toHaveBeenCalled();
     fireEvent.changeText(input, 'Another thought');
     await act(async () => fireEvent.press(retry));
     expect(api.sendMessage.mock.calls[0][0]).toEqual(api.sendMessage.mock.calls[1][0]);
     expect(api.sendMessage.mock.calls[0][0].clientRequestId).toBeTruthy();
     expect(input.props.value).toBe('Another thought');
+    expect(mockPushPermission).toHaveBeenCalledWith('new_message');
   });
 
   it('does not offer duplicate-prone retries against an older backend', async () => {

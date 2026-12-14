@@ -6,7 +6,7 @@ import HapticPressable from '../../components/HapticPressable';
 import Icon from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { CARD_SURFACE, COLORS, RADIUS, SHADOWS, TYPOGRAPHY } from '../../utils/config';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../../utils/config';
 
 export default function VerifySignupEmailScreen({ route, navigation }) {
   const { verifySignupCode } = useAuth();
@@ -19,12 +19,16 @@ export default function VerifySignupEmailScreen({ route, navigation }) {
   const [codeFocused, setCodeFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible?.() || false);
   const codeInput = useRef(null);
-  const [deadline, setDeadline] = useState(() => Date.now() + (challenge.resendAfter || 60) * 1000);
-  const [remaining, setRemaining] = useState(challenge.resendAfter || 60);
+  const [deadline, setDeadline] = useState(() => Date.now() + (challenge.resendAfter ?? 60) * 1000);
+  const [remaining, setRemaining] = useState(challenge.resendAfter ?? 60);
   useEffect(() => {
-    const update = () => setRemaining(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
-    update();
+    const update = () => {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (!seconds) clearInterval(timer);
+    };
     const timer = setInterval(update, 1000);
+    update();
     return () => clearInterval(timer);
   }, [deadline]);
 
@@ -58,13 +62,15 @@ export default function VerifySignupEmailScreen({ route, navigation }) {
     } finally { busyRef.current = false; setBusy(''); }
   };
 
+  const canConfirm = !busy && code.length === 6 && !!challenge.challengeId;
+  const canResend = !busy && !remaining && !!challenge.challengeId;
+
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.screen}>
       <View style={styles.header}>
         <HapticPressable onPress={() => navigation.goBack()} disabled={!!busy} accessibilityLabel="Back to create account" accessibilityRole="button" style={styles.back}>
           <Icon name="chevron-back" size={22} />
         </HapticPressable>
-        <Text style={styles.wordmark}>Borrowhood</Text>
         <HapticPressable onPress={() => Linking.openURL('mailto:chris@borrowhood.net').catch(() => setError('Email chris@borrowhood.net for help.'))} accessibilityRole="link" accessibilityLabel="Get help" style={styles.helpButton}>
           <Text maxFontSizeMultiplier={1.4} style={styles.link}>Help</Text>
         </HapticPressable>
@@ -72,12 +78,8 @@ export default function VerifySignupEmailScreen({ route, navigation }) {
       <ScrollView style={styles.screen} automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.content, keyboardVisible && styles.contentCompact]} showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-        <View style={[styles.intro, keyboardVisible && styles.introCompact]}>
-          <View style={styles.introCopy}>
-            <Text accessibilityRole="header" style={[styles.title, keyboardVisible && styles.titleCompact]}>Check your email</Text>
-            <Text style={[styles.body, keyboardVisible && styles.bodyCompact]}>Enter the 6-digit code sent to</Text>
-          </View>
-        </View>
+        <Text accessibilityRole="header" style={styles.title}>Check your email</Text>
+        <Text style={styles.body}>Enter the six-digit code we sent to</Text>
         <View style={styles.emailRow}>
           <Text style={styles.email}>{challenge.email}</Text>
           <HapticPressable onPress={() => navigation.goBack()} disabled={!!busy} accessibilityLabel="Change email address" accessibilityRole="button" style={styles.changeEmail}>
@@ -105,70 +107,76 @@ export default function VerifySignupEmailScreen({ route, navigation }) {
             autoFocus maxLength={12} autoCorrect={false} editable={!busy} caretHidden selectionColor="transparent" underlineColorAndroid="transparent"
           />
         </View>
-        <Text maxFontSizeMultiplier={1.4} style={styles.expiry}>Valid for 10 minutes</Text>
+        <Text style={styles.expiry}>The code expires in 10 minutes.</Text>
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-        <HapticPressable scaleDown={0.97} onPress={confirm} disabled={!!busy || code.length !== 6} accessibilityRole="button" accessibilityLabel="Verify email and continue"
-          style={[styles.button, !busy && code.length !== 6 && styles.buttonDisabled]}>
-          {busy === 'verify' ? <ActivityIndicator color={COLORS.background} /> : <>
-            <Text style={[styles.buttonText, code.length !== 6 && styles.buttonTextDisabled]}>Continue</Text>
-            <Icon name="arrow-forward" size={20} color={code.length === 6 ? COLORS.background : COLORS.primary} />
-          </>}
+        <HapticPressable scaleDown={0.97} onPress={confirm} disabled={!canConfirm}
+          accessibilityRole="button" accessibilityLabel="Verify email and continue"
+          accessibilityState={{ busy: busy === 'verify', disabled: !canConfirm }}
+          style={[styles.button, !canConfirm && styles.buttonDisabled]}>
+          {busy === 'verify' ? <ActivityIndicator color={COLORS.primary} /> :
+            <Text style={[styles.buttonText, !canConfirm && styles.buttonTextDisabled]}>Verify email</Text>}
         </HapticPressable>
-        <HapticPressable onPress={resend} disabled={!!busy || remaining > 0} accessibilityRole="button" accessibilityLabel="Resend code" style={styles.resendButton}>
-          <Text maxFontSizeMultiplier={1.4} style={[styles.link, (remaining > 0 || !!busy) && styles.muted]}>{busy === 'resend' ? 'Sending…' : remaining > 0 ? `Resend in ${remaining}s` : 'Resend code'}</Text>
+        <HapticPressable onPress={resend} disabled={!canResend} accessibilityRole="button"
+          accessibilityLabel="Resend code" accessibilityState={{ busy: busy === 'resend', disabled: !canResend }}
+          accessibilityValue={remaining ? { text: `Available in ${remaining} seconds` } : undefined}
+          style={styles.resendButton}>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.link, !canResend && styles.muted]}>
+            {busy === 'resend' ? 'Sending…' : remaining > 0 ? `Resend in ${remaining}s` : 'Resend code'}
+          </Text>
         </HapticPressable>
-        <View style={styles.deliveryHint}>
-          <Icon name="information-circle" size={16} color={COLORS.textSecondary} />
-          <Text style={styles.hint}>Not there? Check Spam or Junk.</Text>
-        </View>
+        <Text style={styles.hint}>No email? Check your spam or junk folder.</Text>
         <View style={styles.footer}>
-          <HapticPressable onPress={() => navigation.navigate('Login')} disabled={!!busy} accessibilityRole="button" style={styles.linkButton}><Text maxFontSizeMultiplier={1.4} style={styles.link}>Sign in instead</Text></HapticPressable>
+          <Text style={styles.hint}>This confirms your email. You can verify your identity separately in Profile.</Text>
+          <HapticPressable onPress={() => navigation.navigate('Login')} disabled={!!busy} accessibilityRole="button" style={styles.linkButton}>
+            <Text maxFontSizeMultiplier={1.4} style={styles.link}>Sign in instead</Text>
+          </HapticPressable>
         </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.background },
-  header: { width: '100%', maxWidth: 488, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12 },
-  back: { width: 44, height: 44, borderRadius: RADIUS.full, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
-  wordmark: { ...TYPOGRAPHY.h3, color: COLORS.primary },
+  screen: { flex: 1, backgroundColor: COLORS.surface },
+  header: { width: '100%', maxWidth: 560, alignSelf: 'center', minHeight: 52,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACING.xl },
+  back: { width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' },
   helpButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  content: { flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, paddingBottom: 20 },
-  contentCompact: { paddingTop: 8 },
-  intro: { alignItems: 'stretch', gap: 16 },
-  introCompact: { alignItems: 'stretch', gap: 12 },
-  introCopy: { flexShrink: 1 },
-  title: { ...TYPOGRAPHY.h1, lineHeight: 34, color: COLORS.primaryDark, textAlign: 'left' },
-  titleCompact: { ...TYPOGRAPHY.title2, textAlign: 'left' },
-  body: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary, textAlign: 'left', marginTop: 6 },
-  bodyCompact: { ...TYPOGRAPHY.bodySmall, textAlign: 'left', marginTop: 2 },
-  emailRow: { ...CARD_SURFACE, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.surface, borderRadius: RADIUS.md, paddingLeft: 12, paddingRight: 4, marginTop: 16 },
-  email: { ...TYPOGRAPHY.bodySmall, color: COLORS.text, flex: 1, paddingVertical: 12 },
-  changeEmail: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },
-  codeEntry: { marginTop: 20 },
-  codeSlots: { flexDirection: 'row', gap: 8 },
-  codeSlot: { flex: 1, minWidth: 0, minHeight: 58, paddingVertical: 10, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center', ...SHADOWS.sm },
+  content: { flexGrow: 1, width: '100%', maxWidth: 560, alignSelf: 'center',
+    paddingHorizontal: SPACING.xl, paddingTop: SPACING.lg, paddingBottom: SPACING.lg },
+  contentCompact: { paddingTop: SPACING.sm },
+  title: { ...TYPOGRAPHY.largeTitle, color: COLORS.primaryDark, marginBottom: SPACING.sm },
+  body: { ...TYPOGRAPHY.body, color: COLORS.textSecondary },
+  emailRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  email: { ...TYPOGRAPHY.headline, color: COLORS.text, flex: 1 },
+  changeEmail: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
+  codeEntry: { marginTop: SPACING.lg },
+  codeSlots: { flexDirection: 'row', gap: SPACING.sm },
+  codeSlot: { flex: 1, minWidth: 0, minHeight: 56, paddingVertical: SPACING.sm, borderRadius: RADIUS.md,
+    borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.white,
+    alignItems: 'center', justifyContent: 'center' },
   codeSlotFilled: { borderColor: COLORS.borderGreenStrong },
-  codeSlotActive: { borderColor: COLORS.primary, borderWidth: 2, backgroundColor: COLORS.white },
+  codeSlotActive: { borderColor: COLORS.primary, borderWidth: 2 },
   codeSlotError: { borderColor: COLORS.danger },
-  digit: { ...TYPOGRAPHY.h1, lineHeight: 36, color: COLORS.primaryDark, fontVariant: ['tabular-nums'] },
+  digit: { ...TYPOGRAPHY.title2, color: COLORS.primaryDark, fontVariant: ['tabular-nums'] },
   emptyDigit: { width: 5, height: 5, borderRadius: RADIUS.full, backgroundColor: COLORS.borderGreenStrong },
   caret: { width: 2, height: 22, borderRadius: 1, backgroundColor: COLORS.primary },
-  codeInput: { ...StyleSheet.absoluteFill, color: 'transparent', backgroundColor: 'transparent', ...TYPOGRAPHY.h1, padding: 0 },
-  expiry: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, textAlign: 'center', marginTop: 10 },
-  error: { ...TYPOGRAPHY.bodySmall, color: COLORS.danger, marginTop: 12, textAlign: 'center' },
-  notice: { ...TYPOGRAPHY.bodySmall, color: COLORS.primary, marginTop: 12, textAlign: 'center' },
-  button: { width: '100%', minHeight: 52, flexDirection: 'row', gap: 10, borderRadius: RADIUS.full, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center', marginTop: 20, paddingHorizontal: 16, paddingVertical: 12, opacity: 1 },
-  buttonText: { ...TYPOGRAPHY.headline, color: COLORS.background },
-  buttonDisabled: { backgroundColor: COLORS.primaryMuted },
+  codeInput: { ...StyleSheet.absoluteFill, color: 'transparent', backgroundColor: 'transparent',
+    ...TYPOGRAPHY.title2, padding: 0, ...Platform.select({ web: { outlineStyle: 'none' } }) },
+  expiry: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: SPACING.sm },
+  error: { ...TYPOGRAPHY.bodySmall, color: COLORS.danger, marginTop: SPACING.md },
+  notice: { ...TYPOGRAPHY.bodySmall, color: COLORS.primary, marginTop: SPACING.md },
+  button: { width: '100%', minHeight: 52, borderRadius: RADIUS.md, backgroundColor: COLORS.primary,
+    justifyContent: 'center', alignItems: 'center', marginTop: SPACING.xl, padding: SPACING.lg },
+  buttonText: { ...TYPOGRAPHY.headline, color: COLORS.surface },
+  buttonDisabled: { backgroundColor: COLORS.primaryMuted, opacity: 1 },
   buttonTextDisabled: { color: COLORS.primary },
-  resendButton: { minHeight: 44, marginTop: 8, justifyContent: 'center', alignItems: 'center', opacity: 1 },
-  deliveryHint: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 },
-  hint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flexShrink: 1 },
-  linkButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  link: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary, textAlign: 'center' },
+  resendButton: { minHeight: 44, marginTop: SPACING.sm, justifyContent: 'center', alignItems: 'center', opacity: 1 },
+  hint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, textAlign: 'center' },
+  linkButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: SPACING.md },
+  link: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, textAlign: 'center' },
   muted: { color: COLORS.textSecondary },
-  footer: { alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.border, marginTop: 16, paddingTop: 4 },
+  footer: { alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.border,
+    marginTop: SPACING.xl, paddingTop: SPACING.lg, gap: SPACING.sm },
 });

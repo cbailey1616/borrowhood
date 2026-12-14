@@ -50,7 +50,7 @@ export function AuthProvider({ children, navigationRef }) {
   });
 
   // Initialize push notifications when user is authenticated
-  usePushNotifications(isAuthenticated, user, isLoading);
+  const push = usePushNotifications(isAuthenticated, user, isLoading);
 
   useEffect(() => {
     checkAuth();
@@ -181,6 +181,7 @@ export function AuthProvider({ children, navigationRef }) {
     isLoading,
     isAuthenticated,
     feedWoodlandScene,
+    requestPushPermission: push?.requestPushPermission,
     isGracePeriodActive,
     login,
     loginWithGoogle,

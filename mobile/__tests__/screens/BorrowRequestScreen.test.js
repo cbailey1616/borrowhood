@@ -4,6 +4,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 
+const mockPushPermission = jest.fn();
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null, onboardingCompleted: true, rating: 4.5, ratingCount: 10, totalTransactions: 5 };
 const mockNavigation = { navigate: jest.fn(), replace: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true, isFocused: () => true };
 const mockShowError = jest.fn();
@@ -16,7 +17,7 @@ jest.mock('../../src/utils/config', () => Object.defineProperty(
 
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 88 }));
 
-jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }) }));
+jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ requestPushPermission: mockPushPermission, user: mockUser, isLoading: false, isAuthenticated: true }) }));
 jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: jest.fn() }) }));
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ describe('BorrowRequestScreen', () => {
     act(() => mockNavigation.addListener.mock.calls.find(([name]) => name === 'blur')[1]());
     await act(async () => resolve({ id: 'late-request' }));
     expect(mockNavigation.replace).not.toHaveBeenCalled();
+    expect(mockPushPermission).not.toHaveBeenCalled();
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
   });
   const listing = { id: 'listing-1', title: 'Camera', photos: ['https://test.com/photo.jpg'], isFree: true, pricePerDay: 0, depositAmount: 0, minDuration: 1, maxDuration: 14, visibility: 'close_friends', owner: { id: 'user-2', firstName: 'Bob', lastName: 'Smith' } };
@@ -132,6 +134,7 @@ describe('BorrowRequestScreen', () => {
     await act(async () => { fireEvent.press(getByText('Send Request')); });
     expect(api.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ listingId: 'listing-1' }));
     expect(mockNavigation.replace).toHaveBeenCalledWith('TransactionDetail', { id: 'txn-1' });
+    expect(mockPushPermission).toHaveBeenCalledWith('borrow_updates');
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
     expect(mockShowError).not.toHaveBeenCalled();
   });
@@ -230,6 +233,7 @@ describe('BorrowRequestScreen', () => {
     await act(async () => fireEvent.press(submit));
     expect(api.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ listingId: listing.id }));
     expect(mockShowError).toHaveBeenCalledWith({ message: 'Listing not found' });
+    expect(mockPushPermission).not.toHaveBeenCalled();
     expect(mockNavigation.replace).not.toHaveBeenCalled();
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
   });

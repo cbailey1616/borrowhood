@@ -3,7 +3,7 @@ tags:
   - needs-fixtures
 ---
 # Start on step one with the fixture account's name, town and state prefilled.
-- assertVisible: "Where do you live[?]"
+- assertVisible: "What’s your town[?]"
 - tapOn:
     id: "Onboarding.Town.continue"
 - extendedWaitUntil:

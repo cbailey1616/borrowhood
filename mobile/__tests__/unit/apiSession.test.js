@@ -37,6 +37,21 @@ it('keeps the same sign-in through a temporary account lookup failure and retry'
   await expect(api.getMe()).resolves.toEqual({ id: 'current-account' });
   expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer old-session');
 });
+it('reports a busy server without retrying a write or signing out the current account', async () => {
+  const expired = jest.fn();
+  api.setSessionExpiredHandler(expired);
+  fetch.mockResolvedValueOnce({
+    ok: false, status: 503,
+    json: async () => ({ error: 'Borrowhood is busy.', code: 'SERVICE_BUSY', retryAfter: 2 }),
+  }).mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'current-account' }) });
+  await expect(api.createRequest({ title: 'Ladder' })).rejects.toMatchObject({
+    status: 503, code: 'SERVICE_BUSY', retryAfter: 2,
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(expired).not.toHaveBeenCalled();
+  await expect(api.getMe()).resolves.toEqual({ id: 'current-account' });
+  expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer old-session');
+});
 it('ends a suspended account session but does not treat ordinary permission denials as suspension', async () => {
   const expired = jest.fn(); api.setSessionExpiredHandler(expired);
   fetch.mockResolvedValueOnce(errorResponse(undefined,403)).mockResolvedValueOnce(errorResponse('ACCOUNT_SUSPENDED',403));

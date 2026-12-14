@@ -54,3 +54,23 @@ it('offers change email and sign in without requiring a code', () => {
   fireEvent.press(getByText('Sign in instead'));
   expect(navigation.navigate).toHaveBeenCalledWith('Login');
 });
+
+it('distinguishes email confirmation from identity checks and announces the resend countdown', async () => {
+  const screen = render(<Screen route={route} navigation={navigation} />);
+  expect(screen.getByText(/verify your identity separately in Profile/)).toBeTruthy();
+  expect(screen.getByLabelText('Resend code').props.accessibilityValue.text).toBe('Available in 60 seconds');
+  await act(async () => jest.advanceTimersByTime(60000));
+  expect(screen.getByLabelText('Resend code')).not.toBeDisabled();
+  expect(screen.getByLabelText('Resend code').props.accessibilityValue?.text).toBeUndefined();
+});
+
+it('clears the previous code on resend and requires all six replacement digits', async () => {
+  const screen = render(<Screen route={{params: {...route.params, resendAfter: 0}}} navigation={navigation} />);
+  fireEvent.changeText(screen.getByTestId('VerifySignup.input.code'), '012345');
+  expect(screen.getByLabelText('Verify email and continue')).not.toBeDisabled();
+  await act(async () => fireEvent.press(screen.getByLabelText('Resend code')));
+  expect(screen.getByTestId('VerifySignup.input.code').props.value).toBe('');
+  expect(screen.getByLabelText('Resend code')).toBeDisabled();
+  expect(screen.getByLabelText('Verify email and continue')).toBeDisabled();
+  expect(mockVerify).not.toHaveBeenCalled();
+});

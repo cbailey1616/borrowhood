@@ -42,12 +42,16 @@ describe('town setup', () => {
   });
   it('prefills a name already supplied by the provider', () => {
     const screen = render(<Screen navigation={navigation} />);
+    expect(screen.queryByLabelText('Your first name')).toBeNull();
+    expect(screen.getByText('Chris')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', {name: 'Edit first name'}));
     expect(screen.getByLabelText('Your first name').props.value).toBe('Chris');
   });
   it('does not request device location without a tap', () => {
     const screen = render(<Screen navigation={navigation} />);
-    expect(screen.getByRole('header', { name: 'Where do you live?' })).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'What’s your town?' })).toBeTruthy();
     expect(screen.getByRole('progressbar').props.accessibilityValue.text).toBe('Step 1 of 2');
+    expect(screen.getByText(/No street address needed/)).toBeTruthy();
     expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   });
   it('requires town and state and does not finish an empty form', () => {

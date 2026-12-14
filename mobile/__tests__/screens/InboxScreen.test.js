@@ -2,7 +2,7 @@ import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import * as Notifications from 'expo-notifications';
-import { FlatList, Linking, RefreshControl, StyleSheet } from 'react-native';
+import { AppState, FlatList, Linking, RefreshControl, StyleSheet } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
 const mockUser = {
@@ -29,6 +29,7 @@ jest.mock('../../src/context/ErrorContext', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockUser.id = 'user-1';
+  AppState.currentState = 'active';
   // Re-run focus work when the account callback changes, as navigation does.
   useFocusEffect.mockImplementation(callback => React.useEffect(callback, [callback]));
   api.getConversations.mockResolvedValue([]);
@@ -60,6 +61,54 @@ const chooseAction = (screen, label) => {
 };
 
 describe('InboxScreen', () => {
+  it('refreshes once on foreground, skips ticks during a slow load and ignores a pre-background result', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    AppState.currentState = 'background';
+    let finish;
+    api.getConversations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    api.getConversations.mockResolvedValue([{ id: 'new', otherUser: { firstName: 'Jamie' }, lastMessage: 'Current reply' }]);
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'messages' } }} />);
+      const state = AppState.addEventListener.mock.calls.at(-1)[1];
+      const remove = AppState.addEventListener.mock.results.at(-1).value.remove;
+      await act(async () => jest.advanceTimersByTime(30000));
+      expect(api.getConversations).not.toHaveBeenCalled();
+      await act(async () => { state('active'); state('active'); jest.advanceTimersByTime(30000); });
+      expect(api.getConversations).toHaveBeenCalledTimes(1);
+      await act(async () => { state('background'); jest.advanceTimersByTime(20000); });
+      await act(async () => finish([{ id: 'old', otherUser: { firstName: 'Sam' }, lastMessage: 'Stale reply' }]));
+      expect(screen.queryByText('Stale reply')).toBeNull();
+      await act(async () => { state('active'); state('active'); });
+      expect(screen.getByText('Current reply')).toBeTruthy();
+      expect(api.getConversations).toHaveBeenCalledTimes(2);
+      await act(async () => jest.advanceTimersByTime(10000));
+      expect(api.getNotifications).toHaveBeenCalledTimes(3);
+      expect(api.getTransactions).toHaveBeenCalledTimes(3);
+      screen.unmount();
+      expect(remove).toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTime(20000));
+      expect(api.getConversations).toHaveBeenCalledTimes(3);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('coalesces filter changes behind a pull to refresh and uses the latest filter', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('No activity yet');
+    let finish;
+    api.getNotifications.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    openOptions(screen);
+    chooseAction(screen, 'Unread only');
+    expect(api.getNotifications).toHaveBeenCalledTimes(2);
+    await act(async () => finish({ notifications: [{ id: 'old', title: 'Old activity', isRead: false }] }));
+    expect(api.getNotifications).toHaveBeenCalledTimes(3);
+    expect(api.getNotifications).toHaveBeenLastCalledWith({ page: 1, limit: 50, unreadOnly: 'true' });
+    expect(screen.queryByText('Old activity')).toBeNull();
+    expect(screen.getByText('No unread activity')).toBeTruthy();
+  });
+
   it('opens the full exchange tracker from activity without changing message navigation', async () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'activity' } }} />);

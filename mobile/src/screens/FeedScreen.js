@@ -10,6 +10,7 @@ import { requestPresentation } from '../utils/requestPresentation';
 import ListingOffer from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { FeedSeenContext } from '../hooks/useInboxBadges';
 import * as Notifications from 'expo-notifications';
@@ -81,6 +82,48 @@ const visibleOnHome = (item, userId) => {
   const authorId = item.user?.id ?? item.owner?.id ?? item.requester?.id ?? item.ownerId ?? item.userId;
   return !(userId && authorId === userId) && (item.type !== 'listing' || listingAvailability(item).available);
 };
+
+// Mounted only for an empty, unfiltered Home. An empty feed alone doesn't
+// tell us whether this person already belongs to a neighborhood.
+function EmptyFeedSharingHint({ navigation, refreshing, onJoined }) {
+  const focused = useIsFocused();
+  const [showJoin, setShowJoin] = useState(false);
+  const openedJoin = useRef(false);
+
+  useEffect(() => {
+    if (!focused || refreshing) return;
+    let active = true;
+    const checkConnections = async () => {
+      setShowJoin(false);
+      try {
+        const groups = await api.getCommunities({ member: true });
+        if (!active || !Array.isArray(groups)) return;
+        if (groups.length) {
+          // Only a confirmed join from here should replace the empty feed.
+          if (openedJoin.current) onJoined();
+          openedJoin.current = false;
+          return;
+        }
+        openedJoin.current = false;
+        const friends = await api.getFriends();
+        if (active && Array.isArray(friends) && !friends.length) setShowJoin(true);
+      } catch {
+        // Keep posting available when we can't confirm membership.
+      }
+    };
+    checkConnections();
+    return () => { active = false; };
+  }, [focused, refreshing, onJoined]);
+
+  if (!showJoin || !focused) return <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>;
+  return <>
+    <Text style={styles.welcomePrivacy}>Join a neighborhood to see posts shared only with members.</Text>
+    <HapticPressable accessibilityRole="button" style={styles.emptyLink}
+      onPress={() => { openedJoin.current = true; navigation.navigate('JoinCommunity'); }}>
+      <Text style={styles.emptyLinkText}>Find a neighborhood</Text>
+    </HapticPressable>
+  </>;
+}
 
 export default function FeedScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
@@ -820,7 +863,8 @@ export default function FeedScreen({ navigation, route }) {
                   <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
                 </HapticPressable>
               </View>
-              <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>
+              {hasMore || !user.id ? <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>
+                : <EmptyFeedSharingHint key={user.id} navigation={navigation} refreshing={isRefreshing} onJoined={fetchFeed} />}
             </View>
           ) : renderEmptyResults()}</View>}
         />

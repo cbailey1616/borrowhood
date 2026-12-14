@@ -4,11 +4,12 @@ import api from '../../src/services/api';
 import { readDraft, saveDraft } from '../../src/utils/draftStorage';
 import { useFocusEffect } from '@react-navigation/native';
 
+const mockPushPermission = jest.fn();
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
 const mockShowError = jest.fn();
 
-jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }) }));
+jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ requestPushPermission: mockPushPermission, user: mockUser, isLoading: false, isAuthenticated: true }) }));
 jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: jest.fn() }) }));
 jest.mock('../../src/utils/draftStorage', () => ({ readDraft: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn().mockResolvedValue() }));
 
@@ -171,10 +172,12 @@ it('retries a wanted post with its original submission ID after a lost response'
   await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
   expect(mockShowError).toHaveBeenCalled();
   expect(mockNavigation.goBack).not.toHaveBeenCalled();
+  expect(mockPushPermission).not.toHaveBeenCalled();
   const attempt = api.createRequest.mock.calls[0][0];
   expect(attempt.clientRequestId).toEqual(expect.any(String));
   await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
   expect(api.createRequest.mock.calls[1][0]).toEqual(attempt);
+  expect(mockPushPermission).toHaveBeenCalledWith('post_replies');
   expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
 });
 

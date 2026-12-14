@@ -1,7 +1,7 @@
 import { cancelLegacyReturnReminders } from '../utils/returnReminders';
 import { notificationDestination } from '../utils/notificationDestination';
 import { notifyInboxChanged } from '../utils/inboxUpdates';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Platform, AppState } from 'react-native';
 import { savePushRegistration, registrationGeneration, cancelPushRegistration, resumePushRegistration, revokePushRegistration } from '../utils/pushRegistration';
 import * as Notifications from 'expo-notifications';
@@ -64,6 +64,8 @@ export default function usePushNotifications(isAuthenticated, user, isRestoringS
   const [notification, setNotification] = useState(null);
   const notificationListener = useRef();
   const responseListener = useRef();
+  // An old screen's async completion must never prompt the next account.
+  const permissionSession = useMemo(() => ({}), [isAuthenticated, user?.id, user?.onboardingCompleted, isRestoringSession]);
 
   // Track the actual account, not only its onboarding flag.
   useEffect(() => {
@@ -85,7 +87,11 @@ export default function usePushNotifications(isAuthenticated, user, isRestoringS
     }
     resumePushRegistration();
     let active = true;
-    let registering = false;
+    let registration = null;
+    let canPrompt = true;
+    const canAskNow = () => active && user?.id && hasAuthenticatedSession
+      && currentUser?.id === user.id && user.onboardingCompleted
+      && (!AppState.currentState || AppState.currentState === 'active');
     let retryTimer;
     let retryCount = 0;
     cancelLegacyReturnReminders();
@@ -95,28 +101,51 @@ export default function usePushNotifications(isAuthenticated, user, isRestoringS
       flushPendingNotification();
     }
 
-    // Don't auto-request notification permissions during onboarding —
-    // the onboarding flow has a dedicated pre-prompt step
-    const skipRequest = user && !user.onboardingCompleted;
-
-    const register = async (allowPrompt = false) => {
-      if (!active || registering) return;
-      registering = true;
-      clearTimeout(retryTimer);
+    // Startup, session changes and retries only register already-authorized devices.
+    // A first request can follow a successful action in a category the user wants.
+    const sync = async topic => {
       const generation = registrationGeneration();
+      const isCurrent = () => active && generation === registrationGeneration();
+      clearTimeout(retryTimer);
       try {
-        const token = await registerForPushNotifications({ skipRequest: skipRequest || !allowPrompt });
-        if (!active || generation !== registrationGeneration()) return;
-        if (token) {
+        const permission = await devicePermission();
+        if (!isCurrent() || !permission) return;
+        let { status } = permission;
+        const undecided = status === 'undetermined' && permission.canAskAgain !== false;
+        if (!undecided) canPrompt = false;
+        if (topic && undecided && (canPrompt || topic === 'settings') && canAskNow()) {
+          if (topic !== 'settings') {
+            const preferences = await api.getNotificationPreferences();
+            if (!preferences || preferences.push_enabled === false || preferences[topic] === false) return;
+          }
+          if (!isCurrent() || !canAskNow()) return;
+          canPrompt = false;
+          status = (await Notifications.requestPermissionsAsync()).status;
+        }
+        if (!isCurrent() || status !== 'granted') return;
+
+        const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+        const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (token && isCurrent()) {
           await savePushRegistration(token, generation, user?.id);
-          if (active && generation === registrationGeneration()) setExpoPushToken(token);
+          if (isCurrent()) setExpoPushToken(token);
         }
         retryCount = 0;
       } catch {
-        if (active) retryTimer = setTimeout(() => register(), Math.min(60000, 5000 * 2 ** retryCount++));
-      } finally { registering = false; }
+        if (isCurrent()) retryTimer = setTimeout(() => register(), Math.min(60000, 5000 * 2 ** retryCount++));
+      }
     };
-    register(true);
+    const register = topic => {
+      if (!active) return;
+      if (!registration) registration = sync(topic).finally(() => { registration = null; });
+      return registration;
+    };
+    permissionSession.request = async topic => {
+      // A send can finish during the initial silent permission check.
+      await registration;
+      if (canAskNow() && (canPrompt || topic === 'settings')) return register(topic);
+    };
+    register();
     const appStateListener = AppState.addEventListener('change', state => {
       if (state === 'active') register();
     });
@@ -135,6 +164,7 @@ export default function usePushNotifications(isAuthenticated, user, isRestoringS
 
     return () => {
       active = false;
+      delete permissionSession.request;
       clearTimeout(retryTimer);
       cancelPushRegistration();
       appStateListener.remove();
@@ -145,14 +175,12 @@ export default function usePushNotifications(isAuthenticated, user, isRestoringS
         responseListener.current.remove();
       }
     };
-  }, [isAuthenticated, user?.id, user?.onboardingCompleted, isRestoringSession]);
+  }, [isAuthenticated, user?.id, user?.onboardingCompleted, isRestoringSession, permissionSession]);
 
-  return { expoPushToken, notification };
+  return { expoPushToken, notification, requestPushPermission: topic => permissionSession.request?.(topic) };
 }
 
-async function registerForPushNotifications({ skipRequest = false } = {}) {
-  let token;
-
+async function devicePermission() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
       name: 'default',
@@ -167,24 +195,7 @@ async function registerForPushNotifications({ skipRequest = false } = {}) {
     return null;
   }
 
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-
-  if (existingStatus !== 'granted') {
-    // If skipRequest is true (during onboarding), don't show the system prompt yet
-    if (skipRequest) return null;
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-
-  if (finalStatus !== 'granted') {
-    console.log('Push notification permission not granted');
-    return null;
-  }
-
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-  token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-  return token;
+  return Notifications.getPermissionsAsync();
 }
 
 async function acknowledgeNotification(data) {

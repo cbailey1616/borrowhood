@@ -11,12 +11,14 @@ const { setNavigationRef, flushPendingNotification } = jest.requireActual('../..
 describe('usePushNotifications', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    AppState.currentState = 'active';
     jest.spyOn(AppState, 'addEventListener').mockImplementation(() => ({ remove: jest.fn() }));
     Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
     Notifications.requestPermissionsAsync.mockResolvedValue({ status: 'granted' });
     Notifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'ExponentPushToken[test]' });
     Notifications.getLastNotificationResponseAsync.mockResolvedValue(null);
     api.updatePushToken.mockResolvedValue({});
+    api.getNotificationPreferences.mockResolvedValue({ push_enabled: true });
     api.markNotificationRead.mockResolvedValue({});
     api.getBadgeCount.mockResolvedValue({ messages: 0, notifications: 0 });
   });
@@ -59,8 +61,89 @@ describe('usePushNotifications', () => {
     Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
     await act(async () => resume('active'));
     expect(api.updatePushToken).toHaveBeenCalledTimes(1);
-    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
     hook.unmount(); spy.mockRestore();
+  });
+
+  it('silently completes onboarding and asks once only after a successful action', async () => {
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    const hook = renderHook(complete => usePushNotifications(true, { id: 'a', onboardingCompleted: complete }), { initialProps: false });
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    hook.rerender(true);
+    await act(async () => {});
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(api.updatePushToken).not.toHaveBeenCalled();
+    await act(async () => Promise.all([
+      hook.result.current.requestPushPermission('new_message'),
+      hook.result.current.requestPushPermission('post_replies'),
+    ]));
+    await act(async () => hook.result.current.requestPushPermission('borrow_updates'));
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(api.updatePushToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not prompt or re-register an authorized device after every send', async () => {
+    const hook = renderHook(() => usePushNotifications(true, { id: 'a', onboardingCompleted: true }));
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(api.updatePushToken).toHaveBeenCalledTimes(1);
+    expect(api.getNotificationPreferences).not.toHaveBeenCalled();
+  });
+
+  it('keeps background completions and foreground refreshes silent', async () => {
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    const hook = renderHook(() => usePushNotifications(true, { id: 'a', onboardingCompleted: true }));
+    AppState.currentState = 'background';
+    await act(async () => hook.result.current.requestPushPermission('post_replies'));
+    AppState.currentState = 'active';
+    const resume = AppState.addEventListener.mock.calls.at(-1)[1];
+    await act(async () => resume('active'));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('never prompts again after denial or on an automatic resume', async () => {
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'denied', canAskAgain: true });
+    const hook = renderHook(() => usePushNotifications(true, { id: 'a', onboardingCompleted: true }));
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    await act(async () => hook.result.current.requestPushPermission('settings'));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([{ push_enabled: false }, { new_message: false }])('respects the relevant preference %j', async prefs => {
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    api.getNotificationPreferences.mockResolvedValueOnce(prefs);
+    const hook = renderHook(() => usePushNotifications(true, { id: 'a', onboardingCompleted: true }));
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('can ask from explicit Settings even if preference checks failed, with no automatic retry prompt', async () => {
+    jest.useFakeTimers();
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    api.getNotificationPreferences.mockRejectedValueOnce(new Error('Offline'));
+    const hook = renderHook(() => usePushNotifications(true, { id: 'a', onboardingCompleted: true }));
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    await act(async () => jest.advanceTimersByTime(5000));
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    await act(async () => hook.result.current.requestPushPermission('settings'));
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(api.updatePushToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops both stale actions and in-flight prompts when accounts change', async () => {
+    Notifications.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+    let complete;
+    api.getNotificationPreferences.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const hook = renderHook(id => usePushNotifications(true, { id, onboardingCompleted: true }), { initialProps: 'a' });
+    const oldRequest = hook.result.current.requestPushPermission;
+    await act(async () => { oldRequest('new_message'); });
+    expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
+    hook.rerender('b');
+    await act(async () => { complete({ push_enabled: true }); await oldRequest('post_replies'); });
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(api.updatePushToken).not.toHaveBeenCalled();
+    await act(async () => hook.result.current.requestPushPermission('new_message'));
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   });
 
   it('retries failed token registration and cancels retries on unmount', async () => {

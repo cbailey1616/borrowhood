@@ -72,6 +72,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
 
   const empty = !loading && !loadError && neighborhoods.length === 0;
   const query = search.trim().toLocaleLowerCase();
+  const showSearch = neighborhoods.length > 4 || search.length > 0;
   const matches = neighborhoods.filter(item => item.name?.toLocaleLowerCase().includes(query));
   const selected = matches.find(item => item.id === selectedId);
   useEffect(() => {
@@ -135,13 +136,13 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
 
   return <>
     <OnboardingLayout step={2} keyboardAvoiding
-      title="Find your neighborhood" description="Join now to share items and chat, or choose one later in Profile."
+      title="Find your neighborhood" description={empty ? 'You can start a group here or join one later from Profile.' : 'Join a local group to borrow items and chat. You choose who sees each post.'}
       onBack={() => navigation.navigate('OnboardingTown')} busy={busy}
       buttonTestID="Onboarding.Neighborhood.continue"
       buttonLabel={actionLabel(selected, empty, loadError)} onContinue={loadError ? load : empty ? openCreate : () => proceed()}
       disabled={loading || (!loadError && !empty && !selected)} error={error}
       secondaryActions={<HapticPressable testID="Onboarding.Neighborhood.skip" accessibilityRole="button" disabled={busy} onPress={() => proceed(true)} style={styles.linkButton}>
-        <Text style={styles.link}>Not now</Text>
+        <Text style={styles.link}>Join later</Text>
       </HapticPressable>}>
       <View style={styles.location}><Ionicons name="location-outline" size={22} illustrated={false} color={COLORS.primary} />
         <Text maxFontSizeMultiplier={1.4} style={styles.locationText}>{[user?.city, user?.state].filter(Boolean).join(', ')}</Text></View>
@@ -153,13 +154,13 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
         </View> : empty ? <View style={styles.emptyCard}>
           <Ionicons name="home" size={48} illustrated />
           <Text style={styles.emptyTitle}>No neighborhoods nearby yet</Text>
-          <Text style={styles.detail}>Start one and invite your neighbors.</Text>
+          <Text style={styles.detail}>Start with a few neighbors you know.</Text>
         </View> : <>
-          <View style={styles.search}>
+          {showSearch && <View style={styles.search}>
             <Ionicons name="search" size={22} illustrated={false} color={COLORS.primary} />
             <TextInput accessibilityLabel="Search neighborhoods" placeholder="Search neighborhoods" placeholderTextColor={COLORS.textMuted}
               value={search} onChangeText={setSearch} editable={!busy} style={styles.searchInput} autoCorrect={false} />
-          </View>
+          </View>}
           {!matches.length && <Text style={styles.noMatch}>No matching neighborhoods. Try another name.</Text>}
           {!!matches.length && <View style={styles.listRows}>
           {matches.map((item, index) => <HapticPressable key={item.id} accessibilityRole="radio" scaleDown={1}
@@ -173,6 +174,12 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
             <Ionicons name={item.id === selectedId ? 'checkmark-circle-outline' : 'ellipse-outline'} size={22} illustrated={false} color={COLORS.primary} />
             {index < matches.length - 1 && <View style={styles.rowSeparator} />}
           </HapticPressable>)}</View>}
+          {!!selected && !selected.isMember && !selected.rejoinStatus && (
+            <View style={styles.visibility} accessibilityLiveRegion="polite">
+              <Ionicons name="people" illustrated={false} color={COLORS.primary} size={21} />
+              <Text style={[styles.detail, styles.notice]}>Joining lets other members see you in the group. Your items stay private until you share them.</Text>
+            </View>
+          )}
           {selected?.rejoinStatus === 'pending' && <Text style={styles.detail} accessibilityLiveRegion="polite">Waiting for a neighborhood steward. You can continue setting up your account.</Text>}
           <HapticPressable accessibilityRole="button" disabled={busy} onPress={openCreate} style={styles.linkButton}>
             <Text style={styles.link}>Create a neighborhood</Text>
@@ -208,6 +215,8 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
   </>;
 }
 const styles = StyleSheet.create({
+  visibility: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 8, paddingVertical: 8, gap: 10 },
+  notice: { flex: 1 },
   location: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 16 },
   locationText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text, flexShrink: 1 , },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginBottom: 12 },

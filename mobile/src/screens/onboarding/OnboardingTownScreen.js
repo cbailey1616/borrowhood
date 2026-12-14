@@ -23,6 +23,7 @@ export default function OnboardingTownScreen({ navigation }) {
   const [state, setState] = useState(normalizeUSState(user?.state));
   const [statePickerOpen, setStatePickerOpen] = useState(false);
   const [firstName, setFirstName] = useState(user?.firstName || '');
+  const [editName, setEditName] = useState(!user?.firstName?.trim() || locked);
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
@@ -68,17 +69,25 @@ export default function OnboardingTownScreen({ navigation }) {
   };
   return (
     <OnboardingLayout step={1} keyboardAvoiding
-      title="Where do you live?" description="Your town helps us show nearby items."
+      title="What’s your town?" description="We use your town and state to find nearby items and neighborhoods."
       buttonTestID="Onboarding.Town.continue" buttonLabel="Continue" onContinue={finish} busy={busy} disabled={locating} error={error}>
       <View style={styles.form}>
-        <View style={styles.field}>
+        {!editName ? (
+          <HapticPressable disabled={busy || locating} accessibilityLabel="Edit first name"
+            accessibilityValue={{ text: firstName }} style={styles.nameRow}
+            onPress={() => setEditName(true)}>
+            <Text style={styles.label}>First name</Text>
+            <Text numberOfLines={1} style={styles.name}>{firstName}</Text>
+            <Text style={styles.link}>Edit</Text>
+          </HapticPressable>
+        ) : <View style={styles.field}>
           <Text maxFontSizeMultiplier={1.4} style={styles.label}>Your first name</Text>
           <TextInput accessibilityLabel="Your first name" value={firstName} onChangeText={setFirstName}
             editable={!locked && !busy && !locating} autoCapitalize="words" autoCorrect={false} textContentType="givenName"
             maxLength={100} onFocus={() => setFocusedField('name')} onBlur={() => setFocusedField(null)}
             style={[styles.input, focusedField === 'name' && styles.focusedInput]}
             placeholder="First name" placeholderTextColor={COLORS.textMuted} />
-        </View>
+        </View>}
         <View style={styles.field}>
           <Text maxFontSizeMultiplier={1.4} style={styles.label}>Town or city</Text>
           <TextInput accessibilityLabel="Town or city" value={city} onChangeText={setCity}
@@ -119,13 +128,16 @@ export default function OnboardingTownScreen({ navigation }) {
       </View>
       <View style={styles.privacyNote}>
         <Ionicons name="lock-closed-outline" size={18} illustrated={false} color={COLORS.primary} />
-        <Text style={styles.privacyText}>{locked ? 'Name and town are locked after verification.' : 'Your street address stays private.'}</Text>
+        <Text style={styles.privacyText}>{locked ? 'Name and town are locked after verification.' : 'No street address needed. We use just your town and state.'}</Text>
       </View>
     </OnboardingLayout>
   );
 }
 const styles = StyleSheet.create({
   form: { gap: 20 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
+    paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.separator },
+  name: { ...TYPOGRAPHY.headline, color: COLORS.text, flex: 1 },
   field: { gap: 8 },
   label: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text , },
   input: { ...TYPOGRAPHY.headline, minHeight: 52, padding: 14, backgroundColor: COLORS.white,
@@ -140,6 +152,6 @@ const styles = StyleSheet.create({
   link: { ...TYPOGRAPHY.button, color: COLORS.primary , },
   locationButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -8 },
   locationText: { ...TYPOGRAPHY.button, color: COLORS.primary, flexShrink: 1 },
-  privacyNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  privacyNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 4 },
   privacyText: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flex: 1 },
 });
