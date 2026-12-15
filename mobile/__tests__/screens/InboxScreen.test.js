@@ -61,6 +61,15 @@ const chooseAction = (screen, label) => {
 };
 
 describe('InboxScreen', () => {
+  it('keeps the woodland visible behind the heading on both inbox tabs', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);
+    for (const index of [0, 1]) {
+      await act(async () => fireEvent.press(screen.getByTestId(`Inbox.segment.${index}`)));
+      expect(screen.getByTestId('Woodland.artwork', { includeHiddenElements: true })).toBeTruthy();
+      expect(screen.getByTestId('Header.content')).toHaveStyle({ backgroundColor: 'transparent' });
+    }
+  });
   it('refreshes once on foreground, skips ticks during a slow load and ignores a pre-background result', async () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     AppState.currentState = 'background';

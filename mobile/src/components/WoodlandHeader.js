@@ -9,8 +9,9 @@ const WOODLAND_TITLE_STYLE = {
   letterSpacing: 0,
 };
 
-export default function WoodlandHeader({ titleStyle, titleRowStyle, children, artwork = true, ...props }) {
-  return <NativeHeader {...props} backdrop={artwork ? <WoodlandBackdrop /> : null}
+// The landscape and its lower edge share the page color on every tab.
+export default function WoodlandHeader({ titleStyle, titleRowStyle, children, backgroundColor, ...props }) {
+  return <NativeHeader {...props} backgroundColor={backgroundColor} backdrop={<WoodlandBackdrop baseColor={backgroundColor} />}
     titleStyle={[WOODLAND_TITLE_STYLE, titleStyle]}
     titleRowStyle={[{ marginBottom: children ? SPACING.md : 0 }, titleRowStyle]}>
     {children}

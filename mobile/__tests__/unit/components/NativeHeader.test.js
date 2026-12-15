@@ -73,22 +73,20 @@ it('fills the larger Duo status gap without moving the heading', () => {
   } finally { reserved.mockRestore(); }
 });
 
-it('shortens Home artwork without moving controls into the reserved area', () => {
+it('keeps the full landscape above controls even if system UI requires more space', () => {
   const NativeHeader = require('../../../src/components/NativeHeader').default;
   const regions = require('../../../src/context/ReservedRegionsContext');
   const reserved = jest.spyOn(regions, 'useTopReservedSpace').mockReturnValue(0);
   try {
-    const header = compact => <NativeHeader compactBackdrop={compact} includeTopInset={false}
+    const header = () => <NativeHeader includeTopInset={false}
       title="Home" backdrop={<View />}><Text>Search</Text></NativeHeader>;
-    const screen = render(header(false));
+    const screen = render(header());
     const height = () => StyleSheet.flatten(screen.getByTestId('Header.artworkBand', { includeHiddenElements: true }).props.style).height;
-    const regular = height();
-    screen.rerender(header(true));
-    expect(height()).toBe(regular - 32);
+    expect(height()).toBe(112);
     const clearance = () => StyleSheet.flatten(screen.getByTestId('Header.controls').props.style).marginTop;
     const initial = clearance();
     reserved.mockReturnValue(164);
-    screen.rerender(header(true));
-    expect(clearance() - initial).toBe(164 - 80);
+    screen.rerender(header());
+    expect(clearance() - initial).toBe(164 - 112);
   } finally { reserved.mockRestore(); }
 });

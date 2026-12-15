@@ -442,7 +442,7 @@ export default function MyItemsScreen({ navigation }) {
 
   return (
     <View testID="MyItems.page" style={styles.container}>
-      <WoodlandHeader title="My items" artwork={false} backgroundColor={COLORS.surface} style={styles.header}
+      <WoodlandHeader title="My items" backgroundColor={COLORS.surface} style={styles.header}
         titleRowStyle={styles.headerTitleRow} rightElement={activeTab < 2 &&
         <HapticPressable pressedBackgroundColor={COLORS.cardHover} accessibilityRole="button" accessibilityLabel={activeTab === 0 ? 'Add an item' : 'Post in Wanted'}
           onPress={() => navigation.navigate(activeTab === 0 ? 'CreateListing' : 'CreateRequest')} style={styles.compactAdd}>

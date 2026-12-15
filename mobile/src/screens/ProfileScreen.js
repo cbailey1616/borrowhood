@@ -156,7 +156,7 @@ export default function ProfileScreen({ navigation, route }) {
 
   return (
     <View style={styles.container}>
-      <WoodlandHeader title="Profile" />
+      <WoodlandHeader title="Profile" backgroundColor={COLORS.surface} />
 
       <ScrollView
         testID="Profile.scroll"

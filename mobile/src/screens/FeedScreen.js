@@ -16,7 +16,6 @@ import { FeedSeenContext } from '../hooks/useInboxBadges';
 import * as Notifications from 'expo-notifications';
 import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
-import FeedWoodlandBackdrop from '../components/FeedWoodlandBackdrop';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import {
   View,
@@ -44,7 +43,7 @@ import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
 import SearchBar from '../components/SearchBar';
 import ActionSheet from '../components/ActionSheet';
-import NativeHeader from '../components/NativeHeader';
+import WoodlandHeader from '../components/WoodlandHeader';
 import { SkeletonCard } from '../components/SkeletonLoader';
 import ShimmerImage from '../components/ShimmerImage';
 import { useAuth } from '../context/AuthContext';
@@ -131,7 +130,7 @@ export default function FeedScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const reservedBottom = useTopReservedSpace();
   const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
-  const { user, refreshUser, isGracePeriodActive, feedWoodlandScene = 0 } = useAuth();
+  const { user, refreshUser, isGracePeriodActive } = useAuth();
   const { showToast, showError } = useError();
   const saved = useSavedListings(navigation, user?.id, { showToast, showError });
   const [feed, setFeed] = useState([]);
@@ -747,14 +746,13 @@ export default function FeedScreen({ navigation, route }) {
       <View style={styles.feedViewport}>
         <Animated.View testID="Feed.header" onLayout={feedHeader.onLayout}
           style={[styles.feedHeader, { width: feedWidth, left: (availableWidth - feedWidth) / 2 }, feedHeader.style]}>
-          <NativeHeader compactBackdrop backgroundColor={FEED.bg}
-            backdrop={<FeedWoodlandBackdrop width={feedWidth} sceneIndex={feedWoodlandScene} baseColor={FEED.bg} />}
+          <WoodlandHeader backgroundColor={FEED.bg}
             title="Borrowhood"
             style={styles.feedHeaderSurface}
             titleStyle={[styles.feedTitle, width < 375 && styles.feedTitleCompact]}
             titleRowStyle={styles.feedTitleRow}
             leftElement={<Image source={require('../../assets/logo.png')} contentFit="contain" transition={0}
-              style={styles.brandMark} accessible={false} />}
+              style={[styles.brandMark, width < 375 && styles.brandMarkCompact]} accessible={false} />}
             rightElement={<HapticPressable scaleDown={0.97} onPress={() => setShowActionSheet(true)} haptic={null} testID="Feed.button.create" accessibilityLabel="Create a post" style={styles.addButton}>
               <Ionicons name="add" size={18} color={COLORS.surface} />
               <Text maxFontSizeMultiplier={1.4} style={styles.addButtonText}>Post</Text>
@@ -786,7 +784,7 @@ export default function FeedScreen({ navigation, route }) {
                 </View>
               </ScrollView>
             </>}
-          </NativeHeader>
+          </WoodlandHeader>
         </Animated.View>
         <BorrowhoodRefreshList
           onViewableItemsChanged={onViewableItemsChanged}
@@ -1045,7 +1043,8 @@ const styles = StyleSheet.create({
   feedTitle: { ...TYPOGRAPHY.h1, fontFamily: 'DMSans_700Bold', fontWeight: '700', letterSpacing: 0, color: COLORS.primaryDark },
   feedTitleCompact: { ...TYPOGRAPHY.title2, lineHeight: 32, fontFamily: 'DMSans_600SemiBold', fontWeight: '600' },
   feedTitleRow: { marginBottom: SPACING.lg },
-  brandMark: { width: 32, height: 32, flexShrink: 0 },
+  brandMark: { width: 36, height: 36, flexShrink: 0 },
+  brandMarkCompact: { width: 32, height: 32 },
   typeRibbon: { flexGrow: 0, flexShrink: 0 },
   typeRibbonCompact: { marginHorizontal: -SPACING.lg },
   typeRibbonContent: { flexGrow: 1 },

@@ -3,6 +3,7 @@ import {BottomTabBarHeightContext} from '@react-navigation/bottom-tabs';
 import {render,fireEvent,waitFor,act} from '@testing-library/react-native';
 import api from '../../src/services/api';
 import ProjectsScreen from '../../src/screens/ProjectsScreen';
+import IdeasScreen from '../../src/screens/IdeasScreen';
 import {projectItemState,projectProgress} from '../../src/utils/projectProgress';
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable',()=>require('react').forwardRef(({children,renderRightActions},ref)=><>{children}{renderRightActions?.()}</>));
 jest.mock('../../src/context/AuthContext',()=>({useAuth:()=>({user:{id:'me'}})}));
@@ -50,9 +51,12 @@ it('keeps an active exchange intact when its checklist row is removed',async()=>
  fireEvent.press(s.getByText('Remove from checklist'));
  await waitFor(()=>expect(api.deleteProjectItem).toHaveBeenCalledWith('project','slot'));
 });
-it('keeps the end of Ideas above the measured bottom ribbon',async()=>{
- const s=render(<BottomTabBarHeightContext.Provider value={110}><ProjectsScreen route={{}} navigation={navigation} embedded/></BottomTabBarHeightContext.Provider>);
+it('keeps Ideas between the woodland banner and measured bottom ribbon',async()=>{
+ const s=render(<BottomTabBarHeightContext.Provider value={110}><IdeasScreen navigation={navigation}/></BottomTabBarHeightContext.Provider>);
  await s.findByText('Borrow nearby');
+ expect(s.getByTestId('Woodland.artwork',{includeHiddenElements:true})).toBeTruthy();
+ fireEvent.press(s.getByLabelText('New plan'));
+ expect(navigation.push).toHaveBeenCalledWith('Projects',{custom:true});
  expect(s.getByTestId('Projects.scroll').props.contentContainerStyle.paddingBottom).toBe(134);
 });
 it('removes an item through its tap menu without swiping',async()=>{

@@ -414,7 +414,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
 
   return (
     <View style={styles.container}>
-      <WoodlandHeader title="Inbox" artwork={false} style={styles.header} titleRowStyle={styles.titleRow} rightElement={
+      <WoodlandHeader title="Inbox" backgroundColor={COLORS.surface} style={styles.header} titleRowStyle={styles.titleRow} rightElement={
         <View style={styles.headerActions}>
           {unreadOnly && <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.activeFilter}
             accessibilityLabel="Show all inbox items" onPress={() => selectUnreadOnly(false)}>
@@ -544,7 +544,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.surface,
   },
-  header: { backgroundColor: COLORS.surface, paddingBottom: 0, paddingHorizontal: SPACING.lg },
+  header: { paddingBottom: 0, paddingHorizontal: SPACING.lg },
   titleRow: { marginBottom: SPACING.xs },
   skeletonContainer: {
     padding: SPACING.lg,
@@ -555,7 +555,7 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   optionsButton: {
     width: 44, height: 44, borderRadius: RADIUS.full,
-    alignItems: 'center', justifyContent: 'center',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.materials.thick,
   },
   activeFilter: {
     minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs,

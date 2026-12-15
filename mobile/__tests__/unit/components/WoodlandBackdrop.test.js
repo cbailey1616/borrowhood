@@ -3,6 +3,7 @@ import { StyleSheet, Text } from 'react-native';
 import { render, fireEvent } from '@testing-library/react-native';
 import FeedWoodlandBackdrop from '../../../src/components/FeedWoodlandBackdrop';
 import WoodlandHeader from '../../../src/components/WoodlandHeader';
+import { COLORS } from '../../../src/utils/config';
 import { FEED_WOODLAND_SCENES, feedWoodlandSvg } from '../../../src/assets/feed-woodland-scenes';
 
 jest.mock('../../../src/context/AuthContext', () => ({ useAuth: () => ({ feedWoodlandScene: 4 }) }));
@@ -36,9 +37,15 @@ it('overlaps the bold heading with the scene while keeping tabs separate', () =>
   expect(screen.queryByTestId('Woodland.tabs.fade', { includeHiddenElements: true })).toBeNull();
 });
 
-it('keeps the semibold profile heading without decorative artwork', () => {
-  const screen = render(<WoodlandHeader title="Profile" artwork={false} />);
-  expect(screen.queryByTestId('Woodland.artwork', { includeHiddenElements: true })).toBeNull();
+it('uses the session landscape and blends its lower edge into the current tab', () => {
+  const screen = render(<WoodlandHeader title="Profile" backgroundColor={COLORS.surface} />);
+  const hidden = { includeHiddenElements: true };
+  fireEvent(screen.getByTestId('Woodland.frame', hidden), 'layout', {
+    nativeEvent: { layout: { width: 393, height: 171 } },
+  });
+  const image = screen.getByTestId('Woodland.artwork', hidden);
+  const source = Array.isArray(image.props.source) ? image.props.source[0] : image.props.source;
+  expect(decodeURIComponent(source.uri.split(',')[1])).toBe(feedWoodlandSvg(4, 393, 171, COLORS.surface));
   expect(StyleSheet.flatten(screen.getByText('Profile').props.style).fontFamily).toBe('DMSans_600SemiBold');
 });
 

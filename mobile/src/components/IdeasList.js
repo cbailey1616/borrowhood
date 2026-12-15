@@ -1,18 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 import { projectProgress, progressLabel } from '../utils/projectProgress';
 import HapticPressable from './HapticPressable';
 import Icon from './Icon';
 import PlanSwipeRow from './PlanSwipeRow';
 import ProjectIllustration from './ProjectIllustration';
 
-export function NewPlanButton({ navigation }) {
+export function NewPlanButton({ navigation, onArtwork = false }) {
   return (
     <HapticPressable
       accessibilityLabel="New plan"
       testID="Ideas.newPlan"
-      style={styles.newPlan}
+      style={[styles.newPlan, onArtwork && styles.bannerButton]}
+      pressedBackgroundColor={COLORS.cardHover}
       onPress={() => navigation.push('Projects', { custom: true })}
     >
       <Icon name="add" size={21} />
@@ -171,6 +172,7 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
 
 const styles = StyleSheet.create({
   newPlan: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  bannerButton: { paddingHorizontal: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.materials.thick },
   link: { ...TYPOGRAPHY.button, color: COLORS.primary },
   heading: { ...TYPOGRAPHY.title3, color: COLORS.text, marginBottom: 5 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: SPACING.lg },

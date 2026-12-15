@@ -23,7 +23,6 @@ export default function NativeHeader({
   style,
   children,
   backdrop,
-  compactBackdrop = false,
   backgroundColor = COLORS.background,
   includeTopInset = true,
   includeSideInsets = true,
@@ -36,8 +35,8 @@ export default function NativeHeader({
   // Only the row crossing system UI needs horizontal clearance.
   // Fill the space already reserved for the corner status UI instead of
   // leaving a blank band between the landscape and the page content.
-  const artworkHeight = backdrop ? Math.max(topInset + (compactBackdrop ? 80 : 112), reservedBottom - SPACING.sm) : 0;
-  const contentOrigin = backdrop ? topInset + (compactBackdrop ? 0 : SPACING.xl) : 0;
+  const artworkHeight = backdrop ? Math.max(topInset + 112, reservedBottom - SPACING.sm) : 0;
+  const contentOrigin = backdrop ? topInset + SPACING.xl : 0;
   const artworkOverlap = artworkHeight - contentOrigin;
   const contentTop = StyleSheet.flatten(style)?.paddingTop ?? (backdrop ? SPACING.md : topInset + SPACING.md);
   const [titleFrame, setTitleFrame] = useState(null);

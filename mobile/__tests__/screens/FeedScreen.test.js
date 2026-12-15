@@ -49,6 +49,14 @@ beforeEach(() => {
 });
 
 describe('FeedScreen', () => {
+  it('keeps the full woodland banner and Post action on an empty Home feed', async () => {
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByTestId('Feed.button.create');
+    const hidden = { includeHiddenElements: true };
+    expect(screen.getByTestId('Header.artworkBand', hidden)).toHaveStyle({ height: 112 });
+    expect(screen.getByTestId('Woodland.artwork', hidden)).toBeTruthy();
+  });
   it('opens one post menu with a full-screen dismiss target and both posting routes', async () => {
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);

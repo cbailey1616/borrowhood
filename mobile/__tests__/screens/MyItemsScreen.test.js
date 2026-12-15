@@ -211,7 +211,7 @@ describe('MyItemsScreen', () => {
     for (const name of ['Items', 'Wanted posts', 'Requests sent', 'Saved']) {
       expect(await screen.findByRole('tab', { name })).toBeTruthy();
     }
-    expect(screen.queryByTestId('Header.artworkBand', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByTestId('Woodland.artwork', { includeHiddenElements: true })).toBeTruthy();
   });
 
   // My Items opens the owner's inventory, with exchanges and requests secondary.
