@@ -32,6 +32,49 @@ beforeEach(() => {
 
 describe('CreateListingScreen', () => {
   const route = { params: {} };
+  it.each([
+    ['giveaway', 'Giveaway'], ['sell', 'Sell'], [undefined, 'Lend'], ['unknown', 'Lend'],
+  ])('starts a fresh item with an editable listing type for %s', async (initialListingType, label) => {
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const params = { initialListingType };
+    const screen = render(<Screen navigation={mockNavigation} route={{ params }} />);
+    await screen.findByText('Post to Friends');
+    expect(screen.getByRole('radio', { name: label, checked: true })).toBeTruthy();
+    expect(Boolean(screen.queryByLabelText('Sale price'))).toBe(label === 'Sell');
+    const changed = label === 'Lend' ? 'Sell' : 'Lend';
+    fireEvent.press(screen.getByLabelText(changed));
+    screen.rerender(<Screen navigation={mockNavigation} route={{ params }} />);
+    expect(screen.getByRole('radio', { name: changed, checked: true })).toBeTruthy();
+    expect(api.createListing).not.toHaveBeenCalled();
+  });
+
+  it('preserves a saved sale when opening a new giveaway from Home', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'Table', listingType: 'sell', salePrice: '25' });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialListingType: 'giveaway' } }} />);
+    const resume = await screen.findByText('Resume unfinished item');
+    expect(readDraft).toHaveBeenCalledWith('user-1.item.new');
+    expect(screen.getByRole('radio', { name: 'Giveaway', checked: true })).toBeTruthy();
+    expect(screen.getByLabelText('Listing title').props.value).toBe('');
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(deleteDraft).not.toHaveBeenCalled();
+    fireEvent.press(resume);
+    expect(screen.getByRole('radio', { name: 'Sell', checked: true })).toBeTruthy();
+    expect(screen.getByDisplayValue('Table')).toBeTruthy();
+    expect(screen.getByDisplayValue('25')).toBeTruthy();
+  });
+
+  it.each([
+    [{ requestMatch: { id: 'match', title: 'Ladder' } }, 'Lend'],
+    [{ relistFrom: { id: 'relist', title: 'Ladder', listingType: 'giveaway' } }, 'Giveaway'],
+  ])('keeps the original type for %j even with a sale shortcut', async (source, label) => {
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { ...source, initialListingType: 'sell' } }} />);
+    await screen.findByDisplayValue('Ladder');
+    expect(screen.getByRole('radio', { name: label, checked: true })).toBeTruthy();
+    expect(screen.queryByLabelText('Sale price')).toBeNull();
+  });
+
   it.each([false, true])('starts the next item without the previous photo (submitted=%s)', async submitted => {
     let storedDraft = null;
     readDraft.mockImplementation(async () => storedDraft);

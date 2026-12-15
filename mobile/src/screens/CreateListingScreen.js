@@ -50,11 +50,13 @@ export default function CreateListingScreen({ navigation, route }) {
   const [categories, setCategories] = useState([]);
   const requestMatch = route?.params?.requestMatch;
   const requestMatchId = requestMatch?.id || null;
+  // Feed shortcuts only seed a fresh item. Keep the same draft available from Post.
+  const initialType = !requestMatch && !route?.params?.relistFrom && route?.params?.initialListingType;
 
   const draftScope = user?.id ? `${user.id}.item.${requestMatchId || route?.params?.relistFrom?.id || 'new'}` : null;
   const startNavigationTask = useNavigationTask(navigation, draftScope);
   const [formData, setFormData, draft] = useFormDraft(draftScope, {
-    listingType: 'lend',
+    listingType: ['giveaway', 'sell'].includes(initialType) ? initialType : 'lend',
     salePrice: '',
     title: '',
     description: '',

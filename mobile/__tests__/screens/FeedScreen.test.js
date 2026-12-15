@@ -118,7 +118,7 @@ describe('FeedScreen', () => {
       await screen.findByText('Drill wanted', {}, { timeout: 5000 });
       expect(await screen.findAllByTestId('Feed.exchanges')).toHaveLength(1);
       expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
-      expect(screen.queryByText('What would you like to do?')).toBeNull();
+      expect(screen.queryByText('Every neighborhood starts somewhere.')).toBeNull();
       screen.unmount();
     } finally {
       dimensions.mockRestore();
@@ -309,7 +309,7 @@ describe('FeedScreen', () => {
     const latestPostAt = '2026-09-12T12:00:00.000Z';
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<FeedSeenContext.Provider value={markSeen}><Screen navigation={mockNavigation} /></FeedSeenContext.Provider>);
-    await screen.findByText('What would you like to do?');
+    await screen.findByText('Every neighborhood starts somewhere.');
     const previous = api.getFeed.mock.calls.at(-1)[0].session;
     api.getFeed.mockClear();
     markSeen.mockClear();
@@ -331,7 +331,7 @@ describe('FeedScreen', () => {
     const subscribe = AppState.addEventListener.mockReturnValue({ remove });
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    await screen.findByText('What would you like to do?');
+    await screen.findByText('Every neighborhood starts somewhere.');
     const changeState = subscribe.mock.calls.at(-1)[1];
     act(() => changeState('background'));
     api.getFeed.mockClear();
@@ -440,18 +440,109 @@ describe('FeedScreen', () => {
     expect(api.getFeed).toHaveBeenCalledWith({ layout:'sections', page: 1, limit: 20, session: expect.any(String) });
   });
 
-  it('offers both sharing and asking without competing filters or a join banner', async () => {
-    api.getCommunities.mockResolvedValue([]);
-    const FeedScreen = require('../../src/screens/FeedScreen').default;
-    const screen = render(<FeedScreen navigation={mockNavigation} />);
-    await screen.findByText('What would you like to do?');
-    expect(screen.queryByTestId('Feed.searchBar')).toBeNull();
-    expect(screen.queryByText('Join a nearby neighborhood')).toBeNull();
-    fireEvent.press(screen.getByLabelText('List an item'));
-    expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateListing');
-    fireEvent.press(screen.getByLabelText('Post in Wanted'));
-    expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest');
+  it.each([['listing', 'CreateListing'], ['request', 'CreateRequest']])(
+    'opens the shared Post menu from an empty All feed and lets you choose %s', async (action, destination) => {
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      await screen.findByText('Every neighborhood starts somewhere.');
+      expect(screen.getByTestId('Feed.typeRibbon')).toBeTruthy();
+      expect(screen.queryByText('Clear search and filters')).toBeNull();
+      expect(screen.queryByText('Join a nearby neighborhood')).toBeNull();
+      const button = screen.getByTestId('Feed.empty.action');
+      expect(button.props.accessibilityLabel).toBe('Create a post');
+      fireEvent.press(button);
+      fireEvent.press(await screen.findByTestId('Feed.create.' + action));
+      await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith(destination));
+      expect(api.createListing).not.toHaveBeenCalled();
+    });
+
+  it.each([
+    ['requests', 'Need something?', 'Post a request', ['CreateRequest']],
+    ['listings', 'Need to borrow something?', 'Ask a neighbor', ['CreateRequest']],
+    ['giveaway', 'Have something to pass along?', 'Give something away', ['CreateListing', { initialListingType: 'giveaway' }]],
+    ['sell', 'Ready to make some room?', 'Sell an item', ['CreateListing', { initialListingType: 'sell' }]],
+  ])('offers the right next step on the empty %s tab without suggesting filters', async (tab, title, label, args) => {
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByTestId('Feed.type.' + tab));
+    expect(await screen.findByRole('header', { name: title })).toBeTruthy();
+    expect(screen.queryByText('Clear search and filters')).toBeNull();
+    expect(screen.queryByText('Find a neighborhood')).toBeNull();
+    const button = screen.getByRole('button', { name: label });
+    expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(COLORS.primary);
+    fireEvent.press(button);
+    expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith(...args);
     expect(api.createListing).not.toHaveBeenCalled();
+  });
+
+  it('offers a retry instead of a posting prompt when loading Wanted fails', async () => {
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Every neighborhood starts somewhere.');
+    api.getFeed.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.press(screen.getByTestId('Feed.type.requests'));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByTestId('Feed.empty.action')).toBeNull();
+    fireEvent.press(retry);
+    await screen.findByText('Need something?');
+    expect(api.getFeed.mock.calls.at(-1)[0].type).toBe('requests');
+  });
+
+  it('keeps the town setup prompt when the member has no town', async () => {
+    const city = mockUser.city;
+    mockUser.city = null;
+    try {
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const choose = await screen.findByRole('button', { name: 'Choose town' });
+      expect(screen.queryByTestId('Feed.empty.action')).toBeNull();
+      fireEvent.press(choose);
+      expect(mockNavigation.navigate).toHaveBeenCalledWith('EditProfile');
+    } finally {
+      mockUser.city = city;
+    }
+  });
+
+  it('only offers to clear a real search and stays on Wanted when clearing it', async () => {
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByTestId('Feed.type.requests'));
+    await screen.findByText('Need something?');
+    const search = screen.getByPlaceholderText('What do you need?');
+    fireEvent.changeText(search, '  ');
+    expect(screen.queryByText('Clear search and filters')).toBeNull();
+    fireEvent.changeText(search, '  extra chairs ');
+    expect(screen.queryByText('No matches for “extra chairs”')).toBeNull();
+    await screen.findByText('No matches for “extra chairs”');
+    fireEvent.press(screen.getByText('Ask neighbors'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest', { initialTitle: 'extra chairs' });
+    api.getFeed.mockClear();
+    fireEvent.press(screen.getByText('Clear search and filters'));
+    await screen.findByText('Need something?');
+    expect(screen.getByTestId('Feed.type.requests').props.accessibilityState.selected).toBe(true);
+    expect(api.getFeed).toHaveBeenCalledTimes(1);
+    expect(api.getFeed.mock.calls[0][0].type).toBe('requests');
+    expect(api.getFeed.mock.calls[0][0]).not.toHaveProperty('search');
+    expect(screen.queryByText('Clear search and filters')).toBeNull();
+  });
+
+  it('keeps a selected tab when clearing filters with no matches', async () => {
+    api.getCategories.mockResolvedValue([{ id: 'cat-1', name: 'Tools' }, { id: 'cat-2', name: 'Garden' }]);
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByTestId('Feed.type.sell'));
+    await screen.findByText('Ready to make some room?');
+    fireEvent.press(screen.getByLabelText('Filter posts'));
+    fireEvent.press(await screen.findByLabelText('Filter by category'));
+    fireEvent.press(await screen.findByLabelText('Tools'));
+    fireEvent.press(screen.getByText('Done'));
+    await screen.findByText('No matches with these filters');
+    expect(screen.queryByText('Sell an item')).toBeNull();
+    fireEvent.press(screen.getByText('Clear search and filters'));
+    await screen.findByText('Ready to make some room?');
+    expect(api.getFeed.mock.calls.at(-1)[0].type).toBe('sell');
+    expect(api.getFeed.mock.calls.at(-1)[0]).not.toHaveProperty('categoryId');
   });
 
   it('offers one neighborhood link to a person without connections and loads posts after joining', async () => {
@@ -487,12 +578,12 @@ describe('FeedScreen', () => {
       if (state === 'unknown friends') api.getFriends.mockRejectedValue(new Error('Offline'));
       const Screen = require('../../src/screens/FeedScreen').default;
       const screen = render(<Screen navigation={mockNavigation} />);
-      await screen.findByText('What would you like to do?');
+      await screen.findByText('Every neighborhood starts somewhere.');
       await waitFor(() => expect(api.getCommunities).toHaveBeenCalledWith({ member: true }));
       if (state === 'joined') expect(api.getFriends).not.toHaveBeenCalled();
       expect(screen.queryByText('Find a neighborhood')).toBeNull();
       expect(screen.getByText('You choose who sees each post.')).toBeTruthy();
-      expect(screen.getByLabelText('Post in Wanted')).toBeTruthy();
+      expect(screen.getByTestId('Feed.empty.action')).toBeTruthy();
     }
   );
 
@@ -502,7 +593,7 @@ describe('FeedScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Ladder');
     fireEvent.press(screen.getByText('For sale'));
-    await screen.findByText('No matching items yet');
+    await screen.findByText('Ready to make some room?');
     expect(api.getCommunities).not.toHaveBeenCalled();
     expect(api.getFriends).not.toHaveBeenCalled();
     expect(screen.queryByText('Find a neighborhood')).toBeNull();
@@ -636,7 +727,7 @@ it('omits the exchange card when a borrow has ended and hides unread and setup b
  api.getCommunities.mockResolvedValue([]);
  const Screen=require('../../src/screens/FeedScreen').default;
  const screen=render(<Screen navigation={mockNavigation}/>);
- await screen.findByText('What would you like to do?');
+ await screen.findByText('Every neighborhood starts somewhere.');
  expect(screen.queryByTestId('Feed.exchanges')).toBeNull();
  expect(screen.queryByTestId('Feed.exchanges.overview')).toBeNull();
  expect(screen.queryByText('4 unread notifications')).toBeNull();
@@ -707,7 +798,7 @@ it('keeps an actionable reminder visible when all returned posts belong to you',
   await screen.findByText('Someone wants Ladder');
   expect(screen.queryByText('My item')).toBeNull();
   expect(screen.queryByText('Neighbors are looking for')).toBeNull();
-  expect(screen.getByText('What would you like to do?')).toBeTruthy();
+  expect(screen.getByText('Every neighborhood starts somewhere.')).toBeTruthy();
 });
 
 it('retains posts through hidden pages and stops loading at the real end', async () => {
@@ -785,17 +876,17 @@ it.each(['success', 'failure'])('keeps native refresh in control through a delay
 it('does not expand and collapse the empty feed ribbon during refresh', async () => {
   const Screen = require('../../src/screens/FeedScreen').default;
   const screen = render(<Screen navigation={mockNavigation} />);
-  await screen.findByText('What would you like to do?');
+  await screen.findByText('Every neighborhood starts somewhere.');
   let finish;
   api.getFeed.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh');
-  expect(screen.queryByTestId('Feed.searchBar')).toBeNull();
-  expect(screen.queryByTestId('Feed.typeRibbon')).toBeNull();
-  expect(screen.getByText('What would you like to do?')).toBeTruthy();
+  expect(screen.getByTestId('Feed.searchBar')).toBeTruthy();
+  expect(screen.getByTestId('Feed.typeRibbon')).toBeTruthy();
+  expect(screen.getByText('Every neighborhood starts somewhere.')).toBeTruthy();
   expect(screen.queryByLabelText('Loading items')).toBeNull();
   await act(async () => finish({ items: [], hasMore: false }));
-  expect(screen.queryByTestId('Feed.searchBar')).toBeNull();
-  expect(screen.getByText('What would you like to do?')).toBeTruthy();
+  expect(screen.getByTestId('Feed.searchBar')).toBeTruthy();
+  expect(screen.getByText('Every neighborhood starts somewhere.')).toBeTruthy();
 });
 
 it('keeps loaded pages, request cards, ranking session, and scroll position when returning from a post', async () => {

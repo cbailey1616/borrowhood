@@ -6,6 +6,7 @@ import { listingIcon } from '../utils/listingPresentation';
 import RequestTypeIcon from '../components/RequestTypeIcon';
 import { listingAvailability } from '../utils/listingAvailability';
 import ActionButton from '../components/ActionButton';
+import FeedEmptyState from '../components/FeedEmptyState';
 import { requestPresentation } from '../utils/requestPresentation';
 import ListingOffer from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
@@ -150,10 +151,12 @@ export default function FeedScreen({ navigation, route }) {
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [search, setSearch] = useState('');
+  const [loadedSearch, setLoadedSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const feedHeader = useFeedHeader({ pinned: searchFocused || reduceMotion || reservedBottom > 0, columns });
   const [activeFilters, setActiveFilters] = useState([]);
-  const underline = useTabUnderline(activeFilters[0] || 'all', reduceMotion, 28);
+  const postType = activeFilters[0] || 'all';
+  const underline = useTabUnderline(postType, reduceMotion, 28);
   const consumedBrowse = useRef(route?.params?.browseItems);
   const [neighborhood, setNeighborhood] = useState(route?.params?.neighborhoodItems || null);
   const consumedNeighborhood = useRef(null);
@@ -222,7 +225,6 @@ export default function FeedScreen({ navigation, route }) {
     api.recordFeedEvents([{ id: item.id, type: item.type, event: 'click' }]).catch(() => {});
     navigation.navigate(item.type === 'request' ? 'RequestDetail' : 'ListingDetail', { id: item.id });
   };
-  const hasFilters = !!neighborhood || !!search.trim() || activeFilters.length > 0 || visibilityFilters.length > 0 || categoryFilters.length > 0;
   const extraFilterCount = visibilityFilters.length + categoryFilters.length;
   const fetchFeed = useCallback(async (pageNum = 1, append = false, { resetScroll = true } = {}) => {
     if (append && feedInFlight.current) return;
@@ -281,6 +283,7 @@ export default function FeedScreen({ navigation, route }) {
     } finally {
       if (requestId !== feedRequest.current) return;
       feedInFlight.current = false;
+      if (!append) setLoadedSearch(search.trim());
       setIsFetching(false);
       setIsInitialLoad(false);
       setIsRefreshing(false);
@@ -306,7 +309,7 @@ export default function FeedScreen({ navigation, route }) {
     fetchBannerData();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The mount effect owns the first request. Later filter changes must fetch
     // even if an older initial request is still pending or has been superseded.
     if (!filtersInitialized.current) { filtersInitialized.current = true; return; }
@@ -317,8 +320,9 @@ export default function FeedScreen({ navigation, route }) {
     if (previousSearch.current === search) return;
     previousSearch.current = search;
     const timer = setTimeout(() => fetchFeed(1, false), 350);
+    // Switching tabs or filters already requests the latest search. Cancel any older debounce.
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, activeFilters, visibilityFilters, categoryFilters, neighborhood]);
 
   const fetchActiveDisputes = useCallback(async () => {
     try {
@@ -410,10 +414,9 @@ export default function FeedScreen({ navigation, route }) {
   };
 
   const clearSearchAndFilters = () => {
-    // The filter effect will refetch once with the cleared search.
+    // The type tabs are navigation. Keep the member on the current tab.
     previousSearch.current = '';
     setSearch('');
-    setActiveFilters([]);
     setVisibilityFilters([]);
     setCategoryFilters([]);
     setNeighborhood(null);
@@ -697,7 +700,19 @@ export default function FeedScreen({ navigation, route }) {
     return renderRequestItem(item, index);
   };
 
+  const startPost = () => {
+    if (postType === 'all') return setShowActionSheet(true);
+    if (postType === 'sell' || postType === 'giveaway') {
+      return navigation.navigate('CreateListing', { initialListingType: postType });
+    }
+    navigation.navigate('CreateRequest');
+  };
+
   const renderEmptyResults = () => {
+    const query = search.trim();
+    if ((isFetching && !isRefreshing) || query !== loadedSearch) {
+      return <ActivityIndicator style={{ padding: 40 }} color={COLORS.spinner} accessibilityLabel="Loading items" />;
+    }
     if (feedError) return (
       <View style={styles.emptyContainer}>
         <HeroIcon icon="cloud-offline-outline" size={72} />
@@ -714,14 +729,22 @@ export default function FeedScreen({ navigation, route }) {
         <ActionButton variant="primary" label="Choose town" onPress={() => navigation.navigate('EditProfile')} />
       </View>
     );
-    const query = search.trim();
-    const ask = () => navigation.navigate('CreateRequest', { initialTitle: query });
+    if (!query && !neighborhood && !extraFilterCount) {
+      return (
+        <FeedEmptyState type={postType} onPress={startPost}>
+          {postType === 'all' && (hasMore || !user.id
+            ? <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>
+            : <EmptyFeedSharingHint key={user.id} navigation={navigation} refreshing={isRefreshing} onJoined={fetchFeed} />)}
+        </FeedEmptyState>
+      );
+    }
+    const ask = () => query ? navigation.navigate('CreateRequest', { initialTitle: query }) : navigation.navigate('CreateRequest');
     return (
       <View style={styles.emptyContainer}>
-        <Text style={styles.emptyTitle}>{query ? `No matches for “${query}”` : 'No matching items yet'}</Text>
+        <Text style={styles.emptyTitle}>{query ? `No matches for “${query}”` : 'No matches with these filters'}</Text>
         <Text style={styles.emptySubtitle}>{query
           ? 'Start a Wanted post with your search. You can edit it before posting.'
-          : 'Try fewer filters or post in Wanted.'}</Text>
+          : 'Try a wider search or ask your neighbors for what you need.'}</Text>
         <ActionButton variant="primary" label={query ? 'Ask neighbors' : 'Clear search and filters'}
           onPress={query ? ask : clearSearchAndFilters} />
         <HapticPressable style={styles.emptyLink} accessibilityRole="button"
@@ -761,36 +784,34 @@ export default function FeedScreen({ navigation, route }) {
               <Text maxFontSizeMultiplier={1.4} style={styles.addButtonText}>Post</Text>
             </HapticPressable>}
           >
-            {(feed.length > 0 || requestCards.length > 0 || hasFilters || feedError || !user?.city) && <>
-              <View style={styles.searchRow}>
-                <SearchBar value={search} onChangeText={setSearch} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="What do you need?" onSubmitEditing={handleSearch} testID="Feed.searchBar" accessibilityLabel="Search items" style={styles.headerSearchBar} />
-                <HapticPressable haptic="selection" style={[styles.filtersButton, extraFilterCount > 0 && styles.filtersButtonActive]} onPress={() => setShowFiltersSheet(true)} testID="Feed.filters" accessibilityRole="button" accessibilityLabel="Filter posts" accessibilityValue={{ text: extraFilterCount ? `${extraFilterCount} filters selected` : 'Everyone, all categories' }}>
-                  <Ionicons name="filter" size={22} illustrated={false} color={extraFilterCount ? COLORS.surface : COLORS.primary} />
-                </HapticPressable>
+            <View style={styles.searchRow}>
+              <SearchBar value={search} onChangeText={setSearch} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="What do you need?" onSubmitEditing={handleSearch} testID="Feed.searchBar" accessibilityLabel="Search items" style={styles.headerSearchBar} />
+              <HapticPressable haptic="selection" style={[styles.filtersButton, extraFilterCount > 0 && styles.filtersButtonActive]} onPress={() => setShowFiltersSheet(true)} testID="Feed.filters" accessibilityRole="button" accessibilityLabel="Filter posts" accessibilityValue={{ text: extraFilterCount ? `${extraFilterCount} filters selected` : 'Everyone, all categories' }}>
+                <Ionicons name="filter" size={22} illustrated={false} color={extraFilterCount ? COLORS.surface : COLORS.primary} />
+              </HapticPressable>
+            </View>
+            {!!neighborhood && <HapticPressable haptic="selection" style={styles.neighborhoodFilter} accessibilityRole="button" accessibilityLabel="Clear neighborhood filter"
+              onPress={() => { setNeighborhood(null); setVisibilityFilters([]); }}>
+              <Ionicons name="people-outline" size={18} color={COLORS.primary} />
+              <Text maxFontSizeMultiplier={1.4} style={styles.neighborhoodFilterText} numberOfLines={1}>{neighborhood.name || 'Neighborhood'}</Text>
+              <Ionicons name="close" size={18} color={COLORS.primary} />
+            </HapticPressable>}
+            <ScrollView horizontal style={[styles.typeRibbon, width < 375 && styles.typeRibbonCompact]} contentContainerStyle={styles.typeRibbonContent} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <View style={styles.typeTabs} testID="Feed.typeRibbon" accessibilityRole="tablist" accessibilityLabel="Post type">
+                {FILTER_OPTIONS.map(option => {
+                  const selected = option.key === postType;
+                  const label = option.key === 'all' && neighborhood ? 'All items' : option.label;
+                  return <HapticPressable key={option.key} testID={`Feed.type.${option.key}`} accessibilityRole="tab"
+                    accessibilityLabel={label} accessibilityState={{ selected }} haptic={selected ? null : 'selection'}
+                    onLayout={event => underline.measure(option.key, event)}
+                    onPress={() => { if (!selected) setActiveFilters(option.key === 'all' ? [] : [option.key]); }}
+                    style={styles.typeTab}>
+                    <Text numberOfLines={1} style={[styles.typeTabText, selected && styles.typeTabTextActive]}>{label}</Text>
+                  </HapticPressable>;
+                })}
+                <Reanimated.View pointerEvents="none" accessible={false} style={[styles.typeTabIndicator, underline.style]} />
               </View>
-              {!!neighborhood && <HapticPressable haptic="selection" style={styles.neighborhoodFilter} accessibilityRole="button" accessibilityLabel="Clear neighborhood filter"
-                onPress={() => { setNeighborhood(null); setVisibilityFilters([]); }}>
-                <Ionicons name="people-outline" size={18} color={COLORS.primary} />
-                <Text maxFontSizeMultiplier={1.4} style={styles.neighborhoodFilterText} numberOfLines={1}>{neighborhood.name || 'Neighborhood'}</Text>
-                <Ionicons name="close" size={18} color={COLORS.primary} />
-              </HapticPressable>}
-              <ScrollView horizontal style={[styles.typeRibbon, width < 375 && styles.typeRibbonCompact]} contentContainerStyle={styles.typeRibbonContent} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                <View style={styles.typeTabs} testID="Feed.typeRibbon" accessibilityRole="tablist" accessibilityLabel="Post type">
-                  {FILTER_OPTIONS.map(option => {
-                    const selected = option.key === 'all' ? activeFilters.length === 0 : activeFilters.includes(option.key);
-                    const label = option.key === 'all' && neighborhood ? 'All items' : option.label;
-                    return <HapticPressable key={option.key} testID={`Feed.type.${option.key}`} accessibilityRole="tab"
-                      accessibilityLabel={label} accessibilityState={{ selected }} haptic={selected ? null : 'selection'}
-                      onLayout={event => underline.measure(option.key, event)}
-                      onPress={() => { if (!selected) setActiveFilters(option.key === 'all' ? [] : [option.key]); }}
-                      style={styles.typeTab}>
-                      <Text numberOfLines={1} style={[styles.typeTabText, selected && styles.typeTabTextActive]}>{label}</Text>
-                    </HapticPressable>;
-                  })}
-                  <Reanimated.View pointerEvents="none" accessible={false} style={[styles.typeTabIndicator, underline.style]} />
-                </View>
-              </ScrollView>
-            </>}
+            </ScrollView>
           </WoodlandHeader>
         </Animated.View>
         <BorrowhoodRefreshList
@@ -850,28 +871,7 @@ export default function FeedScreen({ navigation, route }) {
               </View>
             ) : null
           }
-          ListEmptyComponent={carouselRequests.length ? null : <View>{renderBanners()}{isFetching && !isRefreshing ? <ActivityIndicator style={{ padding: 40 }} color={COLORS.spinner} accessibilityLabel="Loading items" /> : !feedError && !hasFilters && user?.city ? (
-            <View style={styles.welcomeContainer}>
-              <HeroIcon icon="home-outline" size={88} />
-              <Text style={styles.emptyTitle}>What would you like to do?</Text>
-              <Text style={styles.welcomeSubtitle}>No posts nearby yet. Start by sharing or asking.</Text>
-              <View style={styles.welcomeActions}>
-                <HapticPressable accessibilityRole="button" accessibilityLabel="List an item" style={styles.welcomeAction} onPress={() => navigation.navigate('CreateListing')}>
-                  <Ionicons name="basket" size={22} color={COLORS.primary} />
-                  <View style={{ flex: 1 }}><Text maxFontSizeMultiplier={1.4} style={styles.welcomeActionTitle}>List an item</Text><Text maxFontSizeMultiplier={1.4} style={styles.welcomeActionNote}>Lend, sell or give something away.</Text></View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
-                </HapticPressable>
-                <View style={styles.welcomeSeparator} />
-                <HapticPressable accessibilityRole="button" accessibilityLabel="Post in Wanted" style={styles.welcomeAction} onPress={() => navigation.navigate('CreateRequest')}>
-                  <RequestTypeIcon size={22} />
-                  <View style={{ flex: 1 }}><Text maxFontSizeMultiplier={1.4} style={styles.welcomeActionTitle}>Post in Wanted</Text><Text maxFontSizeMultiplier={1.4} style={styles.welcomeActionNote}>Ask for an item or help.</Text></View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
-                </HapticPressable>
-              </View>
-              {hasMore || !user.id ? <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>
-                : <EmptyFeedSharingHint key={user.id} navigation={navigation} refreshing={isRefreshing} onJoined={fetchFeed} />}
-            </View>
-          ) : renderEmptyResults()}</View>}
+          ListEmptyComponent={carouselRequests.length ? null : <View>{renderBanners()}{renderEmptyResults()}</View>}
         />
       </View>
 
@@ -1848,10 +1848,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: SPACING.xxl,
   },
-  emptyIconWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   emptyTitle: {
     ...TYPOGRAPHY.h2,
     color: COLORS.text,
@@ -1870,12 +1866,5 @@ const styles = StyleSheet.create({
   },
   emptyLink: { minHeight: 48, justifyContent: 'center', paddingHorizontal: SPACING.md },
   emptyLinkText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
-  welcomeContainer: { alignItems: 'center', paddingTop: SPACING.xl, paddingBottom: SPACING.xxl },
-  welcomeSubtitle: { ...TYPOGRAPHY.body, color: COLORS.textSecondary, textAlign: 'center', marginTop: SPACING.sm, paddingHorizontal: SPACING.lg, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
-  welcomeActions: { ...CARD_SURFACE, alignSelf: 'stretch', marginTop: SPACING.xl, overflow: 'hidden' },
-  welcomeAction: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, padding: SPACING.lg, minHeight: 72 },
-  welcomeSeparator: { height: StyleSheet.hairlineWidth, backgroundColor: COLORS.separator, marginLeft: SPACING.lg + 22 + SPACING.md },
-  welcomeActionTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  welcomeActionNote: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: SPACING.xs, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
   welcomePrivacy: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginTop: SPACING.lg, textAlign: 'center' },
 });
