@@ -1,8 +1,7 @@
 import TextInput from '../../components/AppTextInput';
-import { useRef, useState } from 'react';
-import { View, Text, Keyboard, ActivityIndicator, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, Keyboard, AppState, Linking, ActivityIndicator, StyleSheet } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
-import * as Location from 'expo-location';
 import HapticPressable from '../../components/HapticPressable';
 import OnboardingLayout from '../../components/OnboardingLayout';
 import { Ionicons } from '../../components/Icon';
@@ -11,44 +10,88 @@ import useNavigationTask from '../../hooks/useNavigationTask';
 import api from '../../services/api';
 import { COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
 import { US_STATES, normalizeUSState, stateName } from '../../utils/usStates';
+import { findTown } from '../../utils/townLocation';
+
+const locationHelp = {
+  blocked: 'Location access is off for Borrowhood. Allow it in Settings or enter your town and state.',
+  denied: 'Enter your town and state manually to continue without location access.',
+  servicesOff: 'Location Services are off. Turn them on in device settings or enter your town and state.',
+  noTown: 'We couldn’t match this location to a town. Enter your town and state or try again.',
+  unavailable: 'We couldn’t find your location. Enter your town and state or try again.',
+  settingsFailed: 'Open Settings on your device to allow location access, or enter your town and state.',
+};
 
 export default function OnboardingTownScreen({ navigation }) {
   const { user, refreshUser } = useAuth();
-  const startTask = useNavigationTask(navigation, user?.id);
+  const locked = user?.isVerified === true;
+  const startTask = useNavigationTask(navigation, `${user?.id}:${locked}`);
   // Results require the current visit; loading flags follow the action lock
   // until it is released, including when navigation has blurred this screen.
   const action = useRef(null);
-  const locked = user?.isVerified === true;
+  const settingsVisit = useRef(null);
   const [city, setCity] = useState(user?.city || '');
   const [state, setState] = useState(normalizeUSState(user?.state));
   const [statePickerOpen, setStatePickerOpen] = useState(false);
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [editName, setEditName] = useState(!user?.firstName?.trim() || locked);
   const [busy, setBusy] = useState(false);
-  const [locating, setLocating] = useState(false);
+  const [locationStatus, setLocationStatus] = useState('');
+  const locating = locationStatus === 'locating';
+  const locationMessage = locationHelp[locationStatus];
+  const blocked = locationStatus === 'blocked';
   const [error, setError] = useState('');
   const [focusedField, setFocusedField] = useState(null);
-  const locate = async () => {
-    if (action.current || locked) return;
-    const isCurrent = startTask();
-    action.current = 'location';
-    Keyboard.dismiss(); setStatePickerOpen(false);
-    setLocating(true); setError('');
-    try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!isCurrent()) return;
-      if (permission.status !== 'granted') throw new Error('Enter your town and state manually to continue without location access.');
-      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      if (!isCurrent()) return;
-      const [address] = await Location.reverseGeocodeAsync(coords);
-      if (!isCurrent()) return;
-      const town = address?.city;
-      const stateCode = normalizeUSState(address?.region);
-      if (!town || !stateCode) throw new Error('Could not identify your town. Enter it manually.');
-      setCity(town); setState(stateCode);
-    } catch (e) { if (isCurrent()) setError(e.message || 'Could not find your town. Enter it manually.'); }
-    finally { action.current = null; setLocating(false); }
+  const clearLocation = () => {
+    settingsVisit.current = null;
+    if (action.current !== 'save') action.current = null;
+    setLocationStatus('');
   };
+  const locate = useCallback(async (fromSettings = false) => {
+    if (action.current || locked) return;
+    const visit = startTask();
+    action.current = visit;
+    const isCurrent = () => action.current === visit && visit();
+    Keyboard.dismiss(); setStatePickerOpen(false);
+    setLocationStatus('locating'); setError('');
+    let status = '';
+    try {
+      const result = await findTown(isCurrent, fromSettings);
+      if (!isCurrent()) return;
+      if (result.issue) status = result.issue;
+      else {
+        setCity(result.city); setState(result.state);
+        status = 'found';
+      }
+    } catch {
+      if (isCurrent()) status = 'unavailable';
+    } finally {
+      if (action.current === visit) {
+        action.current = null;
+        setLocationStatus(status);
+      }
+    }
+  }, [locked, startTask]);
+
+  const openSettings = async () => {
+    const visit = startTask();
+    settingsVisit.current = visit;
+    try { await Linking.openSettings(); }
+    catch {
+      if (settingsVisit.current !== visit) return;
+      settingsVisit.current = null;
+      if (visit()) setLocationStatus('settingsFailed');
+    }
+  };
+  useEffect(() => {
+    // Only resume a lookup the member explicitly sent to Settings.
+    const subscription = AppState.addEventListener('change', next => {
+      if (next !== 'active' || !settingsVisit.current) return;
+      const visit = settingsVisit.current;
+      settingsVisit.current = null;
+      if (visit()) locate(true);
+    });
+    return () => subscription.remove();
+  }, [locate]);
   const finish = async () => {
     if (action.current) return;
     if (!locked && !firstName.trim()) { setError('Enter your first name.'); return; }
@@ -90,7 +133,7 @@ export default function OnboardingTownScreen({ navigation }) {
         </View>}
         <View style={styles.field}>
           <Text maxFontSizeMultiplier={1.4} style={styles.label}>Town or city</Text>
-          <TextInput accessibilityLabel="Town or city" value={city} onChangeText={setCity}
+          <TextInput accessibilityLabel="Town or city" value={city} onChangeText={text => { clearLocation(); setCity(text); }}
             editable={!locked && !busy && !locating} autoCapitalize="words" autoCorrect={false}
             textContentType="addressCity" maxLength={100}
             onFocus={() => setFocusedField('city')} onBlur={() => setFocusedField(null)}
@@ -109,7 +152,8 @@ export default function OnboardingTownScreen({ navigation }) {
           </HapticPressable>
         </View>
         {statePickerOpen && <View style={styles.pickerCard}>
-          <Picker accessibilityLabel="State" testID="Onboarding.statePicker" selectedValue={state} onValueChange={setState}
+          <Picker accessibilityLabel="State" testID="Onboarding.statePicker" selectedValue={state}
+            onValueChange={code => { clearLocation(); setState(code); }}
             enabled={!busy && !locating} style={styles.picker} itemStyle={styles.pickerItem} dropdownIconColor={COLORS.primary}>
             <Picker.Item label="Choose state" value="" color={COLORS.textSecondary} />
             {US_STATES.map(([code, name]) => <Picker.Item key={code} label={name} value={code} color={COLORS.text} />)}
@@ -118,13 +162,25 @@ export default function OnboardingTownScreen({ navigation }) {
             <Text style={styles.link}>Done</Text>
           </HapticPressable>
         </View>}
-        {!locked && <HapticPressable accessibilityRole="button" accessibilityLabel="Use my current location"
-          testID="Onboarding.Town.useLocation"
-          accessibilityState={{ disabled: locating || busy, busy: locating }}
-          disabled={locating || busy} onPress={locate} style={styles.locationButton}>
-          {locating ? <ActivityIndicator color={COLORS.spinner} /> : <Ionicons name="location-outline" size={20} illustrated={false} color={COLORS.primary} />}
-          <Text style={styles.locationText}>{locating ? 'Finding your town…' : 'Use my current location'}</Text>
-        </HapticPressable>}
+        {!locked && <View style={styles.location}>
+          {locating ? <View style={styles.locationRow}>
+            <ActivityIndicator color={COLORS.spinner} />
+            <Text accessibilityLiveRegion="polite" style={styles.locationText}>Finding your town…</Text>
+            <HapticPressable accessibilityLabel="Cancel location lookup" onPress={clearLocation} style={styles.cancel}>
+              <Text style={styles.link}>Cancel</Text>
+            </HapticPressable>
+          </View> : locationStatus === 'found' ? <View style={styles.locationRow}>
+            <Ionicons name="checkmark-circle" size={20} illustrated={false} color={COLORS.primary} />
+            <Text accessibilityLiveRegion="polite" style={styles.locationText}>Found {city}, {state}</Text>
+          </View> : <>
+            {!!locationMessage && <Text accessibilityRole="alert" style={styles.locationHelp}>{locationMessage}</Text>}
+            <HapticPressable testID="Onboarding.Town.useLocation" disabled={busy}
+              onPress={blocked ? openSettings : () => locate()} style={styles.locationRow}>
+              <Ionicons name={blocked ? 'settings-outline' : 'location-outline'} size={20} illustrated={false} color={COLORS.primary} />
+              <Text style={styles.locationText}>{blocked ? 'Open Settings' : locationMessage ? 'Try again' : 'Use my current location'}</Text>
+            </HapticPressable>
+          </>}
+        </View>}
       </View>
       <View style={styles.privacyNote}>
         <Ionicons name="lock-closed-outline" size={18} illustrated={false} color={COLORS.primary} />
@@ -150,7 +206,10 @@ const styles = StyleSheet.create({
   pickerItem: { fontWeight: '400', fontFamily: 'DMSans_400Regular', color: COLORS.text, fontSize: TYPOGRAPHY.title3.fontSize },
   pickerDone: { minHeight: 48, justifyContent: 'center', alignItems: 'center', borderTopWidth: 1, borderTopColor: COLORS.border },
   link: { ...TYPOGRAPHY.button, color: COLORS.primary , },
-  locationButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -8 },
+  location: { marginTop: -8 },
+  locationRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  locationHelp: { ...TYPOGRAPHY.bodySmall, color: COLORS.text },
+  cancel: { minHeight: 44, paddingHorizontal: 8, marginLeft: 'auto', justifyContent: 'center' },
   locationText: { ...TYPOGRAPHY.button, color: COLORS.primary, flexShrink: 1 },
   privacyNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 4 },
   privacyText: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flex: 1 },

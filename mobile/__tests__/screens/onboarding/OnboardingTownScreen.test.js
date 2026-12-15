@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppState, Linking } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import api from '../../../src/services/api';
@@ -25,6 +26,11 @@ beforeEach(() => {
   api.completeOnboarding.mockResolvedValue({});
   api.updateOnboardingStep.mockResolvedValue({});
   mockRefreshUser.mockResolvedValue({});
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
 });
 
 describe('town setup', () => {
@@ -85,13 +91,95 @@ describe('town setup', () => {
   });
 
   it('fills both fields from location and saves a canonical state code', async () => {
-    Location.reverseGeocodeAsync.mockResolvedValueOnce([{ city: 'Upton', region: 'Massachusetts' }]);
+    Location.getCurrentPositionAsync.mockResolvedValueOnce({ coords: { latitude: 42, longitude: -71, heading: -1 } });
+    Location.reverseGeocodeAsync.mockResolvedValueOnce([
+      { city: null, region: 'Massachusetts', subregion: 'Worcester County' },
+      { city: ' Upton ', region: 'Massachusetts', isoCountryCode: 'US' },
+    ]);
     const screen = render(<Screen navigation={navigation} />);
     fireEvent.press(screen.getByText('Use my current location'));
     await screen.findByText('Massachusetts');
+    expect(Location.reverseGeocodeAsync).toHaveBeenCalledWith({ latitude: 42, longitude: -71 });
+    expect(screen.getByText('Found Upton, MA')).toBeTruthy();
     expect(screen.getByLabelText('Town or city').props.value).toBe('Upton');
+    expect(api.updateProfile).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Continue'));
     await waitFor(() => expect(api.updateProfile).toHaveBeenCalledWith({ city: 'Upton', state: 'MA', firstName: 'Chris' }));
+  });
+
+  it('offers Settings for a previous denial and resumes once after permission is granted', async () => {
+    const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    const events = jest.spyOn(AppState, 'addEventListener');
+    Location.requestForegroundPermissionsAsync.mockResolvedValueOnce({ status: 'denied', canAskAgain: false });
+    const screen = render(<Screen navigation={navigation} />);
+    fireEvent.press(screen.getByText('Use my current location'));
+    await screen.findByText(/Location access is off/);
+    const onState = events.mock.calls.find(([event]) => event === 'change')[1];
+    await act(async () => onState('active'));
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Open Settings' })));
+    expect(settings).toHaveBeenCalledTimes(1);
+    await act(async () => { onState('background'); onState('active'); onState('active'); });
+    expect(Location.getForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Found Boston, MA')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('Town or city'), 'Cambridge');
+    expect(screen.queryByText('Found Boston, MA')).toBeNull();
+  });
+
+  it('distinguishes disabled device services and retries without losing the form', async () => {
+    Location.hasServicesEnabledAsync.mockResolvedValueOnce(false);
+    const screen = render(<Screen navigation={navigation} />);
+    fireEvent.press(screen.getByText('Use my current location'));
+    await screen.findByText(/Location Services are off/);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Try again'));
+    await screen.findByText('Found Boston, MA');
+  });
+
+  it('preserves manual entry when a county, neighborhood or foreign state is all that is available', async () => {
+    Location.reverseGeocodeAsync.mockResolvedValueOnce([
+      { city: ' ', subregion: 'Worcester County', district: 'West Upton', region: 'MA' },
+      { city: 'Melbourne', region: 'Victoria', isoCountryCode: 'AU' },
+      { city: 'Windsor', region: 'CA', isoCountryCode: 'CA' },
+    ]);
+    const screen = render(<Screen navigation={navigation} />);
+    fireEvent.changeText(screen.getByLabelText('Town or city'), 'Upton');
+    chooseState(screen);
+    fireEvent.press(screen.getByText('Use my current location'));
+    await screen.findByText(/couldn’t match this location/);
+    expect(screen.getByLabelText('Town or city').props.value).toBe('Upton');
+    expect(screen.getByText('Massachusetts')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+  });
+
+  it('falls back to a recent fix if GPS is unavailable, but never saves automatically', async () => {
+    Location.getCurrentPositionAsync.mockRejectedValueOnce(new Error('native error'));
+    Location.getLastKnownPositionAsync.mockResolvedValueOnce({ coords: { latitude: 42, longitude: -71 } });
+    const screen = render(<Screen navigation={navigation} />);
+    fireEvent.press(screen.getByText('Use my current location'));
+    await screen.findByText('Found Boston, MA');
+    expect(Location.getLastKnownPositionAsync).toHaveBeenCalledWith({ maxAge: 60000, requiredAccuracy: 1000 });
+    expect(api.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'timeout'])('ignores a late native result after %s', async outcome => {
+    jest.useFakeTimers();
+    let resolve;
+    Location.reverseGeocodeAsync.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const screen = render(<Screen navigation={navigation} />);
+    await act(async () => fireEvent.press(screen.getByText('Use my current location')));
+    expect(screen.getByText('Finding your town…')).toBeTruthy();
+    if (outcome === 'cancel') fireEvent.press(screen.getByText('Cancel'));
+    else {
+      await act(async () => jest.advanceTimersByTimeAsync(5001));
+      expect(screen.getByText(/couldn’t find your location/)).toBeTruthy();
+    }
+    expect(screen.getByLabelText('Town or city').props.editable).toBe(true);
+    fireEvent.changeText(screen.getByLabelText('Town or city'), 'Upton');
+    await act(async () => resolve([{ city: 'Boston', region: 'MA' }]));
+    expect(screen.getByLabelText('Town or city').props.value).toBe('Upton');
+    expect(screen.getByText('Choose state')).toBeTruthy();
   });
 
   it('can finish manually after location permission is denied', async () => {
@@ -153,6 +241,7 @@ it('releases location controls without applying a result from a previous visit',
   Location.requestForegroundPermissionsAsync.mockReturnValueOnce(new Promise(done => { resolve = done; }));
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(screen.getByRole('button', { name: 'Use my current location' }));
+  await waitFor(() => expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1));
   act(() => visit.blur());
   await act(async () => visit.focus());
   expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();

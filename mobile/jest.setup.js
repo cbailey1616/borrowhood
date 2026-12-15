@@ -125,8 +125,11 @@ jest.mock('expo-image-picker', () => ({
 
 jest.mock('expo-location', () => ({
   Accuracy: { Balanced: 3 },
+  hasServicesEnabledAsync: jest.fn().mockResolvedValue(true),
+  getForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
   requestForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
   getCurrentPositionAsync: jest.fn().mockResolvedValue({ coords: { latitude: 42.36, longitude: -71.06 } }),
+  getLastKnownPositionAsync: jest.fn().mockResolvedValue(null),
   reverseGeocodeAsync: jest.fn().mockResolvedValue([{ city: 'Boston', region: 'MA' }]),
   geocodeAsync: jest.fn().mockResolvedValue([{ latitude: 42.36, longitude: -71.06 }]),
 }));
