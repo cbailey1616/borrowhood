@@ -26,11 +26,11 @@ it('shows the approved screen and comparison popup without a footer paragraph', 
   expect(screen.getByText('You can verify now or later from your profile.')).toBeTruthy();
   expect(screen.queryByText(/Borrowhood receives/)).toBeNull();
   expect(screen.queryByText('No payment required.')).toBeNull();
-  expect(screen.queryByLabelText('Browse Town borrowing. Not verified: Preview. Verified: Yes.')).toBeNull();
+  expect(screen.queryByText(/preview Town listings/)).toBeNull();
   fireEvent.press(screen.getByRole('button', { name: 'What does verification unlock?' }));
-  expect(screen.getByLabelText('Browse Town borrowing. Not verified: Preview. Verified: Yes.')).toBeTruthy();
+  expect(screen.getByText(/preview Town listings/)).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Close comparison' }));
-  expect(screen.queryByLabelText('Browse Town borrowing. Not verified: Preview. Verified: Yes.')).toBeNull();
+  expect(screen.queryByText(/preview Town listings/)).toBeNull();
 });
 it('completes setup when verification is skipped, without opening Stripe', async () => {
   const screen = render(<Screen navigation={navigation} />);

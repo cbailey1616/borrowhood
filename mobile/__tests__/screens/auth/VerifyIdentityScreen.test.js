@@ -22,15 +22,16 @@ describe('VerifyIdentityScreen', () => {
   it('renders verify screen with title', () => {
     const Screen = require('../../../src/screens/auth/VerifyIdentityScreen').default;
     const { getByText } = render(<Screen navigation={mockNavigation} route={route} />);
-    expect(getByText('Verify to borrow across town')).toBeTruthy();
+    expect(getByText('Borrow across town')).toBeTruthy();
   });
 
   it('explains which borrowing options need verification', () => {
     const Screen = require('../../../src/screens/auth/VerifyIdentityScreen').default;
-    const { getByLabelText } = render(<Screen navigation={mockNavigation} route={route} />);
-    expect(getByLabelText('Borrow from friends and neighbors. Not verified: Yes. Verified: Yes.')).toBeTruthy();
-    expect(getByLabelText('Browse Town borrowing. Not verified: Preview. Verified: Yes.')).toBeTruthy();
-    expect(getByLabelText('Borrow across Town. Not verified: No. Verified: Yes.')).toBeTruthy();
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    expect(screen.getByText(/still borrow from friends and neighbors/)).toBeTruthy();
+    expect(screen.getByText(/See who’s lending across town/)).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'What else can I do?' }));
+    expect(screen.getByText(/preview Town listings/)).toBeTruthy();
   });
 
   it('uses the guarded shared verification flow instead of opening an unchecked URL', async () => {

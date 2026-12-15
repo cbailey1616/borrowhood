@@ -3,7 +3,7 @@ import useNavigationTask from '../hooks/useNavigationTask';
 import VerificationPurchaseActions from '../components/VerificationPurchaseActions';
 import useVerificationOffer from '../hooks/useVerificationOffer';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ScrollView, useWindowDimensions } from 'react-native';
+import { ScrollView } from 'react-native';
 import { ENABLE_PAYMENTS } from '../utils/config';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -17,7 +17,6 @@ import { useError } from '../context/ErrorContext';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 import api from '../services/api';
 import HapticPressable from '../components/HapticPressable';
-import { haptics } from '../utils/haptics';
 import GateStepper from '../components/GateStepper';
 import { isUserVerified } from '../utils/auth';
 
@@ -28,8 +27,6 @@ export default function IdentityVerificationScreen({ navigation, route }) {
   const source = route?.params?.source || 'generic';
   const insets = useSafeAreaInsets();
   const totalSteps = route?.params?.totalSteps;
-  const { height, fontScale } = useWindowDimensions();
-  const inlineActions = height < 500 || fontScale >= 1.4;
   const hasAutoChained = useRef(false);
   const { showError } = useError();
   const [status, setStatus] = useState(null); // none, pending, processing, requires_input, verified
@@ -183,20 +180,9 @@ export default function IdentityVerificationScreen({ navigation, route }) {
   // Needs input / failed — show retry
   const needsRetry = status === 'requires_input';
 
-  // Context-aware title/subtitle
-  const getTitle = () => {
-    if (needsRetry) return 'Verification Needs Attention';
-    if (source === 'town_browse') return 'Verify to borrow across town';
-    if (ENABLE_PAYMENTS && source === 'rental_listing') return 'Verify to List Items';
-    return 'Verify to borrow across town';
-  };
-
-  const getSubtitle = () => {
-    if (needsRetry) return 'Your previous verification attempt needs additional information. Please try again.';
-    if (source === 'town_browse') return 'Verification helps build trust between neighbors.';
-    if (ENABLE_PAYMENTS && source === 'rental_listing') return 'Borrowers trust verified owners.';
-    return 'Verification helps build trust between neighbors.';
-  };
+  const listing = ENABLE_PAYMENTS && source === 'rental_listing';
+  const title = needsRetry ? 'Finish your ID check' : listing ? 'Verify to list items' : undefined;
+  const subtitle = needsRetry ? 'Stripe needs a little more information. Please try again.' : undefined;
 
   const actions = (
     <View style={[styles.actionFooter, { paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
@@ -228,11 +214,10 @@ export default function IdentityVerificationScreen({ navigation, route }) {
       )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.introductionContent}>
         <View style={styles.readableWidth}>
-          <VerificationIntroduction needsRetry={needsRetry} title={getTitle()} subtitle={getSubtitle()} />
+          <VerificationIntroduction title={title} subtitle={subtitle} />
         </View>
-        {inlineActions && actions}
+        {actions}
       </ScrollView>
-      {!inlineActions && actions}
     </View>
   );
 }
@@ -256,9 +241,9 @@ const styles = StyleSheet.create({
   processingContent: { justifyContent: 'flex-start' },
   processingIndicator: { alignItems: 'flex-start', marginBottom: SPACING.lg },
   processingCopy: { textAlign: 'left' },
-  introductionContent: { flexGrow: 1, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.xl },
+  introductionContent: { flexGrow: 1, paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm },
   readableWidth: { width: '100%', maxWidth: 520, alignSelf: 'center' },
-  actionFooter: { backgroundColor: COLORS.surface, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.borderLight },
+  actionFooter: { marginTop: 'auto', paddingTop: SPACING.lg },
   iconContainer: {
     alignItems: 'center',
     marginBottom: SPACING.xl,
@@ -305,9 +290,7 @@ const styles = StyleSheet.create({
   },
   tertiaryButton: {
     minHeight: 44,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
+    borderRadius: RADIUS.full,
     paddingVertical: SPACING.sm,
     alignItems: 'center',
     justifyContent: 'center',

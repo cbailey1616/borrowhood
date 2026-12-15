@@ -2,7 +2,7 @@ import VerificationIntroduction from '../../components/VerificationIntroduction'
 import VerificationPurchaseActions from '../../components/VerificationPurchaseActions';
 import useVerificationOffer from '../../hooks/useVerificationOffer';
 import useNavigationTask from '../../hooks/useNavigationTask';
-import { ScrollView, useWindowDimensions } from 'react-native';
+import { ScrollView } from 'react-native';
 import { useState, useRef, useEffect } from 'react';
 import {
   View,
@@ -22,8 +22,6 @@ export default function VerifyIdentityScreen({ navigation, route }) {
   const { user, refreshUser } = useAuth();
   const startNavigationTask = useNavigationTask(navigation, `${user?.id || ''}:${route?.params?.source || ''}`);
   const purchase = useVerificationOffer(navigation, startNavigationTask, user?.id);
-  const { height, fontScale } = useWindowDimensions();
-  const inlineActions = height < 500 || fontScale >= 1.4;
   const { showError, showToast } = useError();
   const [isLoading, setIsLoading] = useState(false);
   const [skipSheetVisible, setSkipSheetVisible] = useState(false);
@@ -134,9 +132,8 @@ export default function VerifyIdentityScreen({ navigation, route }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.secondaryButtonText}>I've already verified</Text>
           </HapticPressable>
         </View>
-        {inlineActions && actions}
+        {actions}
       </ScrollView>
-      {!inlineActions && actions}
 
       <ActionSheet
         isVisible={skipSheetVisible}
@@ -157,11 +154,11 @@ export default function VerifyIdentityScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  content: { flexGrow: 1, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.xl },
+  content: { flexGrow: 1, paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm, paddingBottom: SPACING.md },
   readableWidth: { width: '100%', maxWidth: 520, alignSelf: 'center' },
-  actionFooter: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.md, backgroundColor: COLORS.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.borderLight },
+  actionFooter: { marginTop: 'auto', paddingTop: SPACING.lg },
   secondaryButton: { borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, minHeight: 44, padding: SPACING.md, marginTop: SPACING.lg, alignItems: 'center', justifyContent: 'center' },
   secondaryButtonText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary },
-  skipButton: { minHeight: 44, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, paddingVertical: SPACING.sm, marginTop: SPACING.sm, alignItems: 'center', justifyContent: 'center' },
+  skipButton: { minHeight: 44, borderRadius: RADIUS.full, paddingVertical: SPACING.sm, marginTop: SPACING.sm, alignItems: 'center', justifyContent: 'center' },
   skipButtonText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary },
 });

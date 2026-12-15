@@ -1,27 +1,36 @@
 import React from 'react';
-import { Text, StyleSheet } from 'react-native';
+import { Text, View, StyleSheet, useWindowDimensions } from 'react-native';
 import VerificationComparison from './VerificationComparison';
-import { COLORS, TYPOGRAPHY } from '../utils/config';
+import FeedWoodlandBackdrop from './FeedWoodlandBackdrop';
+import Icon from './Icon';
+import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 export default function VerificationIntroduction({
-  needsRetry = false,
-  title = 'Verify to borrow across town',
-  subtitle = 'Verification helps build trust between neighbors.',
+  title = 'Borrow across town',
+  subtitle,
 }) {
+  const { width, height, fontScale } = useWindowDimensions();
+  const compact = height < 740 || fontScale > 1.2;
   return (
     <>
+      {!compact && (
+        <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.scene}>
+          <FeedWoodlandBackdrop sceneIndex={2} height={126} width={Math.min(width, 520)} />
+          <Icon name="home" size={54} illustrated style={styles.house} />
+        </View>
+      )}
       <Text style={styles.title} accessibilityRole="header">{title}</Text>
-      <Text style={styles.subtitle}>{subtitle}</Text>
-      <VerificationComparison />
-      <Text style={styles.privacy}>
-        Identity verification is securely provided by Stripe.
-      </Text>
+      {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+      <Text style={styles.privacy}>Stripe checks your photo ID and a selfie. Other members won’t see either.</Text>
+      <VerificationComparison collapsible />
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  title: { ...TYPOGRAPHY.largeTitle, fontSize: TYPOGRAPHY.h1.fontSize, lineHeight: 32, color: COLORS.text, textAlign: 'left' },
-  subtitle: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary, textAlign: 'left', marginTop: 8, marginBottom: 24 },
-  privacy: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, textAlign: 'left', marginTop: 16 },
+  scene: { height: 126, marginHorizontal: -SPACING.lg, alignItems: 'center' },
+  house: { marginTop: 21 },
+  title: { ...TYPOGRAPHY.h1, color: COLORS.text, textAlign: 'center', marginTop: 10 },
+  subtitle: { ...TYPOGRAPHY.body, color: COLORS.text, textAlign: 'center', marginTop: 8 },
+  privacy: { ...TYPOGRAPHY.subheadline, color: COLORS.textSecondary, textAlign: 'center', paddingHorizontal: 10, marginTop: 10, marginBottom: 18 },
 });
