@@ -125,7 +125,7 @@ describe('UserProfileScreen', () => {
     expect(identity.getByText('Alice Jones')).toBeTruthy();
     expect(identity.getByLabelText('Verified identity')).toBeTruthy();
     expect(screen.getByText('Boston, MA')).toBeTruthy();
-    expect(screen.queryByText('Archer')).toBeNull();
+    expect(screen.getByText('Archer')).toBeTruthy();
     expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
     expect(screen.queryByText('Rank')).toBeNull();
   });
@@ -140,12 +140,14 @@ describe('UserProfileScreen', () => {
     await act(async () => { onFocus(); });
     await screen.findByText('0% positive · 3 ratings');
     expect(screen.getByText('3 completed exchanges')).toBeTruthy();
+    expect(screen.getByText('Jester')).toBeTruthy();
     expect(screen.queryByText('New neighbor')).toBeNull();
     api.getUser.mockResolvedValue({ ...mockProfile, endorsement: { count: 10, percent: 40, score: 52 } });
     await act(async () => { onFocus(); });
     await screen.findByText('40% positive · 10 ratings');
     expect(screen.queryByText('0% positive · 3 ratings')).toBeNull();
-    fireEvent.press(screen.getByText('15 completed exchanges'));
+    expect(screen.queryByText('Jester')).toBeNull();
+    fireEvent.press(screen.getByText('Outlaw'));
     expect(screen.getByLabelText('Rating level: Needs work')).toBeTruthy();
   });
   it('shows the same exchange history when opening your own profile route', async () => {
@@ -154,7 +156,7 @@ describe('UserProfileScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-1' } }} />);
     await screen.findByText('Alice Jones');
     expect(screen.getByText('15 completed exchanges')).toBeTruthy();
-    expect(screen.queryByText('Archer')).toBeNull();
+    expect(screen.getByText('Archer')).toBeTruthy();
     expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
   });
 });

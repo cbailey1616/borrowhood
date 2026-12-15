@@ -17,7 +17,7 @@ it('keeps compact queue identities together without an exchange count', () => {
   expect(screen.getByText('Neighbor rating')).toBeTruthy();
 });
 
-it('explains New neighbor beneath the actual completed count', () => {
+it('shows New neighbor once alongside the actual completed count', () => {
   const screen = render(<MemberSummary profileHeader user={{ totalTransactions: 6, endorsement: { completedCount: 1, score: null } }}>
     <Text>Chris Bailey</Text>
   </MemberSummary>);
@@ -25,22 +25,22 @@ it('explains New neighbor beneath the actual completed count', () => {
   expect(identity.getByText('Chris Bailey')).toBeTruthy();
   expect(screen.getByText('1 completed exchange')).toBeTruthy();
   expect(screen.getByText('New neighbor')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: '1 completed exchange. New neighbor' }));
+  fireEvent.press(screen.getByRole('button', { name: 'New neighbor. 1 completed exchange' }));
   expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
 });
 
-it.each([false, true])('keeps verification by the name and reveals the rank from the exchange row (centered: %s)', centered => {
+it.each([false, true])('keeps verification by the name and shows the rank directly on the exchange row (centered: %s)', centered => {
   const screen = render(<MemberSummary profileHeader centered={centered} user={{ endorsement: { completedCount: 6, score: 85 } }}>
     <Text>Chris Bailey</Text><VerifiedBadge />
   </MemberSummary>);
   const identity = within(screen.getByTestId('MemberSummary.identity'));
   expect(identity.getByText('Chris Bailey')).toBeTruthy();
-  expect(screen.queryByText('Archer')).toBeNull();
+  expect(screen.getByText('Archer')).toBeTruthy();
   expect(identity.getByLabelText('Verified identity')).toBeTruthy();
   expect(screen.getByText('6 completed exchanges')).toBeTruthy();
   expect(screen.queryByText(/% positive/)).toBeNull();
   expect(StyleSheet.flatten(screen.getByTestId('MemberSummary.identity').props.style)).toMatchObject({ flexWrap: 'nowrap', alignItems: 'center' });
-  fireEvent.press(screen.getByLabelText('6 completed exchanges'));
+  fireEvent.press(screen.getByLabelText('Neighbor rank: Archer. 6 completed exchanges'));
   const row = within(screen.getByTestId('RankInfo.level.Archer'));
   expect(row.getByText('Archer')).toBeTruthy();
   expect(row.getByText('Good')).toBeTruthy();
@@ -59,8 +59,18 @@ it.each([false, true])('keeps profile names clear until a real rank is available
   screen.rerender(<MemberSummary profileHeader centered={centered} user={{ endorsement: { completedCount: 6, score: 85 } }}>
     <Text>Chris Bailey</Text><VerifiedBadge />
   </MemberSummary>);
-  fireEvent.press(screen.getByRole('button', { name: '6 completed exchanges' }));
+  fireEvent.press(screen.getByRole('button', { name: 'Neighbor rank: Archer. 6 completed exchanges' }));
   expect(within(screen.getByTestId('RankInfo.level.Archer')).getByText('Current')).toBeTruthy();
+});
+
+it.each([
+  [59, 'Outlaw'], [60, 'Jester'], [75, 'Archer'], [90, 'Ranger'], [97, 'Robin'],
+])('shows the illustrated %s level on the profile and opens its guide', (score, name) => {
+  const screen = render(<MemberSummary profileHeader user={{ endorsement: { completedCount: 3, score } }} />);
+  const row = screen.getByRole('button', { name: `Neighbor rank: ${name}. 3 completed exchanges` });
+  expect(within(row).getByText(name)).toBeTruthy();
+  fireEvent.press(row);
+  expect(within(screen.getByTestId(`RankInfo.level.${name}`)).getByText('Current')).toBeTruthy();
 });
 
 it.each([

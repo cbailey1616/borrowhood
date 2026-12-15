@@ -34,11 +34,12 @@ export default function MemberSummary({ user, children, centered = false, openRa
       {profileMeta}
       <HapticPressable style={styles.exchanges} onPress={() => setShowRanks(true)}
         pressedBackgroundColor={COLORS.cardHover}
-        accessibilityLabel={[exchangeLabel, isNew && 'New neighbor', feedbackLabel].filter(Boolean).join('. ')}
+        accessibilityLabel={[rank && (isNew ? rank.label : `Neighbor rank: ${rank.label}`), exchangeLabel, feedbackLabel].filter(Boolean).join('. ')}
         accessibilityHint="Shows how neighbor ranks work">
+        {rank && <Ionicons name={rank.icon} size={34} illustrated color={COLORS.primary} />}
         <View style={styles.exchangeInfo}>
-          <Text style={styles.exchangeLabel}>{exchangeLabel}</Text>
-          {isNew && <Text style={styles.secondary}>New neighbor</Text>}
+          {rank && <Text style={styles.rankName}>{rank.label}</Text>}
+          <Text style={rank ? styles.secondary : styles.exchangeLabel}>{exchangeLabel}</Text>
           {feedbackLabel && <Text style={styles.secondary}>{feedbackLabel}</Text>}
         </View>
         <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
@@ -62,6 +63,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.lg, marginTop: SPACING.lg, gap: SPACING.sm,
   },
   exchangeInfo: { flex: 1, gap: SPACING.xs },
+  rankName: { ...TYPOGRAPHY.headline, color: COLORS.primary },
   exchangeLabel: { ...TYPOGRAPHY.headline, color: COLORS.text },
   secondary: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   textCentered: { textAlign: 'center' },
