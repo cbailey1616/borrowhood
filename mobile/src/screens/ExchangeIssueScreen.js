@@ -21,6 +21,7 @@ const reasons = [
 
 export default function ExchangeIssueScreen({ navigation, route }) {
   const id = route.params?.transactionId;
+  const initialReason = reasons.some(option => option.key === route.params?.reason) ? route.params.reason : null;
   const startTask = useNavigationTask(navigation, id);
   const [transaction, setTransaction] = useState(null);
   const [receipt, setReceipt] = useState(null);
@@ -34,14 +35,20 @@ export default function ExchangeIssueScreen({ navigation, route }) {
   const [error, setError] = useState('');
   const [completed, setCompleted] = useState(false);
   const flight = useRef(false);
-  useEffect(() => { setReason(null); setDetail(''); setPhotos([]); setCompleted(false); setBusy(false); setPicking(false); }, [id]);
+  useEffect(() => { setReason(initialReason); setDetail(''); setPhotos([]); setCompleted(false); setBusy(false); setPicking(false); }, [id, initialReason]);
 
   const load = useCallback(async () => {
     const current = startTask();
     setLoading(true); setTransaction(null); setReceipt(null); setUnavailable(false); setError('');
     try {
       const [result,saved] = await Promise.all([api.getTransaction(id),api.getExchangeIssueStatus(id)]);
-      if (current()) { setTransaction(result); setReceipt(saved); }
+      if (current()) {
+        setTransaction(result); setReceipt(saved);
+        // Suggestions from the exchange are never authority to create a report.
+        if (!returnHelpGuidance(result)?.canReport && !(result.isLender && saved?.missingSubmitted)) {
+          setReason(previous => previous === 'non_return' ? null : previous);
+        }
+      }
     } catch (e) {
       if (current()) { setTransaction(null); setUnavailable([403,404].includes(e.status)); setError([403,404].includes(e.status) ? '' : e.message || 'Could not load this exchange. Try again.'); }
     } finally { if (current()) setLoading(false); }

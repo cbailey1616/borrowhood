@@ -79,3 +79,16 @@ it('can group waiting requests before loans without changing the default exchang
   expect(groups(['needs-you', 'pickup', 'waiting', 'in-use'])).toEqual(['waiting', 'in-use']);
   expect(groups()).toEqual(['in-use', 'waiting']);
 });
+
+it('prioritizes an open borrower response over routine loan activity and keeps other reports out of Needs you', () => {
+  const returnReport = { status: 'open', responseDueAt:'2026-10-03T16:00:00Z' };
+  const reported = { ...loan, id:'reported', returnReport };
+  const exchanges = trackedExchanges([{ ...loan, endDate:'2026-08-01' }, reported], 'me', now);
+  expect(exchanges[0]).toMatchObject({id:'reported', section:'needs-you', destination:{name:'ReturnHelp', params:{transaction:reported}}});
+  expect(exchanges[0].status).toMatch(/^Reply by /);
+  expect(track({returnReport:{...returnReport,responseDueAt:'2026-09-01T16:00:00Z'}}).status).toMatch(/^Reply was due /);
+  for (const change of [{responded:true},{resolved:true},{status:'confirmed'},{status:'dismissed'}]) {
+    expect(track({returnReport:{...returnReport,...change}}).section).toBe('in-use');
+  }
+  expect(track({returnReport,isBorrower:false}).section).toBe('in-use');
+});

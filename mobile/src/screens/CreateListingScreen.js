@@ -1,3 +1,4 @@
+import { postReceipt, privateOfferReceipt, returnWithReceipt } from '../utils/postReceipt';
 import useReduceMotion from '../hooks/useReduceMotion';
 import TextInput from '../components/AppTextInput';
 import GiveawayOptions from '../components/GiveawayOptions';
@@ -80,6 +81,8 @@ export default function CreateListingScreen({ navigation, route }) {
   const setListingType = value => setFormData(prev => ({ ...prev, listingType: value }));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [showDescription, setShowDescription] = useState(false);
+  const [addingPhotos, setAddingPhotos] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [failedPhotos, setFailedPhotos] = useState({});
   const [showPhotoActionSheet, setShowPhotoActionSheet] = useState(false);
@@ -140,12 +143,20 @@ export default function CreateListingScreen({ navigation, route }) {
   }, []);
 
   const audience = usePostAudiences({ user, navigation, formData, setFormData, draft,
+    initialCommunityId: route?.params?.initialCommunityId,
     keepPrivate: Boolean(requestMatchId || route?.params?.relistFrom) });
   const { communityId } = audience;
   const submitLabel = requestMatchId ? 'Send private offer' : audience.label;
   const busy = isSubmitting || isSavingDraft || !draft.ready;
   const disabled = busy || (!requestMatchId && Boolean(audience.problem));
   const draftDisabled = busy || draft.hasPendingDraft || !hasItemContent(formData);
+
+  const terms = [
+    !isSale && (!isGiveaway && formData.chargeFee
+      ? (formData.directFeeAmount ? `$${formData.directFeeAmount}/day` : 'Set fee') : 'Free'),
+    `${CONDITION_LABELS[formData.condition]} condition`,
+    !isGiveaway && `${formData.minDuration || 1}–${formData.maxDuration || 14} days`,
+  ].filter(Boolean).join(' · ');
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -241,7 +252,7 @@ export default function CreateListingScreen({ navigation, route }) {
     const data = overrideData || formData;
     let directFee;
     try { directFee = directFeePayload(data.listingType === 'sell' || (data.listingType === 'lend' && data.chargeFee), data.listingType === 'sell' ? data.salePrice : data.directFeeAmount, data.listingType === 'sell' ? 'flat' : 'day'); }
-    catch (error) { showError({ message: error.message }); return; }
+    catch (error) { if (!isSale) setShowDetails(true); showError({ message: error.message }); return; }
 
     const errors = {
       title: data.title.trim().length < 3,
@@ -311,7 +322,7 @@ export default function CreateListingScreen({ navigation, route }) {
           maxDuration: isGiveaway ? undefined : parseInt(data.maxDuration) || 14,
           listingType,
           photos: photoUrls.length > 0 ? photoUrls : undefined,
-          communityId: communityId || undefined,
+          communityId: requestMatchId ? undefined : communityId || undefined,
           requestMatchId: requestMatchId || undefined,
         };
       });
@@ -321,11 +332,10 @@ export default function CreateListingScreen({ navigation, route }) {
       haptics.success();
       await draft.clear().catch(() => showToast('Item saved. The local draft could not be cleared.', 'info'));
       if (!isCurrent()) return;
-      navigation.goBack();
-
-      if (result?.pricingDowngraded) {
-        setTimeout(() => showToast('Your item was listed for free. Upgrade to Plus to charge borrow fees.', 'success'), 500);
-      }
+      const receipt = requestMatchId ? { ...privateOfferReceipt(requestMatch, result?.id), closeChooser: true }
+        : postReceipt(payload.title, audience.names, result?.id);
+      if (result?.pricingDowngraded) receipt.message += ' Listed for free. Plus is required to charge borrow fees.';
+      returnWithReceipt(navigation, showToast, receipt);
     } catch (error) {
       const errorMsg = error.message?.toLowerCase() || '';
 
@@ -364,56 +374,75 @@ export default function CreateListingScreen({ navigation, route }) {
         <View style={styles.requestMatchBanner}>
           <Ionicons name="request-note" size={18} color={COLORS.primary} />
           <Text style={styles.requestMatchText} numberOfLines={2}>
-            Private offer for {requestMatch.requesterName || 'a neighbor'} · {requestMatch.title}
+            Private offer for {requestMatch.requester?.firstName || requestMatch.requesterName || 'a neighbor'} · {requestMatch.title}
           </Text>
         </View>
       )}
 
+      <DraftStatus draft={draft} quiet />
+      {draft.hasPendingDraft && <HapticPressable accessibilityRole="button" onPress={draft.resume} style={styles.resumeDraft}>
+        <Text style={styles.resumeDraftText}>Resume unfinished item</Text>
+      </HapticPressable>}
+
+      {/* Listing Type */}
+      <View style={styles.section}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.label}>How are you sharing it?</Text>
+        <View style={styles.options}>
+          {[
+            ['lend', 'Lend', 'They return it'],
+            ['giveaway', 'Giveaway', 'Free to keep'],
+            ['sell', 'Sell', 'Set your price'],
+          ].map(([value, title, hint]) => (
+            <HapticPressable key={value} style={[styles.typeChoice, listingType === value && styles.typeChoiceSelected]}
+              accessibilityRole="radio" accessibilityLabel={title} accessibilityHint={hint} disabled={busy} accessibilityState={{ checked: listingType === value }}
+              onPress={() => { setListingType(value); haptics.selection(); }} haptic={null}>
+              <Text style={[styles.typeTitle, listingType === value && styles.activeTitle]}>{title}</Text>
+            </HapticPressable>
+          ))}
+        </View>
+        {listingType === 'giveaway' && <GiveawayOptions />}
+        {isSale && <SalePriceInput amount={formData.salePrice || ''} onChange={value => updateField('salePrice', value)} />}
+      </View>
+
       {/* Photos */}
       <View onLayout={(e) => { fieldPositions.current.photos = e.nativeEvent.layout.y; }} style={styles.section}>
-        <DraftStatus draft={draft} quiet />
-        {draft.hasPendingDraft && <HapticPressable accessibilityRole="button" onPress={draft.resume} style={styles.resumeDraft}>
-          <Text style={styles.resumeDraftText}>Resume unfinished item</Text>
-        </HapticPressable>}
         {formData.photos.some(uri => failedPhotos[uri]) && <Text accessibilityRole="alert" style={styles.hint}>A photo couldn’t load. Remove it and choose it again.</Text>}
-        <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.photos && styles.fieldErrorLabel]}>Photos *</Text>
-        <Text style={styles.hint}>Up to 10 photos</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoScroll}>
-          <View style={styles.photoRow}>
-            {formData.photos.map((uri, index) => (
-              <View key={index} style={styles.photoWrapper}>
-                <Image source={{ uri }} style={styles.photo}
-                  onError={() => setFailedPhotos(previous => ({ ...previous, [uri]: true }))}
-                  onLoad={() => setFailedPhotos(previous => ({ ...previous, [uri]: false }))} />
-                <HapticPressable
-                  style={styles.removePhoto}
-                  onPress={() => handleRemovePhoto(index)}
-                  haptic={null}
-                >
-                  <Ionicons name="close" size={16} color={COLORS.white} />
-                </HapticPressable>
-              </View>
-            ))}
-            {formData.photos.length < 10 && (
-              <View style={styles.addPhotoButtons}>
-                <HapticPressable testID="CreateListing.button.addPhoto" accessibilityLabel="Add photo from gallery" accessibilityRole="button" style={[styles.addPhotoButton, fieldErrors.photos && styles.fieldError]} onPress={handlePickImage} haptic={null}>
-                  <Ionicons name="image" size={28} color={fieldErrors.photos ? COLORS.danger : COLORS.primary} />
-                  <Text style={styles.addPhotoText}>Gallery</Text>
-                </HapticPressable>
-                <HapticPressable style={[styles.addPhotoButton, fieldErrors.photos && styles.fieldError]} onPress={handleTakePhoto} haptic={null}>
-                  <Ionicons name="camera" size={28} color={fieldErrors.photos ? COLORS.danger : COLORS.primary} />
-                  <Text style={styles.addPhotoText}>Camera</Text>
-                </HapticPressable>
-              </View>
-            )}
+        <View style={styles.photoRow}>
+          {formData.photos.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}
+              style={styles.photoScroll} contentContainerStyle={styles.thumbnails}>
+              {formData.photos.map((uri, index) => (
+                <View key={index} style={styles.photoWrapper}>
+                  <Image source={{ uri }} style={styles.photo} accessible accessibilityLabel={`Photo ${index + 1}`}
+                    onError={() => setFailedPhotos(previous => ({ ...previous, [uri]: true }))}
+                    onLoad={() => setFailedPhotos(previous => ({ ...previous, [uri]: false }))} />
+                  <HapticPressable accessibilityRole="button" accessibilityLabel={`Remove photo ${index + 1}`}
+                    style={styles.removePhoto} onPress={() => handleRemovePhoto(index)} disabled={busy} haptic={null}>
+                    <View style={styles.removeIcon}><Ionicons name="close" size={16} color={COLORS.white} /></View>
+                  </HapticPressable>
+                </View>
+              ))}
+            </ScrollView>
+          )}
+          <View style={formData.photos.length ? styles.photoInfo : styles.emptyPhotos}>
+            {formData.photos.length > 0 && <Text style={styles.photoCount}>{formData.photos.length} of 10 photos</Text>}
+            {formData.photos.length < 10 &&
+              <HapticPressable testID="CreateListing.button.addPhoto" accessibilityRole="button"
+                accessibilityLabel="Add photos" accessibilityHint="Choose Camera or Gallery. At least one photo is required."
+                style={[styles.addPhotoButton, !formData.photos.length && styles.firstPhoto, fieldErrors.photos && styles.fieldError]}
+                onPress={() => { Keyboard.dismiss(); setAddingPhotos(true); }} disabled={busy} haptic="light">
+                <Ionicons name="camera" size={24} color={COLORS.primary} />
+                <Text style={styles.addPhotoText}>Add photos</Text>
+                {!formData.photos.length && <Text style={styles.photoLimit}>1–10 photos</Text>}
+              </HapticPressable>}
           </View>
-        </ScrollView>
+        </View>
         {fieldErrors.photos && <Text accessibilityRole="alert" style={styles.errorText}>Add at least one photo.</Text>}
       </View>
 
       {/* Title */}
-      <View onLayout={(e) => { fieldPositions.current.title = e.nativeEvent.layout.y; }} style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>Title *</Text>
+      <View onLayout={(e) => { fieldPositions.current.title = e.nativeEvent.layout.y; }}>
+        <Text maxFontSizeMultiplier={1.4} style={[styles.label, fieldErrors.title && styles.fieldErrorLabel]}>Title</Text>
         <TextInput
           ref={titleRef}
           testID="CreateListing.input.title"
@@ -432,8 +461,7 @@ export default function CreateListingScreen({ navigation, route }) {
           ? 'Use at least 3 characters for the title.' : 'Give this item a title.'}</Text>}
       </View>
 
-      {/* Description */}
-      <View style={styles.section}>
+      {showDescription || formData.description ? <View style={styles.description}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>Description</Text>
         <TextInput
           testID="CreateListing.input.description"
@@ -450,32 +478,22 @@ export default function CreateListingScreen({ navigation, route }) {
           autoCorrect={true}
           spellCheck={true}
         />
-      </View>
+      </View> : (
+        <HapticPressable accessibilityRole="button" accessibilityLabel="Add a description"
+          style={styles.addDescription} onPress={() => setShowDescription(true)} disabled={isSavingDraft || isSubmitting}>
+          <Ionicons name="add" size={20} color={COLORS.primary} />
+          <Text style={styles.link}>Add a description</Text>
+        </HapticPressable>
+      )}
 
-      {/* Listing Type */}
-      <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>What would you like to do?</Text>
-        <View style={styles.options}>
-          {[
-            ['lend', 'Lend', 'They return it'],
-            ['giveaway', 'Giveaway', 'Free to keep'],
-            ['sell', 'Sell', 'Set your price'],
-          ].map(([value, title, hint]) => (
-            <HapticPressable key={value} style={[styles.typeChoice, listingType === value && styles.typeChoiceSelected]}
-              accessibilityRole="radio" accessibilityLabel={title} accessibilityState={{ checked: listingType === value }}
-              onPress={() => { setListingType(value); haptics.selection(); }} haptic={null}>
-              <Text style={[styles.typeTitle, listingType === value && styles.activeTitle]}>{title}</Text>
-              <Text style={styles.typeHint}>{hint}</Text>
-            </HapticPressable>
-          ))}
-        </View>
-        {listingType === 'giveaway' && <GiveawayOptions />}
-        {isSale && <SalePriceInput amount={formData.salePrice || ''} onChange={value => updateField('salePrice', value)} />}
-
-      </View>
-
+      <HapticPressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }}
+        accessibilityLabel={`${showDetails ? 'Hide' : 'Edit'} item details. ${terms}`}
+        onPress={() => setShowDetails(value => !value)} style={styles.terms} disabled={isSavingDraft || isSubmitting}>
+        <Text style={styles.summary}>{terms}</Text>
+        <Text style={styles.link}>{showDetails ? 'Done' : 'Edit'}</Text>
+      </HapticPressable>
       {/* Any fee is arranged directly between neighbors. */}
-      {!isGiveaway && <DirectFeePicker enabled={Boolean(formData.chargeFee)} amount={formData.directFeeAmount || ''}
+      {!isGiveaway && showDetails && <DirectFeePicker enabled={Boolean(formData.chargeFee)} amount={formData.directFeeAmount || ''}
         onToggle={value => updateField('chargeFee', value)} onAmountChange={value => updateField('directFeeAmount', value)} />}
       {/* Duration — hidden for giveaways */}
       {!isGiveaway && showDetails && (
@@ -486,6 +504,7 @@ export default function CreateListingScreen({ navigation, route }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.durationLabel}>Min</Text>
             <TextInput
               style={styles.durationField}
+              accessibilityLabel="Minimum days"
               value={formData.minDuration}
               onChangeText={(v) => updateField('minDuration', v)}
               keyboardType="number-pad"
@@ -496,6 +515,7 @@ export default function CreateListingScreen({ navigation, route }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.durationLabel}>Max</Text>
             <TextInput
               style={styles.durationField}
+              accessibilityLabel="Maximum days"
               value={formData.maxDuration}
               onChangeText={(v) => updateField('maxDuration', v)}
               keyboardType="number-pad"
@@ -505,10 +525,6 @@ export default function CreateListingScreen({ navigation, route }) {
       </View>
       )}
 
-      <HapticPressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }} onPress={() => setShowDetails(value => !value)} style={{ minHeight: 48, paddingVertical: 16 }}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.label}>{showDetails ? 'Hide optional details' : 'Add optional details'}</Text>
-        <Text style={{ color: COLORS.textSecondary, ...TYPOGRAPHY.bodySmall }}>Condition: {CONDITION_LABELS[formData.condition]}. Check this matches your item.</Text>
-      </HapticPressable>
       {showDetails && <View>
         {draft.restored && !draft.error && <DraftStatus draft={draft} allowDiscard quiet />}
       {/* Category */}
@@ -546,7 +562,7 @@ export default function CreateListingScreen({ navigation, route }) {
         <View style={styles.options}>
           {CONDITIONS.map((condition) => (
             <HapticPressable
-              key={condition}
+              key={condition} accessibilityRole="radio" accessibilityState={{ checked: formData.condition === condition }}
               style={[styles.option, formData.condition === condition && styles.optionActive]}
               onPress={() => {
                 updateField('condition', condition);
@@ -602,6 +618,14 @@ export default function CreateListingScreen({ navigation, route }) {
 
     </KeyboardAwareScrollView>
 
+    <ActionSheet isVisible={addingPhotos} onClose={() => setAddingPhotos(false)}
+      title="Add photos" message={requestMatchId ? "Only the requester will see these photos." : "Choose up to 10 photos. The first one appears in the feed."}
+      actions={[
+        { label: 'Camera', icon: <Ionicons name="camera" size={22} />, onPress: () => handleTakePhoto().catch(() =>
+          showError({ message: 'Couldn’t open the camera. Try again or choose a photo from your gallery.' })) },
+        { label: 'Gallery', icon: <Ionicons name="image" size={22} />, onPress: handlePickImage },
+      ]} />
+
     {/* Remove Photo Action Sheet */}
     <ActionSheet
       isVisible={showPhotoActionSheet}
@@ -644,11 +668,18 @@ export default function CreateListingScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   resumeDraft: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   resumeDraftText: { ...TYPOGRAPHY.subheadline, color: COLORS.primary },
-  typeChoice: { flexGrow: 1, flexBasis: 85, padding: SPACING.sm, gap: 4, alignItems: 'center', borderBottomWidth: 2, borderColor: COLORS.border },
-  typeChoiceSelected: { borderColor: COLORS.primary },
+  typeChoice: { flexGrow: 1, flexBasis: 78, minHeight: 48, padding: SPACING.sm, alignItems: 'center',
+    justifyContent: 'center', borderWidth: 1, borderRadius: RADIUS.md, borderColor: COLORS.border, backgroundColor: COLORS.surface },
+  typeChoiceSelected: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
   activeTitle: { color: COLORS.primary },
-  typeTitle: { ...TYPOGRAPHY.headline, color: COLORS.textSecondary },
-  typeHint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  typeTitle: { ...TYPOGRAPHY.buttonSmall, color: COLORS.textSecondary },
+  description: { marginVertical: SPACING.md },
+  addDescription: { flexDirection: 'row', minHeight: 48, alignItems: 'center', gap: SPACING.xs },
+  link: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
+  terms: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 56, paddingVertical: SPACING.sm,
+    borderColor: COLORS.border, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth,
+    marginBottom: SPACING.lg },
+  summary: { ...TYPOGRAPHY.bodySmall, color: COLORS.text, flex: 1 },
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -686,57 +717,21 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.md,
   },
-  photoScroll: {
-    marginHorizontal: -SPACING.xl,
-    paddingHorizontal: SPACING.xl,
-    overflow: 'visible',
-  },
-  photoRow: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-    paddingTop: 6,
-    paddingRight: 6,
-  },
-  photoWrapper: {
-    position: 'relative',
-    overflow: 'visible',
-  },
-  photo: {
-    width: 100,
-    height: 100,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.gray[200],
-  },
-  removePhoto: {
-    position: 'absolute',
-    top: -6,
-    right: -6,
-    backgroundColor: COLORS.danger,
-    borderRadius: RADIUS.md,
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addPhotoButtons: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-  },
-  addPhotoButton: {
-    width: 100,
-    height: 100,
-    borderRadius: RADIUS.md,
-    borderWidth: 2,
-    borderColor: COLORS.gray[700],
-    borderStyle: 'dashed',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addPhotoText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-  },
+  photoRow: { flexDirection: 'row', gap: SPACING.md, alignItems: 'center' },
+  photoScroll: { flexShrink: 1, flexGrow: 0 },
+  thumbnails: { flexDirection: 'row', gap: SPACING.sm },
+  photoWrapper: { position: 'relative' },
+  photo: { width: 88, height: 88, borderRadius: RADIUS.md, backgroundColor: COLORS.gray[200] },
+  removePhoto: { position: 'absolute', top: 0, right: 0, width: 44, height: 44, alignItems: 'flex-end', padding: 4 },
+  removeIcon: { width: 24, height: 24, borderRadius: 12, backgroundColor: COLORS.danger, alignItems: 'center', justifyContent: 'center' },
+  photoInfo: { flexShrink: 0, maxWidth: '52%' },
+  emptyPhotos: { flex: 1 },
+  photoCount: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  addPhotoButton: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: SPACING.sm, flexWrap: 'wrap' },
+  firstPhoto: { backgroundColor: COLORS.surface, borderRadius: RADIUS.md, borderColor: COLORS.border,
+    borderWidth: 1, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, minHeight: 64 },
+  addPhotoText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
+  photoLimit: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginLeft: 'auto' },
   input: {
     borderWidth: 1,
     borderColor: COLORS.separator,

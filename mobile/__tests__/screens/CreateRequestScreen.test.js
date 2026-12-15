@@ -8,9 +8,10 @@ const mockPushPermission = jest.fn();
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
 const mockShowError = jest.fn();
+const mockShowToast = jest.fn();
 
 jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ requestPushPermission: mockPushPermission, user: mockUser, isLoading: false, isAuthenticated: true }) }));
-jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: jest.fn() }) }));
+jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: mockShowToast }) }));
 jest.mock('../../src/utils/draftStorage', () => ({ readDraft: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn().mockResolvedValue() }));
 
 beforeEach(() => { readDraft.mockResolvedValue(null); saveDraft.mockResolvedValue(); });
@@ -247,3 +248,66 @@ it('requires a new Town choice after a move without losing draft text', async ()
   expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
   expect(screen.getByDisplayValue('Power saw')).toBeTruthy();
 });
+
+it('highlights the chosen date and gives the actual offer cutoff', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Post to Friends');
+  fireEvent.press(screen.getByText('Today'));
+  expect(screen.getByRole('button', { name: 'Today', selected: true })).toBeTruthy();
+  expect(screen.getByText('Accepting offers through today.')).toBeTruthy();
+  expect(screen.queryByText(/1 week/i)).toBeNull();
+  fireEvent.press(screen.getByText('This weekend'));
+  expect(screen.getByRole('button', { name: 'This weekend', selected: true })).toBeTruthy();
+  fireEvent.press(screen.getByText('Flexible'));
+  expect(screen.getByText('Accepting offers for 1 week.')).toBeTruthy();
+});
+
+const groups = [{ id: 'brook', name: 'Brookside' }, { id: 'maple', name: 'Maplewood' }];
+
+it('uses the group from Home, lets people change it, and links the receipt to the request', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
+  await screen.findByText('Post to Maplewood');
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.changeText(screen.getByLabelText('Item'), 'Party tent');
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Brookside')));
+  expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
+    visibility: ['neighborhood'], communityId: 'brook', townPreviewEnabled: false,
+  }));
+  expect(mockShowToast).toHaveBeenCalledWith('Party tent shared with Brookside.', 'success', null,
+    expect.objectContaining({ label: 'View request' }));
+  mockShowToast.mock.calls[0][3].onPress();
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'req-1' });
+});
+
+it('resumes the original group when browsing a different one', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityId: 'maple' });
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'brook' } }} />);
+  await screen.findByText('Post to Maplewood');
+  expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
+});
+
+it.each([undefined, 'missing'])('does not guess when the starting group is %s', async initialCommunityId => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId } }} />);
+  await screen.findByText('Choose who can see your post.');
+  expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+  fireEvent.press(screen.getByLabelText('Neighborhood'));
+  fireEvent.press(screen.getByText('Maplewood'));
+  expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
+});
+
+it.each(['d8e8f301-a1c4-44e4-8c64-aad66f50e365', 'local-template:42'])(
+  'only links a saved plan item to Wanted (%s)', async projectItemId => {
+    const Screen = require('../../src/screens/CreateRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTitle: 'Tent', projectItemId } }} />);
+    await screen.findByText('Post to Friends');
+    await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
+    expect(api.createRequest.mock.calls[0][0].projectItemId).toBe(projectItemId.startsWith('local') ? undefined : projectItemId);
+  });

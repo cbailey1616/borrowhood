@@ -1,4 +1,4 @@
-import { pages, filters, icon, num, date, esc, tag, label } from './ui.js';
+import { pages, filters, icon, num, date, stamp, esc, tag, label } from './ui.js';
 
 const columns = {
   members:['Member','Account status','Identity','Role','Joined'],
@@ -33,7 +33,7 @@ function fields(key,r) {
     case 'exchanges':return [title,badge(r.status),date(r.dueDate)+(r.overdue?' '+tag('Overdue','warn'):'')];
     case 'ideas':return [esc(r.template),num(r.items),num(r.owned),num(r.linked)];
     case 'reports':return [issueName(r.issue),tag(queueName(r.queueStatus),['appeal','ready'].includes(r.queueStatus)?'warn':''),label(r.status),
-      r.queueStatus==='waiting'?date(r.responseDueAt):'—'];
+      r.queueStatus==='waiting'?stamp(r.responseDueAt):'—'];
   }
 }
 export function records(key,{items,page,hasMore,pageSize},narrowed) {

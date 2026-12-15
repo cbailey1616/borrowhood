@@ -1,4 +1,4 @@
-import VerificationIntroduction from '../components/VerificationIntroduction';
+import VerificationIntroduction, { useCompactVerification } from '../components/VerificationIntroduction';
 import useNavigationTask from '../hooks/useNavigationTask';
 import VerificationPurchaseActions from '../components/VerificationPurchaseActions';
 import useVerificationOffer from '../hooks/useVerificationOffer';
@@ -21,6 +21,7 @@ import GateStepper from '../components/GateStepper';
 import { isUserVerified } from '../utils/auth';
 
 export default function IdentityVerificationScreen({ navigation, route }) {
+  const compact = useCompactVerification();
   const { user, refreshUser } = useAuth();
   const startNavigationTask = useNavigationTask(navigation, `${user?.id || ''}:${route?.params?.source || ''}`);
   const purchase = useVerificationOffer(navigation, startNavigationTask, user?.id);
@@ -156,7 +157,7 @@ export default function IdentityVerificationScreen({ navigation, route }) {
           <View style={styles.processingIndicator} testID="Identity.status.submitted" accessibilityLabel="Verification processing" accessibilityRole="image">
             <Ionicons name="time" size={22} color={COLORS.warning} />
           </View>
-          <Text style={[styles.title, styles.processingCopy]}>Verification Processing</Text>
+          <Text style={[styles.title, styles.processingCopy]}>We’re checking your ID</Text>
           <Text style={[styles.subtitle, styles.processingCopy]}>
             Stripe is reviewing your verification. You can keep browsing and posting while you wait.
           </Text>
@@ -169,7 +170,7 @@ export default function IdentityVerificationScreen({ navigation, route }) {
             haptic={null}
           >
             <Text style={styles.primaryButtonText}>
-              {ENABLE_PAYMENTS && source === 'rental_listing' ? 'Continue' : 'Start Exploring'}
+              {ENABLE_PAYMENTS && source === 'rental_listing' ? 'Continue' : 'Start exploring'}
             </Text>
           </HapticPressable>
         </ScrollView>
@@ -184,25 +185,20 @@ export default function IdentityVerificationScreen({ navigation, route }) {
   const title = needsRetry ? 'Finish your ID check' : listing ? 'Verify to list items' : undefined;
   const subtitle = needsRetry ? 'Stripe needs a little more information. Please try again.' : undefined;
 
+  const skip = () => source === 'onboarding' ? navigation.navigate('OnboardingComplete') : navigation.goBack();
   const actions = (
     <View style={[styles.actionFooter, { paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
       <View style={styles.readableWidth}>
         <VerificationPurchaseActions purchase={purchase} onVerify={handleVerify} testID="Identity.button.verify" />
-        <HapticPressable pressedBackgroundColor={COLORS.cardHover}
+        {!compact && <HapticPressable pressedBackgroundColor={COLORS.cardHover}
           style={styles.tertiaryButton}
-          onPress={() => {
-            if (source === 'onboarding') {
-              navigation.navigate('OnboardingComplete');
-            } else {
-              navigation.goBack();
-            }
-          }}
+          onPress={skip}
           haptic={null}
           testID="Identity.button.skipForNow"
           accessibilityLabel="Skip for now"
         >
           <Text maxFontSizeMultiplier={1.4} style={styles.tertiaryButtonText}>Skip for now</Text>
-        </HapticPressable>
+        </HapticPressable>}
       </View>
     </View>
   );
@@ -214,7 +210,7 @@ export default function IdentityVerificationScreen({ navigation, route }) {
       )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.introductionContent}>
         <View style={styles.readableWidth}>
-          <VerificationIntroduction title={title} subtitle={subtitle} />
+          <VerificationIntroduction title={title} subtitle={subtitle} onLater={skip} />
         </View>
         {actions}
       </ScrollView>

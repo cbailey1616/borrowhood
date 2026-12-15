@@ -73,11 +73,9 @@ const MessageBubble = forwardRef(function MessageBubble({
         {!!onReply && <HapticPressable haptic={null} scaleDown={1} disabled={replyDisabled} onPress={onReply}
           accessibilityLabel={replyAccessibilityLabel} accessibilityHint={hasReplies ? `Open thread, ${replyLabel}` : 'Write a reply in a thread'}
           hitSlop={quiet ? { top: 6, bottom: 6, left: 6, right: 6 } : undefined}
-          style={[styles.reply, quiet && styles.quietReply, quiet && !neighborhood && !hasReplies && styles.replyIcon]}>
+          style={[styles.reply, quiet && styles.quietReply]}>
           {!quiet && <Ionicons name="chat-reply" size={16} color={COLORS.primary} illustrated={false} selected={false} />}
-          {quiet && !neighborhood && !hasReplies
-            ? <Ionicons name="arrow-undo" size={18} color={COLORS.textSecondary} illustrated={false} selected={false} />
-            : <Text maxFontSizeMultiplier={1.4} style={[styles.replyText, quiet && !hasReplies && styles.newReply]}>{replyLabel || 'Reply'}</Text>}
+          <Text maxFontSizeMultiplier={1.4} style={[styles.replyText, quiet && !hasReplies && styles.newReply]}>{replyLabel || 'Reply'}</Text>
           {quiet && hasReplies && <Ionicons name="chevron-forward" size={14} color={COLORS.primary} illustrated={false} />}
           {!!unreadReplyCount && <Text maxFontSizeMultiplier={1.4} style={styles.unread}>{unreadReplyCount} new</Text>}
         </HapticPressable>}
@@ -109,7 +107,6 @@ const styles = StyleSheet.create({
   quietReactions: { marginTop: -18, paddingHorizontal: SPACING.xs, zIndex: 1 },
   quietFooter: { width: '100%', gap: SPACING.sm, paddingHorizontal: 2, minHeight: 24 }, quietTime: { ...TYPOGRAPHY.footnote },
   quietReply: { minHeight: 32, minWidth: 44, paddingHorizontal: 0, flexWrap: 'wrap', alignContent: 'center', gap: 2 },
-  replyIcon: { minWidth: 32, justifyContent: 'center' },
   newReply: { color: COLORS.textSecondary },
   quietDateDivider: { paddingVertical: SPACING.md },
   quietDate: { ...TYPOGRAPHY.footnote },

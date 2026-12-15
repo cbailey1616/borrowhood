@@ -131,3 +131,20 @@ it('replaces an expired report link with a themed unavailable state',async()=>{
  const s=render(<ExchangeIssueScreen navigation={navigation} route={route}/>);
  await s.findByText('Exchange unavailable');expect(s.queryByLabelText('Submit report')).toBeNull();expect(s.queryByText('Try again')).toBeNull();
 });
+
+it('opens a saved damage receipt directly from exchange history', async () => {
+  api.getExchangeIssueStatus.mockResolvedValueOnce({damageSubmitted:true,damageReport:{status:'open',detail:'Hose split',photos:[]}});
+  const s = render(<ExchangeIssueScreen navigation={navigation} route={{params:{...route.params,reason:'damage'}}}/>);
+  await s.findByText('Hose split');
+  expect(s.queryByLabelText('Submit report')).toBeNull();
+  expect(api.reportExchangeIssue).not.toHaveBeenCalled();
+});
+
+it('checks the current return date before honoring a missing-item shortcut', async () => {
+  api.getTransaction.mockResolvedValueOnce({...exchange,endDate:'2099-01-01'});
+  const s = render(<ExchangeIssueScreen navigation={navigation} route={{params:{...route.params,reason:'non_return'}}}/>);
+  await s.findByText('What happened?');
+  expect(s.getByLabelText('Item wasn’t returned').props.accessibilityState.checked).toBe(false);
+  expect(s.getByLabelText('Submit report')).toBeDisabled();
+  expect(api.reportExchangeIssue).not.toHaveBeenCalled();
+});

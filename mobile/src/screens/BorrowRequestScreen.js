@@ -31,6 +31,16 @@ import { useError } from '../context/ErrorContext';
 import { haptics } from '../utils/haptics';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
 
+function directPaymentEstimate(listing, days) {
+  const fee = listing.directFee;
+  if (!fee || listing.listingType === 'giveaway') return null;
+  const rate = directFeeLabel(listing);
+  if (isSaleListing(listing) || fee.unit !== 'day') return rate;
+  const cents = Math.round(Number(fee.amount) * 100);
+  const money = value => `$${(value / 100).toFixed(2).replace(/\.00$/, '')}`;
+  return `${days} ${days === 1 ? 'day' : 'days'} × ${money(cents)} = ${money(cents * days)} estimated`;
+}
+
 export default function BorrowRequestScreen({ route, navigation }) {
   const startNavigationTask = useNavigationTask(navigation, route.params.listing.id);
   const { listing } = route.params;
@@ -124,6 +134,7 @@ export default function BorrowRequestScreen({ route, navigation }) {
   };
 
   const days = calculateDays();
+  const estimate = directPaymentEstimate(listing, days);
   const rentalFee = listing.isFree ? 0 : (listing.pricePerDay * days);
   const total = rentalFee + listing.depositAmount;
 
@@ -456,10 +467,7 @@ export default function BorrowRequestScreen({ route, navigation }) {
         />
       </View>
 
-      {listing.directFee && <View style={styles.section}>
-        <Text style={{ color: COLORS.text }}>{directFeeLabel(listing)}</Text>
-        <Text style={{ color: COLORS.textSecondary }}>Agree on payment directly with your neighbor before pickup. Borrowhood does not collect or process this fee.</Text>
-      </View>}
+      {!!estimate && <Text style={styles.hint}>Agree on payment before pickup. Borrowhood does not collect or process this fee.</Text>}
       {/* Pricing — hidden for giveaways and free rentals */}
       {!isGiveaway && total > 0 && (
       <View style={styles.section}>
@@ -498,6 +506,10 @@ export default function BorrowRequestScreen({ route, navigation }) {
       </Text>
     </ScrollView>
     <View style={[styles.submitFooter, { paddingBottom: keyboardVisible ? SPACING.md : Math.max(insets.bottom, SPACING.md) }]}>
+      {!!estimate && <View accessibilityLiveRegion="polite" style={styles.estimate}>
+        <Text style={styles.estimateAmount}>{estimate}</Text>
+        <Text style={styles.estimatePayee}>Pay {listing.ownerMasked ? 'the owner' : listing.owner?.firstName || 'the owner'} directly.</Text>
+      </View>}
       {/* Submit stays above the keyboard so no dismissal toolbar is needed. */}
       <HapticPressable scaleDown={0.97}
         haptic="light"
@@ -789,6 +801,9 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: SPACING.sm,
   },
+  estimate: { gap: SPACING.xs, paddingBottom: SPACING.xs },
+  estimateAmount: { ...TYPOGRAPHY.headline, color: COLORS.text, textAlign: 'center' },
+  estimatePayee: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, textAlign: 'center' },
   submitFooter: {
     backgroundColor: COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,

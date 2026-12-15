@@ -35,6 +35,7 @@ appId: com.borrowhood.app
 - inputText: "Maestro Test Drill"
 
 # --- Fill in description ---
+- tapOn: "Add a description"
 - tapOn:
     id: "CreateListing.input.description"
 - inputText: "Test listing created by Maestro"

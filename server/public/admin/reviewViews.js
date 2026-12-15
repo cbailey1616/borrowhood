@@ -1,8 +1,6 @@
-import { date, esc, icon, label, num, tag } from './ui.js';
+import { date, stamp, esc, icon, label, num, tag } from './ui.js';
 import { issueName } from './records.js';
 
-const time = new Intl.DateTimeFormat('en-US', { dateStyle:'medium', timeStyle:'short', timeZone:'UTC' });
-const stamp = value => value && Number.isFinite(Date.parse(value)) ? esc(time.format(new Date(value))) + ' UTC' : '';
 const section = (title, body) => body ? `<section class="reviewSection"><h3>${title}</h3>${body}</section>` : '';
 const text = value => value ? `<p class="reviewText" dir="auto">${esc(value)}</p>` : '';
 const notice = message => `<p class="reviewNotice">${message}</p>`;

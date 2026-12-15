@@ -72,7 +72,7 @@ export default function SegmentedControl({
         <HapticPressable key={index} onPress={() => handlePress(index)}
           testID={testID ? `${testID}.${index}` : undefined}
           onLayout={event => underline.measure(index, event)}
-          accessibilityLabel={segmentLabel(segment)} accessibilityRole="tab"
+          accessibilityLabel={segment.accessibilityLabel || segmentLabel(segment)} accessibilityRole="tab"
           accessibilityState={{ selected: selectedIndex === index }}
           style={[styles.tab, fitContent && styles.naturalTab]}>
           <SegmentLabel segment={segment} style={[styles.segmentText, styles.tabText, segments.length>3&&{fontSize: TYPOGRAPHY.bodySmall.fontSize}, selectedIndex === index && styles.segmentTextActive]}/>
@@ -93,7 +93,7 @@ export default function SegmentedControl({
           haptic={null}
           scaleDown={1}
           testID={testID ? `${testID}.${index}` : undefined}
-          accessibilityLabel={segmentLabel(segment)}
+          accessibilityLabel={segment.accessibilityLabel || segmentLabel(segment)}
           accessibilityRole="tab"
           accessibilityState={{ selected: selectedIndex === index }}
         >

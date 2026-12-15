@@ -1,4 +1,6 @@
 import React from 'react';
+import { Linking } from 'react-native';
+import * as Location from 'expo-location';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 const defaultUser = { id: 'user-1', firstName: 'Test', lastName: 'User', displayName: 'Tester', email: 'test@test.com', phone: '555-1234', bio: 'Hello!', city: 'Boston', state: 'MA', latitude: 42.36, longitude: -71.06, isVerified: false, profilePhotoUrl: null, subscriptionTier: 'plus' };
@@ -20,7 +22,7 @@ const openProfile = () => {
   const Screen = require('../../src/screens/EditProfileScreen').default;
   return render(<Screen navigation={mockNavigation} />);
 };
-const save = async screen => act(async () => fireEvent.press(screen.getByText('Save Changes')));
+const save = async screen => act(async () => fireEvent.press(screen.getByText('Save changes')));
 describe('EditProfileScreen', () => {
   it('pre-populates first name', () => { const S = require('../../src/screens/EditProfileScreen').default; const { getByDisplayValue } = render(<S navigation={mockNavigation} />); expect(getByDisplayValue('Test')).toBeTruthy(); });
   it('pre-populates last name', () => { const S = require('../../src/screens/EditProfileScreen').default; const { getByDisplayValue } = render(<S navigation={mockNavigation} />); expect(getByDisplayValue('User')).toBeTruthy(); });
@@ -77,24 +79,47 @@ describe('EditProfileScreen', () => {
   it('keeps verified identity fields locked while the display name is editable', () => {
     mockUser.isVerified = true;
     const screen = openProfile();
-    for (const value of ['Test', 'User', 'Boston', 'MA']) {
+    for (const value of ['Test', 'User', 'Boston']) {
       expect(screen.getByDisplayValue(value).props.editable).toBe(false);
     }
+    expect(screen.getByLabelText('Choose state')).toBeDisabled();
+    expect(screen.queryByText('Use my current location')).toBeNull();
     expect(screen.getByDisplayValue('Tester').props.editable).not.toBe(false);
   });
-  it('still geocodes a location edit when only the city changes', async () => {
+  it('saves only the town when the city changes', async () => {
     mockUser = { ...mockUser, latitude: null, longitude: null };
     const screen = openProfile();
     fireEvent.changeText(screen.getByDisplayValue('Boston'), 'Upton');
     await save(screen);
-    expect(require('expo-location').geocodeAsync).toHaveBeenCalledWith('Upton, MA');
-    expect(api.updateProfile).toHaveBeenCalledWith({ city: 'Upton', latitude: 42.36, longitude: -71.06 });
+    expect(Location.geocodeAsync).not.toHaveBeenCalled();
+    expect(api.updateProfile).toHaveBeenCalledWith({ city: 'Upton' });
+  });
+  it('recovers from an empty town lookup without sending precise coordinates', async () => {
+    Location.reverseGeocodeAsync.mockResolvedValueOnce([]).mockResolvedValueOnce([{ city: 'Providence', region: 'Rhode Island' }]);
+    const screen = openProfile();
+    fireEvent.press(screen.getByText('Use my current location'));
+    await screen.findByText(/couldn’t match this location/);
+    expect(screen.getByDisplayValue('Boston')).toBeTruthy();
+    fireEvent.press(screen.getByText('Try again'));
+    await screen.findByText('Found Providence, RI');
+    await save(screen);
+    expect(api.updateProfile).toHaveBeenCalledWith({ city: 'Providence', state: 'RI' });
+  });
+  it('offers support and a fallback address for verified corrections without opening verification', async () => {
+    mockUser.isVerified = true;
+    const openURL = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('No mail client'));
+    const screen = openProfile();
+    await act(async () => fireEvent.press(screen.getByText('Request a correction')));
+    expect(openURL).toHaveBeenCalledWith(expect.stringMatching(/^mailto:chris@borrowhood\.net\?subject=/));
+    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.net') }));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    openURL.mockRestore();
   });
   it('still uploads a changed profile photo after verification', async () => {
     mockUser.isVerified = true;
     require('expo-image-picker').launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] });
     const screen = openProfile();
-    await act(async () => fireEvent.press(screen.getByText('Change Photo')));
+    await act(async () => fireEvent.press(screen.getByText('Change photo')));
     await save(screen);
     expect(api.uploadImage).toHaveBeenCalledWith('file:///photo.jpg', 'profiles');
     expect(api.updateProfile).toHaveBeenCalledWith({ profilePhotoUrl: 'https://test.s3.amazonaws.com/test.jpg' });

@@ -9,6 +9,7 @@ import SheetDismissArea from '../../components/SheetDismissArea';
 import { Ionicons } from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import useNavigationTask from '../../hooks/useNavigationTask';
+import { setWelcomeNeighborhood } from '../../utils/welcomeNeighborhood';
 import api from '../../services/api';
 import { COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
 
@@ -33,6 +34,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
   const { height } = useWindowDimensions();
   const action = useRef(false);
   const loadVersion = useRef(0);
+  const joined = useRef(null);
   const [neighborhoods, setNeighborhoods] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [search, setSearch] = useState('');
@@ -84,7 +86,10 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
     // RootNavigator opens the feed after the account refresh. ID checks stay
     // available from Profile and on actions that need a verified identity.
     await api.completeOnboarding();
-    if (isCurrent()) await refreshUser();
+    if (isCurrent()) {
+      if (joined.current && joined.current.userId === user?.id) setWelcomeNeighborhood(user.id, joined.current.group);
+      await refreshUser();
+    }
   };
   const proceed = async (skip = false) => {
     if (action.current) return;
@@ -95,6 +100,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
       if (!skip && !selected.isMember && selected.rejoinStatus !== 'pending') {
         await api.joinCommunity(selected.id);
         if (!isCurrent()) return;
+        joined.current = { userId: user?.id, group: selected };
         // Keep the membership if completing setup or refreshing needs a retry.
         setNeighborhoods(items => items.map(item => item.id === selected.id ? { ...item, isMember: true } : item));
       }
@@ -122,6 +128,7 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
       if (!result?.id) throw new Error('Could not confirm the new neighborhood. Please try again.');
       // The server adds the creator as organizer. Do not send a second join.
       const neighborhood = { id: result.id, name: name.trim(), memberCount: 1, isMember: true };
+      joined.current = { userId: user?.id, group: neighborhood };
       created = true;
       setNeighborhoods(items => [neighborhood, ...items]); setSelectedId(result.id);
       setSearch(''); setCreateOpen(false);
@@ -163,24 +170,31 @@ export default function OnboardingNeighborhoodScreen({ navigation }) {
           </View>}
           {!matches.length && <Text style={styles.noMatch}>No matching neighborhoods. Try another name.</Text>}
           {!!matches.length && <View style={styles.listRows}>
-          {matches.map((item, index) => <HapticPressable key={item.id} accessibilityRole="radio" scaleDown={1}
-            accessibilityLabel={`${item.name}, ${memberLabel(item.memberCount)}${item.isMember ? ', joined' : item.rejoinStatus === 'pending' ? ', approval requested' : item.rejoinStatus === 'removed' ? ', steward approval required' : ''}`}
-            accessibilityState={{ checked: item.id === selectedId, disabled: busy }} disabled={busy}
-            pressedBackgroundColor={COLORS.cardHover}
-            onPress={() => setSelectedId(item.id)} style={[styles.row, item.id === selectedId && styles.selected]}>
-            <Ionicons name="home-outline" size={22} color={COLORS.primary} />
-            <View style={styles.rowContent}><Text style={styles.rowTitle}>{item.name}</Text>
-              <Text style={styles.detail}>{memberLabel(item.memberCount)}{item.isMember ? ' · Joined' : item.rejoinStatus === 'pending' ? ' · Approval requested' : item.rejoinStatus === 'removed' ? ' · Steward approval required' : ''}</Text></View>
-            <Ionicons name={item.id === selectedId ? 'checkmark-circle-outline' : 'ellipse-outline'} size={22} illustrated={false} color={COLORS.primary} />
-            {index < matches.length - 1 && <View style={styles.rowSeparator} />}
-          </HapticPressable>)}</View>}
-          {!!selected && !selected.isMember && !selected.rejoinStatus && (
-            <View style={styles.visibility} accessibilityLiveRegion="polite">
-              <Ionicons name="people" illustrated={false} color={COLORS.primary} size={21} />
-              <Text style={[styles.detail, styles.notice]}>Joining lets other members see you in the group. Your pickup address stays private.</Text>
-            </View>
-          )}
-          {selected?.rejoinStatus === 'pending' && <Text style={styles.detail} accessibilityLiveRegion="polite">Waiting for a neighborhood steward. You can continue setting up your account.</Text>}
+            {matches.map((item, index) => <View key={item.id}>
+              <HapticPressable accessibilityRole="radio" scaleDown={1}
+                accessibilityLabel={`${item.name}, ${memberLabel(item.memberCount)}${item.isMember ? ', joined' : item.rejoinStatus === 'pending' ? ', approval requested' : item.rejoinStatus === 'removed' ? ', steward approval required' : ''}`}
+                accessibilityHint={item.id === selectedId ? item.description?.trim() : undefined}
+                accessibilityState={{ checked: item.id === selectedId, disabled: busy }} disabled={busy}
+                pressedBackgroundColor={COLORS.cardHover}
+                onPress={() => setSelectedId(item.id)} style={[styles.row, item.id === selectedId && styles.selected]}>
+                <Ionicons name="home-outline" size={22} color={COLORS.primary} />
+                <View style={styles.rowContent}><Text style={styles.rowTitle}>{item.name}</Text>
+                  <Text style={styles.detail}>{memberLabel(item.memberCount)}{item.isMember ? ' · Joined' : item.rejoinStatus === 'pending' ? ' · Approval requested' : item.rejoinStatus === 'removed' ? ' · Steward approval required' : ''}</Text>
+                  {item.id === selectedId && !!item.description?.trim() &&
+                    <Text numberOfLines={2} style={styles.detail}>{item.description.trim()}</Text>}
+                </View>
+                <Ionicons name={item.id === selectedId ? 'checkmark-circle-outline' : 'ellipse-outline'} size={22} illustrated={false} color={COLORS.primary} />
+                {index < matches.length - 1 && <View style={styles.rowSeparator} />}
+              </HapticPressable>
+              {item.id === selectedId && !item.isMember && !item.rejoinStatus && (
+                <View style={styles.visibility} accessibilityLiveRegion="polite">
+                  <Ionicons name="people" illustrated={false} color={COLORS.primary} size={21} />
+                  <Text style={[styles.detail, styles.notice]}>Members can see you joined. Your pickup address stays private.</Text>
+                </View>
+              )}
+              {item.id === selectedId && item.rejoinStatus === 'pending' && <Text style={styles.detail} accessibilityLiveRegion="polite">Waiting for a neighborhood steward. You can continue setting up your account.</Text>}
+            </View>)}
+          </View>}
           <HapticPressable accessibilityRole="button" disabled={busy} onPress={openCreate} style={styles.linkButton}>
             <Text style={styles.link}>Create a neighborhood</Text>
           </HapticPressable>

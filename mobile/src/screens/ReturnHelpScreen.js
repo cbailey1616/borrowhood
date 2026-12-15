@@ -15,6 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 import { parseCalendarDate, formatCalendarDate } from '../utils/calendarDate';
+import { returnDeadlineLabel } from '../utils/returnReport';
 import { returnExtensionDates, returnHelpGuidance } from '../utils/returnHelpGuidance';
 import useNavigationTask from '../hooks/useNavigationTask';
 
@@ -29,6 +30,8 @@ export default function ReturnHelpScreen({route,navigation}) {
   const transactionId=route.params?.transaction?.id;
   const reportId=admin?route.params?.reportId:undefined;
   const startNavigationTask=useNavigationTask(navigation,transactionId||reportId);
+  const scrollRef=useRef(null);
+  const revealForm=useRef(false);
   const [transaction,setTransaction]=useState(null);
   const [data,setData]=useState({reports:[],restriction:null,page:1,hasMore:false});
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
@@ -58,7 +61,7 @@ export default function ReturnHelpScreen({route,navigation}) {
     if(navigation.replace)navigation.replace('TransactionDetail',{id:transactionId});
     else navigation.navigate('TransactionDetail',{id:transactionId});
   },[routineReturn,navigation,transactionId]);
-  const begin=(kind,report=null)=>{setForm({kind,report});setPicker(false);setNote('');setError('');setSuccess('');
+  const begin=(kind,report=null)=>{revealForm.current=true;setForm({kind,report});setPicker(false);setNote('');setError('');setSuccess('');
     if(kind==='extend')setDate(returnExtensionDates(transaction.endDate).initialDate);};
   const submit=async(action=null)=>{
     if(flight.current||!form)return;
@@ -97,10 +100,17 @@ export default function ReturnHelpScreen({route,navigation}) {
     }catch{if(isCurrent())navigation.navigate('Chat',params);}
     finally{if(isCurrent())setMessaging(false);}
   };
-  const exchangeFirst=guidance?.exchangeFirst||!guidance?.canMessage;
+  const showReportFirst = !admin && !!transactionId && data.reports.length > 0;
+  const missingBeforeDue = !admin && route.params?.missing && guidance?.canExtend && !guidance.canReport && !data.reports.length;
+  const exchangeFirst=(!missingBeforeDue&&guidance?.exchangeFirst)||!guidance?.canMessage;
   const showOptions=guidance&&(guidance.canExtend||guidance.canMessage||!exchangeFirst);
   const showSecondary=guidance?.canMessage||!exchangeFirst;
-  const renderForm=()=>form&&<LayeredCard style={styles.card}>
+  const renderForm=()=>form&&<LayeredCard style={styles.card}
+    onLayout={event=>{
+      if (!revealForm.current) return;
+      revealForm.current=false;
+      scrollRef.current?.scrollTo?.({y:Math.max(0,event.nativeEvent.layout.y-SPACING.lg),animated:false});
+    }}>
     <View style={styles.statusHeading}>
       <Text style={styles.statusTitle}>{editingDate?'Give more time':form.kind==='appeal'?'Appeal this decision':form.kind==='review'?'Review this report':form.kind==='followup'?'Still not returned?':'Your response'}</Text>
     </View>
@@ -130,6 +140,7 @@ export default function ReturnHelpScreen({route,navigation}) {
       </>:<Text style={styles.body}>This return is already at the latest date available. You can still message your neighbor to arrange the handoff.</Text>}
       {!!error&&<Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     </>:<>
+      {form.kind==='respond'&&<Text style={styles.label}>{form.report.title} · {form.report.owner_name}</Text>}
       {form.kind==='followup'&&<Text style={styles.body}>Add an update to your existing report. Your neighbor will have 48 hours to respond.</Text>}
       <Text style={styles.body}>{form.kind==='review'?'Check the pickup, agreed date, both accounts and the response before deciding. Silence alone is not proof. Your reason is shared with both people.':'Explain what happened, including any agreed return arrangements. Your message is shared with the other person and the review team.'}</Text>
       <TextInput accessibilityLabel="Return details" value={note} onChangeText={setNote} maxLength={2000} multiline editable={!busy}
@@ -143,8 +154,31 @@ export default function ReturnHelpScreen({route,navigation}) {
       :action(form.kind==='appeal'?'Send appeal':form.kind==='followup'?'Save update':'Send response',()=>setDecision(form.kind),false,true)}
     {action('Cancel',()=>{setForm(null);setPicker(false);setError('');})}
   </LayeredCard>;
+  const returnGuidance = guidance&&!form&&<>
+      <View style={[styles.returnStatus,guidance.overdue&&styles.overdueStatus]}>
+        <View style={styles.statusHeading}>
+          <Ionicons name={guidance.icon} size={22} color={guidance.overdue?COLORS.warning:COLORS.primary}/>
+          <Text style={styles.statusTitle}>{missingBeforeDue?'Still waiting for your item?':guidance.title}</Text>
+        </View>
+        {guidance.overdue&&!!guidance.dueLabel&&<Text maxFontSizeMultiplier={1.4} style={styles.dueDate}>Was due {guidance.dueLabel}</Text>}
+        <Text style={styles.body}>{missingBeforeDue
+          ? `You can report a missing item after ${guidance.dueLabel || 'the agreed return date'}. For now, you can agree on another return time.`
+          : guidance.detail}</Text>
+        <ActionButton label={exchangeFirst?'View exchange':guidance.messageLabel} icon={exchangeFirst?'receipt-outline':'chatbubble-outline'}
+          variant="primary" disabled={busy||loading} loading={!exchangeFirst&&messaging} onPress={exchangeFirst?viewExchange:messageNeighbor}/>
+      </View>
+      {showOptions&&<View style={styles.section}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.sectionLabel}>Return options</Text>
+        <LayeredCard style={styles.groupedActions}>
+          {guidance.canExtend&&<ActionRow label="Give more time" description="Agree on a later return date" icon="calendar-outline" disabled={busy||loading} onPress={()=>begin('extend')} isLast={!(guidance.canRequestTime&&guidance.canMessage)&&!showSecondary}/>}
+          {guidance.canRequestTime&&guidance.canMessage&&<ActionRow label="Need more time?" description="Ask the owner about a new date" icon="calendar-outline" disabled={busy||loading||messaging} onPress={messageNeighbor} isLast={!showSecondary}/>}
+          {exchangeFirst&&guidance.canMessage?<ActionRow label={guidance.messageLabel} description="Keep return arrangements in one place" icon="chatbubble-outline" disabled={busy||loading||messaging} onPress={messageNeighbor} isLast/>
+            :!exchangeFirst?<ActionRow label="View exchange" description={guidance.exchangeDescription} icon="receipt-outline" disabled={busy||loading} onPress={viewExchange} isLast/>:null}
+        </LayeredCard>
+      </View>}
+    </>;
   if(routineReturn)return null;
-  return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+  return <ScrollView ref={scrollRef} style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
     refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} enabled={!busy&&!form} tintColor={COLORS.spinner} colors={[COLORS.spinner]} />}>
     {transaction?.listing ? <LayeredCard radius={RADIUS.xl}>
       <View style={styles.itemSummary}>
@@ -165,27 +199,7 @@ export default function ReturnHelpScreen({route,navigation}) {
     {!!success&&<View style={styles.successNotice} accessibilityRole="alert"><Ionicons name="checkmark-circle-outline" size={24} color={COLORS.primary}/><Text style={styles.success}>{success}</Text></View>}
     {!!data.restriction&&<View style={styles.notice}><Text style={styles.title}>Borrowing paused</Text><Text style={styles.body}>{restrictionText[data.restriction.state]}</Text>
       {data.restriction.state==='hold'&&<Text style={styles.body}>Earliest review: {dateText(data.restriction.until_at)}</Text>}</View>}
-    {guidance&&!form&&<>
-      <View style={[styles.returnStatus,guidance.overdue&&styles.overdueStatus]}>
-        <View style={styles.statusHeading}>
-          <Ionicons name={guidance.icon} size={22} color={guidance.overdue?COLORS.warning:COLORS.primary}/>
-          <Text style={styles.statusTitle}>{guidance.title}</Text>
-        </View>
-        {guidance.overdue&&!!guidance.dueLabel&&<Text maxFontSizeMultiplier={1.4} style={styles.dueDate}>Was due {guidance.dueLabel}</Text>}
-        <Text style={styles.body}>{guidance.detail}</Text>
-        <ActionButton label={exchangeFirst?'View exchange':guidance.messageLabel} icon={exchangeFirst?'receipt-outline':'chatbubble-outline'}
-          variant="primary" disabled={busy||loading} loading={!exchangeFirst&&messaging} onPress={exchangeFirst?viewExchange:messageNeighbor}/>
-      </View>
-      {showOptions&&<View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.sectionLabel}>Return options</Text>
-        <LayeredCard style={styles.groupedActions}>
-          {guidance.canExtend&&<ActionRow label="Give more time" description="Agree on a later return date" icon="calendar-outline" disabled={busy||loading} onPress={()=>begin('extend')} isLast={!(guidance.canRequestTime&&guidance.canMessage)&&!showSecondary}/>}
-          {guidance.canRequestTime&&guidance.canMessage&&<ActionRow label="Need more time?" description="Ask the owner about a new date" icon="calendar-outline" disabled={busy||loading||messaging} onPress={messageNeighbor} isLast={!showSecondary}/>}
-          {exchangeFirst&&guidance.canMessage?<ActionRow label={guidance.messageLabel} description="Keep return arrangements in one place" icon="chatbubble-outline" disabled={busy||loading||messaging} onPress={messageNeighbor} isLast/>
-            :!exchangeFirst?<ActionRow label="View exchange" description={guidance.exchangeDescription} icon="receipt-outline" disabled={busy||loading} onPress={viewExchange} isLast/>:null}
-        </LayeredCard>
-      </View>}
-    </>}
+    {!showReportFirst && returnGuidance}
     {!loading&&!error&&!transactionId&&!admin&&<View style={styles.returnStatus}>
       <Text style={styles.statusTitle}>Report a return issue</Text>
       <Text style={styles.body}>Choose an exchange to report an item that wasn’t returned or was damaged. Reports are for account review.</Text>
@@ -206,9 +220,10 @@ export default function ReturnHelpScreen({route,navigation}) {
       <Text style={styles.title}>{r.title}</Text><Text style={styles.body}>{r.owner_name} → {r.borrower_name}</Text>
       <Text style={styles.label}>{r.can_follow_up?'Later return date missed':r.status==='open'?'Awaiting review':r.status==='confirmed'?'Confirmed non-return':r.extension_due_date?'Return date extended':'Report dismissed'}{r.actual_return_at?' · Item returned':''}</Text>
       <Text style={styles.body}>Return due: {formatCalendarDate(r.due_date)} · Pickup: {dateText(r.actual_pickup_at)}</Text>
+      {r.status==='open' && !r.response && !r.resolved_at &&
+        <Text style={styles.label}>{returnDeadlineLabel(r.response_due_at, r.borrower_id===user?.id)}</Text>}
       <Text style={styles.body}>{r.detail}</Text>
       {r.photos?.map((uri,index)=><ShimmerImage key={index} source={{uri}} accessibilityLabel="Report photo" style={{width:'100%',height:240,borderRadius:RADIUS.md}} resizeMode="contain"/>)}
-      <Text style={styles.body}>Respond by {new Date(r.response_due_at).toLocaleString()}</Text>
       {!!r.response&&<><Text style={styles.label}>Borrower’s response</Text><Text style={styles.body}>{r.response}</Text></>}
       {!!r.appeal&&<><Text style={styles.label}>Appeal · {r.appeal_status}</Text><Text style={styles.body}>{r.appeal}</Text></>}
       {r.history?.map((h,i)=><View key={i} style={styles.notice}><Text style={styles.label}>{labels[h.action]||h.action}</Text><Text style={styles.body}>{h.note}</Text></View>)}
@@ -217,7 +232,7 @@ export default function ReturnHelpScreen({route,navigation}) {
       {!form&&admin&&action('Review',()=>begin('review',r))}
       {!form&&r.borrower_id===user?.id&&r.status==='open'&&action(r.response?'Update response':'Respond',()=>begin('respond',r),false,true)}
       {!form&&r.borrower_id===user?.id&&r.status==='confirmed'&&r.appeal_status!=='pending'&&action('Appeal decision',()=>begin('appeal',r),false,true)}
-      {action('View exchange',()=>navigation.navigate('TransactionDetail',{id:r.transaction_id}))}
+      {(!showReportFirst||!guidance)&&action('View exchange',()=>navigation.navigate('TransactionDetail',{id:r.transaction_id}))}
     </LayeredCard>)}
     {data.hasMore&&action('Load more',()=>load(data.page+1))}
     <HapticPressable style={styles.policyButton} onPress={()=>setPolicy(!policy)} accessibilityLabel="How return reports work" accessibilityState={{expanded:policy}}>
@@ -230,6 +245,7 @@ export default function ReturnHelpScreen({route,navigation}) {
       <Text style={styles.body}>Reports are reviewed before they count. Two confirmed non-returns from different owners within 12 months pause new borrowing for at least 14 days and until outstanding returns are reviewed. A third independent confirmed incident pauses borrowing for a permanent-ban review. Permanent restrictions require an administrator’s decision. You can appeal. Duplicate reports, agreed extensions and late returns alone do not count.</Text>
     </LayeredCard>}
     </>}
+    {showReportFirst && returnGuidance}
     {!!decision&&<ActionSheet isVisible variant="confirmation" title={labels[decision]?`${labels[decision]}?`:'Send this update?'}
       message={decision==='ban'?'This permanently stops new borrowing. Existing messages, returns and appeals remain available.':decision==='confirm'?'Confirm only after reviewing evidence of an actual non-return. This can restrict new borrowing.':'This update will be recorded and shared with your neighbor.'}
       onClose={()=>setDecision(null)} actions={[{label:labels[decision]||'Confirm',destructive:['ban','confirm'].includes(decision),onPress:()=>submit(form?.kind==='review'?decision:null)}]}/>}

@@ -26,6 +26,8 @@ export const icon = name => `<svg width="20" height="20" viewBox="0 0 24 24" fil
 export const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 export const num = n => n == null ? '—' : Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 export const date = (d,year=true) => d ? new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',year:year?'numeric':undefined,timeZone:'UTC'}) : '—';
+const time = new Intl.DateTimeFormat('en-US', { dateStyle:'medium', timeStyle:'short', timeZone:'UTC' });
+export const stamp = value => value && Number.isFinite(Date.parse(value)) ? esc(time.format(new Date(value))) + ' UTC' : '';
 export const label = name => esc(name?.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase()) || '—');
 export const tag = (text,color='') => `<span class="tag ${color}">${label(text)}</span>`;
 export const link = (id,text) => `<a class="textLink" href="#${id}">${text}${icon('arrow')}</a>`;

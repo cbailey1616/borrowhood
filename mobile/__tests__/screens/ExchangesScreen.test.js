@@ -29,7 +29,8 @@ it('shows every active exchange and links to its next step and history', async (
   await screen.findByText('Ladder');
   expect(screen.getByText('2 active')).toBeTruthy();
   expect(screen.getByText('Borrowing & lending')).toBeTruthy();
-  expect(screen.getAllByText('Ready for pickup')).toHaveLength(2);
+  expect(screen.getAllByText('Ready for pickup')).toHaveLength(1);
+  expect(screen.getByText('Arrange pickup')).toBeTruthy();
   expect(screen.getAllByText('From Sam')).toHaveLength(2);
   expect(screen.queryByText('Finished item')).toBeNull();
   fireEvent.press(screen.getByTestId('Exchanges.loan'));
@@ -157,4 +158,14 @@ it('does not reload a hidden tracker when a notification arrives', async () => {
   const received = Notifications.addNotificationReceivedListener.mock.calls.at(-1)[0];
   await act(async () => received());
   expect(api.getTransactions).toHaveBeenCalledTimes(calls);
+});
+
+it('opens a return report from Needs you without a notification', async () => {
+  const transaction = { ...loan, returnReport: {status:'open',responseDueAt:'2099-10-05T12:00:00Z'} };
+  api.getTransactions.mockResolvedValue([transaction]);
+  const s = render(<ExchangesScreen navigation={navigation} />);
+  await s.findByText('Needs you');
+  expect(s.getByText(/^Reply by /)).toBeTruthy();
+  fireEvent.press(s.getByText('View report and respond'));
+  expect(navigation.navigate).toHaveBeenCalledWith('ReturnHelp', { transaction });
 });

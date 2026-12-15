@@ -1,16 +1,19 @@
 import TextInput from '../components/AppTextInput';
 import ShimmerImage from '../components/ShimmerImage';
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import {
   View,
   Text,
   StyleSheet,
-  Image,
+  Linking,
+  useWindowDimensions,
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import * as Location from 'expo-location';
+import TownFields from '../components/TownFields';
+import useNavigationTask from '../hooks/useNavigationTask';
+import { normalizeUSState } from '../utils/usStates';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
@@ -28,7 +31,11 @@ export default function EditProfileScreen({ navigation }) {
   const { showError } = useError();
   const isVerified = user?.isVerified;
   const [isLoading, setIsLoading] = useState(false);
-  const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stackNames = width < 355 || fontScale > 1.25;
+  const action = useRef(null);
+  const startTask = useNavigationTask(navigation, `${user?.id}:${isVerified}`);
+  const [locationStatus, setLocationStatus] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [initialFormData] = useState({
@@ -38,9 +45,7 @@ export default function EditProfileScreen({ navigation }) {
     phone: user?.phone || '',
     bio: user?.bio || '',
     city: user?.city || '',
-    state: user?.state || '',
-    latitude: user?.latitude || null,
-    longitude: user?.longitude || null,
+    state: normalizeUSState(user?.state) || user?.state || '',
   });
   const [formData, setFormData] = useState(initialFormData);
 
@@ -62,45 +67,25 @@ export default function EditProfileScreen({ navigation }) {
     }
   };
 
-  const handleGetLocation = async () => {
-    setIsGettingLocation(true);
+  const updateTown = useCallback(fields => {
+    setFormData(prev => ({ ...prev, ...fields }));
+  }, []);
+
+  const requestCorrection = async () => {
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        showError({
-          message: 'BorrowHood needs location access to find your neighborhood. You can enable it in your device Settings.',
-          type: 'validation',
-        });
-        return;
-      }
-
-      const location = await Location.getCurrentPositionAsync({});
-      const { latitude, longitude } = location.coords;
-
-      // Reverse geocode to get city/state
-      const [address] = await Location.reverseGeocodeAsync({ latitude, longitude });
-
-      if (address) {
-        setFormData(prev => ({
-          ...prev,
-          city: address.city || address.subregion || '',
-          state: address.region || '',
-          latitude,
-          longitude,
-        }));
-      }
-    } catch (error) {
-      console.error('Location error:', error);
-      showError({
-        message: 'Couldn\'t get your location right now. You can try again or type in your city and state instead.',
-        type: 'network',
-      });
-    } finally {
-      setIsGettingLocation(false);
+      await Linking.openURL('mailto:chris@borrowhood.net?subject=Verified%20profile%20correction');
+    } catch {
+      showError({ message: 'Email chris@borrowhood.net to correct your verified name or town. Please don’t email a copy of your ID.' });
     }
   };
 
   const handleSave = async () => {
+    if (action.current) return;
+    const townChanged = formData.city !== initialFormData.city || formData.state !== initialFormData.state;
+    if (!isVerified && townChanged && (!formData.city.trim() || !normalizeUSState(formData.state))) {
+      showError({ message: 'Enter your town and choose a state.', type: 'validation' });
+      return;
+    }
     const nameChanged = formData.firstName !== initialFormData.firstName || formData.lastName !== initialFormData.lastName;
     if (!isVerified && nameChanged && (!formData.firstName.trim() || !formData.lastName.trim())) {
       showError({
@@ -110,6 +95,7 @@ export default function EditProfileScreen({ navigation }) {
       return;
     }
 
+    action.current = 'save';
     setIsLoading(true);
     try {
       // Verification may finish before the cached user refreshes. Sending only
@@ -124,23 +110,9 @@ export default function EditProfileScreen({ navigation }) {
         delete profileData.lastName;
         delete profileData.city;
         delete profileData.state;
-        delete profileData.latitude;
-        delete profileData.longitude;
-      }
-
-      // Geocode only location edits, never an unrelated display-name change.
-      const locationChanged = ['city', 'state', 'latitude', 'longitude'].some(field => field in profileData);
-      if (locationChanged && formData.city && formData.state && (formData.latitude == null || formData.longitude == null)) {
-        try {
-          const geocoded = await Location.geocodeAsync(`${formData.city}, ${formData.state}`);
-          if (geocoded && geocoded.length > 0) {
-            profileData.latitude = geocoded[0].latitude;
-            profileData.longitude = geocoded[0].longitude;
-          }
-        } catch (geoError) {
-          console.log('Geocoding failed:', geoError);
-          // Continue without coordinates - user can use "Use Current" later
-        }
+      } else if (townChanged) {
+        if ('city' in profileData) profileData.city = formData.city.trim();
+        if ('state' in profileData) profileData.state = normalizeUSState(formData.state);
       }
 
       // Upload new photo if selected
@@ -165,6 +137,7 @@ export default function EditProfileScreen({ navigation }) {
         type: 'network',
       });
     } finally {
+      action.current = null;
       setIsLoading(false);
     }
   };
@@ -182,7 +155,7 @@ export default function EditProfileScreen({ navigation }) {
             source={{ uri: selectedPhoto || user?.profilePhotoUrl || null }}
             style={styles.avatar}
           />
-          <ActionButton label="Change Photo" icon="camera-outline" style={styles.changePhotoButton} onPress={handleChangePhoto} />
+          <ActionButton disabled={isLoading} label="Change photo" icon="camera-outline" style={styles.changePhotoButton} onPress={handleChangePhoto} />
           {selectedPhoto && (
             <Text style={styles.photoHint}>New photo will be saved when you save changes</Text>
           )}
@@ -191,51 +164,42 @@ export default function EditProfileScreen({ navigation }) {
         <View style={styles.form}>
           {isVerified && (
             <View style={styles.verifiedBanner}>
-              <Ionicons name="lock-closed-outline" size={16} color={COLORS.primary} />
-              <Text style={styles.verifiedBannerText}>
-                Legal name and location are locked after verification.
-              </Text>
-              <HapticPressable
-                haptic={null}
-                onPress={() => {
-                  showError({
-                    type: 'verification',
-                    title: 'Quick Re-verification Needed',
-                    message: 'Since your identity is verified, changing your name or address requires a quick re-verification. It only takes a minute.',
-                    primaryAction: 'Re-verify',
-                    secondaryAction: 'Cancel',
-                    onPrimaryPress: () => navigation.navigate('IdentityVerification'),
-                  });
-                }}
-              >
-                <Text maxFontSizeMultiplier={1.4} style={styles.verifiedChangeLink}>Change</Text>
+              <View style={styles.row}>
+                <Ionicons name="lock-closed-outline" size={18} color={COLORS.primary} illustrated={false} />
+                <Text style={styles.verifiedBannerText}>Your legal name and town are locked after verification.</Text>
+              </View>
+              <HapticPressable accessibilityRole="link" accessibilityHint="Opens an email to Borrowhood support"
+                onPress={requestCorrection} style={styles.correction}>
+                <Text style={styles.verifiedChangeLink}>Request a correction</Text>
               </HapticPressable>
             </View>
           )}
 
-          <View style={styles.row}>
-            <View style={[styles.inputContainer, { flex: 1 }]}>
+          <View style={stackNames ? styles.stack : styles.row}>
+            <View style={[styles.inputContainer, !stackNames && { flex: 1 }]}>
               <Text maxFontSizeMultiplier={1.4} style={styles.label}>First name</Text>
               <TextInput
                 style={[styles.input, isVerified && styles.inputLocked]}
+                maxLength={100} textContentType="givenName" accessibilityLabel="First name"
                 value={formData.firstName}
                 onChangeText={(v) => updateField('firstName', v)}
                 placeholder="John"
                 placeholderTextColor={COLORS.textMuted}
                 autoCapitalize="words"
-                editable={!isVerified}
+                editable={!isVerified && !isLoading}
               />
             </View>
-            <View style={[styles.inputContainer, { flex: 1 }]}>
+            <View style={[styles.inputContainer, !stackNames && { flex: 1 }]}>
               <Text maxFontSizeMultiplier={1.4} style={styles.label}>Last name</Text>
               <TextInput
                 style={[styles.input, isVerified && styles.inputLocked]}
+                maxLength={100} textContentType="familyName" accessibilityLabel="Last name"
                 value={formData.lastName}
                 onChangeText={(v) => updateField('lastName', v)}
                 placeholder="Doe"
                 placeholderTextColor={COLORS.textMuted}
                 autoCapitalize="words"
-                editable={!isVerified}
+                editable={!isVerified && !isLoading}
               />
             </View>
           </View>
@@ -244,6 +208,8 @@ export default function EditProfileScreen({ navigation }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.label}>Display name</Text>
             <TextInput
               style={styles.input}
+              editable={!isLoading} maxLength={100}
+              accessibilityLabel="Display name"
               value={formData.displayName}
               onChangeText={(v) => updateField('displayName', v)}
               placeholder="Choose a name neighbors will see"
@@ -259,6 +225,8 @@ export default function EditProfileScreen({ navigation }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.label}>Phone</Text>
             <TextInput
               style={styles.input}
+              editable={!isLoading}
+              accessibilityLabel="Phone"
               value={formData.phone}
               onChangeText={(v) => updateField('phone', v)}
               placeholder="(555) 123-4567"
@@ -271,6 +239,8 @@ export default function EditProfileScreen({ navigation }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.label}>Bio</Text>
             <TextInput
               style={[styles.input, styles.textArea]}
+              editable={!isLoading} maxLength={500}
+              accessibilityLabel="Bio"
               value={formData.bio}
               onChangeText={(v) => updateField('bio', v)}
               placeholder="Tell neighbors a bit about yourself..."
@@ -284,62 +254,12 @@ export default function EditProfileScreen({ navigation }) {
             />
           </View>
 
-          {/* Location Section */}
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionLabel}>
-              <Text style={styles.sectionTitle}>Location</Text>
-              {isVerified && <Ionicons name="lock-closed-outline" size={16} color={COLORS.primary} />}
-            </View>
-            {!isVerified && (
-              <HapticPressable
-                haptic={null}
-                style={styles.locationButton}
-                onPress={handleGetLocation}
-                disabled={isGettingLocation}
-              >
-                {isGettingLocation ? (
-                  <ActivityIndicator size="small" color={COLORS.spinner} />
-                ) : (
-                  <>
-                    <Ionicons name="location" size={16} color={COLORS.primary} />
-                    <Text maxFontSizeMultiplier={1.4} style={styles.locationButtonText}>Use Current</Text>
-                  </>
-                )}
-              </HapticPressable>
-            )}
-          </View>
-
-          <View style={styles.row}>
-            <View style={[styles.inputContainer, { flex: 2 }]}>
-              <Text maxFontSizeMultiplier={1.4} style={styles.label}>City</Text>
-              <TextInput
-                style={[styles.input, isVerified && styles.inputLocked]}
-                value={formData.city}
-                onChangeText={(v) => updateField('city', v)}
-                placeholder="Upton"
-                placeholderTextColor={COLORS.textMuted}
-                autoCapitalize="words"
-                editable={!isVerified}
-              />
-            </View>
-            <View style={[styles.inputContainer, { flex: 1 }]}>
-              <Text maxFontSizeMultiplier={1.4} style={styles.label}>State</Text>
-              <TextInput
-                style={[styles.input, isVerified && styles.inputLocked]}
-                value={formData.state}
-                onChangeText={(v) => updateField('state', v)}
-                placeholder="MA"
-                placeholderTextColor={COLORS.textMuted}
-                autoCapitalize="characters"
-                maxLength={20}
-                editable={!isVerified}
-              />
-            </View>
-          </View>
-
-          <Text style={styles.locationNote}>
-            Your location helps show nearby items and connect you with neighbors.
-          </Text>
+          <TownFields city={formData.city} state={formData.state} onChange={updateTown}
+            locked={isVerified} busy={isLoading} startTask={startTask} action={action}
+            locationStatus={locationStatus} setLocationStatus={setLocationStatus} testID="EditProfile" />
+          {!isVerified && <Text style={styles.locationNote}>
+            Only your town and state are saved. We use them to find nearby items.
+          </Text>}
 
           <View style={styles.infoBox}>
             <Text style={styles.infoTitle}>Email</Text>
@@ -348,23 +268,23 @@ export default function EditProfileScreen({ navigation }) {
           </View>
         </View>
 
-      <View style={styles.footer}>
-        <HapticPressable scaleDown={0.97}
-          haptic={null}
-          style={[styles.saveButton, isLoading && styles.saveButtonDisabled]}
-          onPress={handleSave}
-          disabled={isLoading}
-        >
-          {isLoading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={COLORS.background} />
-              {isUploadingPhoto && <Text style={styles.uploadingText}>Uploading photo...</Text>}
-            </View>
-          ) : (
-            <Text maxFontSizeMultiplier={1.4} style={styles.saveButtonText}>Save Changes</Text>
-          )}
-        </HapticPressable>
-      </View>
+        <View style={styles.footer}>
+          <HapticPressable scaleDown={0.97}
+            haptic={null}
+            style={[styles.saveButton, (isLoading || locationStatus === 'locating') && styles.saveButtonDisabled]}
+            onPress={handleSave}
+            disabled={isLoading || locationStatus === 'locating'}
+          >
+            {isLoading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color={COLORS.background} />
+                {isUploadingPhoto && <Text style={styles.uploadingText}>Uploading photo...</Text>}
+              </View>
+            ) : (
+              <Text maxFontSizeMultiplier={1.4} style={styles.saveButtonText}>Save changes</Text>
+            )}
+          </HapticPressable>
+        </View>
       </KeyboardAwareScrollView>
     </SafeAreaView>
   );
@@ -388,8 +308,8 @@ const styles = StyleSheet.create({
   avatar: {
     width: 100,
     height: 100,
-    borderRadius: 24,
-    backgroundColor: COLORS.gray[700],
+    borderRadius: 50,
+    backgroundColor: COLORS.primaryMuted,
   },
   changePhotoButton: {
     marginTop: SPACING.md,
@@ -444,55 +364,18 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderLight,
     color: COLORS.textMuted,
   },
-  verifiedBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
+  stack: { gap: SPACING.lg },
+  verifiedBanner: { paddingHorizontal: SPACING.md, paddingTop: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.tints.primary15 },
+  correction: { minHeight: 44, justifyContent: 'center' },
   verifiedBannerText: {
     ...TYPOGRAPHY.footnote,
     color: COLORS.textSecondary,
     flex: 1,
   },
-  verifiedChangeLink: {
-    ...TYPOGRAPHY.footnote,
-    fontWeight: '400',
-    color: COLORS.textSecondary,
-  },
+  verifiedChangeLink: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, textDecorationLine: 'underline' },
   textArea: {
-    height: 100,
+    minHeight: 100,
     paddingTop: 14,
-  },
-  sectionLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: SPACING.sm,
-  },
-  sectionTitle: {
-    ...TYPOGRAPHY.headline,
-    fontSize: TYPOGRAPHY.body.fontSize,
-    color: COLORS.text,
-  },
-  locationButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 2,
-    borderRadius: RADIUS.lg,
-    backgroundColor: COLORS.tints.primary15,
-  },
-  locationButtonText: {
-    ...TYPOGRAPHY.footnote,
-    fontWeight: '500',
-    color: COLORS.primary,
-    fontFamily: 'DMSans_500Medium',
   },
   fieldHint: {
     ...TYPOGRAPHY.caption1,

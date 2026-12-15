@@ -74,7 +74,7 @@ describe('IdentityVerificationScreen', () => {
     expect(screen.getByTestId('Identity.status.submitted')).toBeTruthy();
     expect(mockRefreshUser).toHaveBeenCalledTimes(1);
     expect(mockShowError).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByRole('button', { name: 'Start Exploring' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Start exploring' }));
     expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
   });
 
@@ -143,7 +143,7 @@ describe('IdentityVerificationScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByRole('button', { name: 'Retry' });
     expect(screen.getByRole('button', { name: 'Verify now' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Skip for now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeEnabled();
     const restore = screen.getByRole('button', { name: 'Restore purchase' });
     expect(restore).toBeEnabled();
     await act(async () => fireEvent.press(restore));
@@ -160,7 +160,7 @@ describe('IdentityVerificationScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.getByRole('button', { name: 'Verify now' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Skip for now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeEnabled();
     await act(async () => fireEvent.press(retry));
     expect(screen.getByRole('button', { name: 'Verify now' })).toBeEnabled();
     expect(screen.getByText('No payment required.')).toBeTruthy();
@@ -204,7 +204,7 @@ describe('IdentityVerificationScreen', () => {
       message: expect.stringContaining('awaiting approval'),
     }));
     expect(screen.queryByTestId('Identity.status.verified')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Skip for now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeEnabled();
     expect(api.startIdentityVerification).not.toHaveBeenCalled();
     expect(openAuthSessionAsync).not.toHaveBeenCalled();
   });
@@ -234,4 +234,31 @@ it('keeps this free release from opening StoreKit when the service unexpectedly 
   await screen.findByText('Verification is temporarily unavailable. Please try again later.');
   expect(store.requestPurchase).not.toHaveBeenCalled();
   expect(store.fetchProducts).not.toHaveBeenCalled();
+});
+
+it('keeps Later above the ID check on a short screen and explains locked fields', async () => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width: 320, height: 568, scale: 2, fontScale: 1 });
+  try {
+    const Screen = require('../../src/screens/IdentityVerificationScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { source: 'profile' } }} />);
+    const later = await screen.findByRole('button', { name: 'Later' });
+    expect(screen.getByText(/legal name and town are locked/)).toBeTruthy();
+    expect(screen.getAllByRole('button')[0]).toBe(later);
+    fireEvent.press(later);
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+    expect(api.startIdentityVerification).not.toHaveBeenCalled();
+  } finally { dimensions.mockRestore(); }
+});
+
+it('keeps one skip action beside the purchase controls on a tall screen', async () => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+  try {
+    const Screen = require('../../src/screens/IdentityVerificationScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { source: 'profile' } }} />);
+    await screen.findByRole('button', { name: 'Skip for now' });
+    expect(screen.queryByText('Later')).toBeNull();
+    expect(screen.getAllByTestId('Identity.button.skipForNow')).toHaveLength(1);
+  } finally { dimensions.mockRestore(); }
 });

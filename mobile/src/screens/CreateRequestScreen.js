@@ -5,7 +5,8 @@ import useNavigationTask from '../hooks/useNavigationTask';
 import DraftStatus from '../components/DraftStatus';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
-import { localDate, requestDatePreset } from '../utils/requestForm';
+import { postReceipt, returnWithReceipt } from '../utils/postReceipt';
+import { localDate, requestDatePreset, requestDeadlineLabel } from '../utils/requestForm';
 import {
   View,
   Text,
@@ -27,6 +28,8 @@ import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
 
 
+const PROJECT_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_OPTIONS = [['today', 'Today'], ['weekend', 'This weekend'], ['custom', 'Choose dates'], ['flexible', 'Flexible']];
 const EXPIRATION_OPTIONS = [
   { value: '1d', label: '1 Day' },
   { value: '3d', label: '3 Days' },
@@ -40,6 +43,8 @@ export default function CreateRequestScreen({ navigation, route }) {
   const { user, requestPushPermission } = useAuth();
   const titleRef = useRef(null);
   const { showError, showToast } = useError();
+  // Local template IDs may identify a draft but cannot be linked on the server.
+  const projectItemId = PROJECT_ITEM_ID.test(route?.params?.projectItemId) ? route.params.projectItemId : undefined;
   const requestSource = route?.params?.projectItemId ? `project.${route.params.projectItemId}` : route?.params?.initialTitle ? `idea.${route.params.initialTitle}` : 'new';
   const draftScope = user?.id ? `${user.id}.request.${requestSource}` : null;
   const [formData, setFormData, draft] = useFormDraft(draftScope, {
@@ -56,7 +61,8 @@ export default function CreateRequestScreen({ navigation, route }) {
   });
   const [showDetails, setShowDetails] = useState(false);
   const [rangePicker, setRangePicker] = useState(null);
-  const audience = usePostAudiences({ user, navigation, formData, setFormData, draft, request: true });
+  const audience = usePostAudiences({ user, navigation, formData, setFormData, draft, request: true,
+    initialCommunityId: route?.params?.initialCommunityId });
   const { communityId } = audience;
   const [categories, setCategories] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -85,6 +91,19 @@ export default function CreateRequestScreen({ navigation, route }) {
     }
   };
 
+  const preset = ['today', 'weekend'].includes(formData.datePreset) && requestDatePreset(formData.datePreset);
+  const selectedDate = rangePicker ? 'custom' : !formData.neededFrom && !formData.neededUntil ? 'flexible'
+    : preset && preset.neededFrom === formData.neededFrom && preset.neededUntil === formData.neededUntil
+      ? formData.datePreset : 'custom';
+  const chooseDate = key => {
+    Keyboard.dismiss();
+    setShowDatePicker(false);
+    if (key === 'custom') return setRangePicker('neededFrom');
+    setRangePicker(null);
+    const dates = key === 'flexible' ? { neededFrom: '', neededUntil: '' } : requestDatePreset(key);
+    setFormData(prev => ({ ...prev, ...dates, datePreset: key }));
+  };
+
   const submitting = useRef(false);
   const handleSubmit = async () => {
     if (disabled || submitting.current) return;
@@ -107,9 +126,10 @@ export default function CreateRequestScreen({ navigation, route }) {
     submitting.current = true;
     setIsSubmitting(true);
     try {
-      const payload = await draft.prepareSubmission({ ...formData, communityId }, async () => {
+      const payload = await draft.prepareSubmission({ ...formData, communityId, projectItemId }, async () => {
         const photoUrls = formData.type === 'item' && formData.photoUri ? await api.uploadImages([formData.photoUri], 'listings') : [];
         const requestData = {
+          ...(projectItemId && { projectItemId }),
           photoUrl: photoUrls[0] || undefined,
           title: formData.title.trim(),
           description: formData.description.trim() || undefined,
@@ -133,12 +153,11 @@ export default function CreateRequestScreen({ navigation, route }) {
 
         return requestData;
       });
-      await api.createRequest(payload);
+      const result = await api.createRequest(payload);
       await draft.clear().catch(() => showToast('Wanted post published. The local draft could not be cleared.', 'info'));
       haptics.success();
-      showToast('Wanted post published.', 'success');
       if (isCurrent()) {
-        navigation.goBack();
+        returnWithReceipt(navigation, showToast, postReceipt(payload.title, audience.names, result?.id, true));
         requestPushPermission?.('post_replies');
       }
     } catch (error) {
@@ -203,12 +222,17 @@ export default function CreateRequestScreen({ navigation, route }) {
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>When do you need it?</Text>
         <View style={styles.options}>
-          {[['today', 'Today'], ['weekend', 'This weekend']].map(([key, label]) => <HapticPressable haptic="selection" key={key} style={styles.option} onPress={() => setFormData(prev => ({ ...prev, ...requestDatePreset(key) }))}><Text maxFontSizeMultiplier={1.4} style={styles.optionText}>{label}</Text></HapticPressable>)}
-          <HapticPressable haptic="selection" style={styles.option} onPress={() => setRangePicker('neededFrom')}><Text maxFontSizeMultiplier={1.4} style={styles.optionText}>Choose dates</Text></HapticPressable>
-          <HapticPressable haptic="selection" accessibilityRole="button" accessibilityState={{ selected: !formData.neededFrom && !formData.neededUntil }} style={[styles.option, !formData.neededFrom && !formData.neededUntil && styles.optionActive]} onPress={() => { setRangePicker(null); setFormData(prev => ({ ...prev, neededFrom: '', neededUntil: '' })); }}><Text maxFontSizeMultiplier={1.4} style={[styles.optionText, !formData.neededFrom && !formData.neededUntil && styles.optionTextActive]}>Flexible</Text></HapticPressable>
+          {DATE_OPTIONS.map(([key, label]) => {
+            const selected = selectedDate === key;
+            return <HapticPressable key={key} haptic="selection" accessibilityRole="button"
+              accessibilityLabel={label} accessibilityState={{ selected }} disabled={isSubmitting}
+              style={[styles.option, selected && styles.optionActive]} onPress={() => chooseDate(key)}>
+              <Text maxFontSizeMultiplier={1.4} style={[styles.optionText, selected && styles.optionTextActive]}>{label}</Text>
+            </HapticPressable>;
+          })}
         </View>
 
-        {(rangePicker || formData.neededFrom || formData.neededUntil) ? <View style={styles.dateRow}>
+        {selectedDate === 'custom' ? <View style={styles.dateRow}>
           <View style={styles.dateInput}>
             <Text maxFontSizeMultiplier={1.4} style={styles.dateLabel}>From</Text>
             <HapticPressable accessibilityRole="button" accessibilityLabel="Choose needed from date" style={styles.input} onPress={() => setRangePicker('neededFrom')}><Text style={{ color: COLORS.text }}>{formData.neededFrom ? new Date(`${formData.neededFrom}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Any day'}</Text></HapticPressable>
@@ -227,24 +251,24 @@ export default function CreateRequestScreen({ navigation, route }) {
           accentColor={COLORS.primary}
           style={styles.datePicker}
           onChange={(event, date) => {
-            if (date) setFormData(prev => ({ ...prev, [rangePicker]: localDate(date), ...(rangePicker === 'neededFrom' && prev.neededUntil && prev.neededUntil < localDate(date) ? { neededUntil: localDate(date) } : {}) }));
+            if (date && event?.type !== 'dismissed') setFormData(prev => ({ ...prev, datePreset: 'custom', [rangePicker]: localDate(date), ...(rangePicker === 'neededFrom' && prev.neededUntil && prev.neededUntil < localDate(date) ? { neededUntil: localDate(date) } : {}) }));
             if (Platform.OS !== 'ios') setRangePicker(null);
           }} />
           <HapticPressable onPress={() => setRangePicker(null)} style={styles.inlineDateDone}><Text maxFontSizeMultiplier={1.4} style={styles.inlineDateDoneText}>Done</Text></HapticPressable></View>}
       </View>
 
       {/* Expires After */}
-      <Text style={styles.hint}>{formData.expiresIn === 'never' ? 'Visible until you close it.' : formData.expiresIn === 'custom' ? `Visible until ${customExpiryDate.toLocaleDateString()}.` : `Visible for ${EXPIRATION_OPTIONS.find(opt => opt.value === formData.expiresIn)?.label.toLowerCase() || 'your chosen time'}.`}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.hint}>{requestDeadlineLabel(formData)}</Text>
       {showDetails &&
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>Expires after</Text>
-        <Text style={styles.hint}>Your post will be hidden from the feed after this time</Text>
+        <Text style={styles.hint}>Offers close after this time or on your last needed day, whichever comes first.</Text>
         <View style={styles.options}>
           {EXPIRATION_OPTIONS.map((opt) => {
             const isSelected = formData.expiresIn === opt.value;
             return (
               <HapticPressable
-                key={opt.value}
+                key={opt.value} accessibilityRole="radio" accessibilityState={{ checked: isSelected }}
                 style={[styles.option, isSelected && styles.optionActive]}
                 onPress={() => {
                   updateField('expiresIn', opt.value);
@@ -321,7 +345,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       <HapticPressable scaleDown={0.97}
         testID="CreateRequest.button.submit"
         accessibilityLabel={audience.label}
-        style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+        style={[styles.submitButton, disabled && styles.submitButtonDisabled]}
         onPress={handleSubmit}
         disabled={disabled}
         accessibilityRole="button"
@@ -436,6 +460,7 @@ const styles = StyleSheet.create({
     color: COLORS.text,
   },
   dateRow: {
+    marginTop: SPACING.md,
     flexDirection: 'row',
     gap: SPACING.md,
   },
@@ -481,8 +506,9 @@ const styles = StyleSheet.create({
   option: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md - 2,
+    minHeight: 44,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.separator,
   },

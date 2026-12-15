@@ -79,7 +79,7 @@ export default function OnboardingVerifyScreen({ navigation }) {
   const busy = finishing || purchase.busy;
   return <OnboardingLayout
     title={verified ? 'You’re verified' : processing ? 'We’re checking your ID' : 'Verify your identity'}
-    description={verified ? 'You’re ready to borrow across Town.' : processing
+    description={verified ? 'You’re ready to borrow across town.' : processing
       ? 'Your badge will appear once verification is complete.' : 'You can verify now or later from your profile.'}
     onBack={() => navigation.navigate('OnboardingNeighborhood')} backDisabled={busy} busy={finishing}
     error={error || statusError}

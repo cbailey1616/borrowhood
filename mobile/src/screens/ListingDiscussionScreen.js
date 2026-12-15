@@ -504,7 +504,7 @@ export default function ListingDiscussionScreen({ route, navigation }) {
             {!activeThreadId && post.replyCount > 0 && <HapticPressable style={styles.link}
               accessibilityLabel={`View ${post.replyCount} ${post.replyCount === 1 ? 'reply' : 'replies'} to ${post.user.firstName}`}
               onPress={() => openThread(post.id)}>
-              <Text style={styles.actionText}>View {post.replyCount} {post.replyCount === 1 ? 'reply' : 'replies'}</Text>
+              <Text style={styles.actionText}>{post.replyCount} {post.replyCount === 1 ? 'reply' : 'replies'}</Text>
               <Ionicons name="chevron-forward" size={13} color={colors.primary}/>
             </HapticPressable>}
           </View>

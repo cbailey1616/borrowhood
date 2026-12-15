@@ -118,3 +118,18 @@ it('validates filters, IDs, decisions and notes before applying changes', async 
   expect((await staffRequest('post','/bad-id/review').send({action:'suspend',version:0,note:'Test'})).status).toBe(400);
   expect((await state.db.query('SELECT * FROM safety_review_actions')).rows).toHaveLength(0);
 });
+
+it('shows only my outgoing blocks with limited public names, and honors unblocking', async () => {
+  const blocked = () => request(app).get('/safety/blocked').set('Authorization', `Bearer ${token(reporter)}`);
+  expect((await request(app).get('/safety/blocked')).status).toBe(401);
+  expect((await blocked().query({ after: 'bad' })).status).toBe(400);
+  await state.db.query('INSERT INTO user_blocks VALUES ($1,$2), ($3,$1)', [reporter.id, target.id, staff.id]);
+  await state.db.query("UPDATE users SET last_name='Private' WHERE id=$1", [target.id]);
+  expect((await blocked()).body).toEqual({ people: [{ id: target.id, name: 'Target P.' }], next: null });
+  await state.db.query("UPDATE users SET display_name='CJ' WHERE id=$1", [target.id]);
+  expect((await blocked()).body).toEqual({ people: [{ id: target.id, name: 'CJ' }], next: null });
+  expect((await blocked().query({ after: target.id })).body.people).toEqual([]);
+  await request(app).delete(`/safety/${target.id}/block`).set('Authorization', `Bearer ${token(reporter)}`).expect(200);
+  expect((await blocked()).body.people).toEqual([]);
+  expect((await state.db.query('SELECT * FROM user_blocks')).rows).toEqual([{ user_id: staff.id, blocked_id: reporter.id }]);
+});

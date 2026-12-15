@@ -70,9 +70,12 @@ export default function ExchangesScreen({ navigation }) {
       <Text accessibilityRole="header" style={styles.sectionTitle}>{item.title}</Text>
       <Text maxFontSizeMultiplier={1.4} style={styles.sectionCount}>{item.count}</Text>
     </View>;
+    // The section already identifies the stage. Keep one time or status beside the neighbor.
+    const status = item.due?.label || (item.section === 'pickup' || item.transaction.requestCount > 1 ? null : item.status);
+    const action = item.section === 'pickup' && !item.transaction.contactUnavailable ? 'Arrange pickup' : item.label;
     return <LayeredCard style={styles.card}>
       <HapticPressable scaleDown={item.transaction.listing?.photoUrl ? 0.97 : 1} testID={`Exchanges.${item.id}`} accessibilityRole="button"
-        accessibilityLabel={`${item.title}. ${item.status}. ${item.label}`}
+        accessibilityLabel={[item.title, item.person, status, action].filter(Boolean).join('. ')}
         onPress={() => navigation.navigate(item.destination.name, item.destination.params)} style={styles.cardBody}>
         <View style={styles.itemRow}>
           <ShimmerImage category={item.transaction.listing?.category} title={item.transaction.listing?.title} source={{ uri: item.transaction.listing?.photoUrl }} style={styles.photo}
@@ -80,16 +83,10 @@ export default function ExchangesScreen({ navigation }) {
           <View style={styles.itemText}>
             <Text style={styles.title} numberOfLines={2}>{item.title}</Text>
             <Text style={styles.person}>{item.person}</Text>
-            <Text maxFontSizeMultiplier={1.4} style={[styles.status, item.section === 'needs-you' && styles.needsYou]}>{item.status}</Text>
+            {!!status && <Text style={[styles.status, item.section === 'needs-you' && styles.needsYou,
+              item.due?.overdue && styles.overdue]}>{status}</Text>}
+            <Text style={styles.action}>{action}</Text>
           </View>
-        </View>
-        {!!item.due && <View style={styles.dateRow}>
-          <Ionicons name="calendar-outline" size={18}  color={COLORS.primary} />
-          <Text maxFontSizeMultiplier={1.4} style={[styles.date, item.due.overdue && styles.overdue]}>{item.due.label}</Text>
-        </View>}
-        {!!item.nextStep && <Text style={styles.nextStep}>{item.nextStep}</Text>}
-        <View style={styles.actionRow}>
-          <Text maxFontSizeMultiplier={1.4} style={styles.action}>{item.label}</Text>
           <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />
         </View>
       </HapticPressable>
@@ -135,13 +132,9 @@ const styles = StyleSheet.create({
   itemText: { flex: 1, minWidth: 0, gap: SPACING.xs },
   title: { ...TYPOGRAPHY.headline, color: COLORS.text },
   person: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
-  status: { ...TYPOGRAPHY.subheadline, color: COLORS.primary },
+  status: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   needsYou: { fontFamily: 'DMSans_700Bold', fontWeight: '700', },
-  dateRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
-  date: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flexShrink: 1 },
   overdue: { color: COLORS.danger },
-  nextStep: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
-  actionRow: { minHeight: 36, borderTopWidth: 1, borderTopColor: COLORS.separator, paddingTop: SPACING.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   action: { ...TYPOGRAPHY.subheadline, color: COLORS.primary, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: SPACING.xl, gap: SPACING.md },
   emptyTitle: { ...TYPOGRAPHY.h3, color: COLORS.text, textAlign: 'center' },

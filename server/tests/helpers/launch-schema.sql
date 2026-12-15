@@ -14,7 +14,7 @@ CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),owner_id UUI
 CREATE TABLE listing_photos(listing_id UUID REFERENCES listings(id),url TEXT,sort_order INT DEFAULT 0);
 CREATE INDEX launch_photos_listing ON listing_photos(listing_id);
 CREATE TABLE item_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID REFERENCES users(id),
- title TEXT,description TEXT,type TEXT DEFAULT 'item',photo_url TEXT,needed_from DATE,needed_until DATE,expires_at TIMESTAMPTZ,
+ category_id UUID,title TEXT,description TEXT,type TEXT DEFAULT 'item',photo_url TEXT,needed_from DATE,needed_until DATE,expires_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ DEFAULT NOW(),visibility TEXT DEFAULT 'town',community_id UUID,status TEXT DEFAULT 'open',
  time_zone TEXT DEFAULT 'UTC',town_preview_enabled BOOLEAN DEFAULT true);
 CREATE TABLE user_blocks(user_id UUID,blocked_id UUID,PRIMARY KEY(user_id,blocked_id));

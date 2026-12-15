@@ -66,11 +66,11 @@ export function GroupedListItem({
           </View>
         ) : null}
         <View style={styles.itemContent}>
-          <Text maxFontSizeMultiplier={1.4} style={[styles.itemTitle, { color: textColor }]} numberOfLines={1}>
+          <Text style={[styles.itemTitle, { color: textColor }]}>
             {title}
           </Text>
           {subtitle ? (
-            <Text maxFontSizeMultiplier={1.4} style={styles.itemSubtitle} numberOfLines={1}>
+            <Text style={styles.itemSubtitle}>
               {subtitle}
             </Text>
           ) : null}
@@ -82,6 +82,7 @@ export function GroupedListItem({
         ) : null}
         {hasSwitch ? (
           <Switch
+            accessibilityLabel={accessibilityLabel || title}
             value={switchValue}
             onValueChange={value => { haptics.selection(); onSwitchChange?.(value); }}
             trackColor={{ false: COLORS.primaryMuted, true: COLORS.primary }}

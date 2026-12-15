@@ -12,6 +12,10 @@ import { WINDOW_PAGES, loadFeedWindow, saveFeedWindow, boundFeedQuery } from '..
 import { endorsementSummaries } from '../services/endorsements.js';
 import { attachFeedCommentCounts } from '../services/feedCommentCounts.js';
 
+// Forty UUIDs fit the feed window's filter key with room for search and scope.
+const MAX_FEED_CATEGORIES = 40;
+// Categories are database identifiers, including imported or seeded UUIDs.
+const CATEGORY_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Resolve each author's primary key once. The bounded lateral join prevents
@@ -61,7 +65,12 @@ router.get('/', authenticate, async (req, res) => {
   if (token && (typeof token !== 'string' || !UUID.test(token))) return res.status(400).json({ error: 'Invalid session' });
   if (communityId && (typeof communityId !== 'string' || !UUID.test(communityId))) return res.status(400).json({ error: 'Invalid neighborhood' });
 
-  if ((!token && windowNumber > 0) || [search,type,visibility,categoryId].some(value => value != null && (typeof value !== 'string' || value.length > 200))) return res.status(400).json({ error: 'Invalid feed request' });
+  if ((!token && windowNumber > 0) || [search,type,visibility].some(value => value != null && (typeof value !== 'string' || value.length > 200))) return res.status(400).json({ error: 'Invalid feed request' });
+  if (categoryId != null && (typeof categoryId !== 'string' || categoryId.length > MAX_FEED_CATEGORIES * 37 - 1)) {
+    return res.status(400).json({ error: 'Invalid categories' });
+  }
+  const categoryIds = categoryId ? categoryId.split(',') : [];
+  if (categoryIds.some(id => !CATEGORY_ID.test(id))) return res.status(400).json({ error: 'Invalid categories' });
   const filterKey = JSON.stringify([search || '', type || '', categoryId || '', visibility || '', sections, communityId || '', Number(limit)]);
   if (Buffer.byteLength(filterKey) > 2000) return res.status(400).json({ error: 'Feed filters are too long' });
 
@@ -148,9 +157,9 @@ router.get('/', authenticate, async (req, res) => {
         listingQuery += ` AND (${choices.join(' OR ')})`;
       }
 
-      if (categoryId) {
-        listingQuery += ` AND l.category_id = $${listingParams.length + 1}`;
-        listingParams.push(categoryId);
+      if (categoryIds.length) {
+        listingParams.push(categoryIds);
+        listingQuery += ` AND l.category_id = ANY($${listingParams.length}::uuid[])`;
       }
 
       const fullAccess = listingAccessSql('l', '$' + (listingParams.length + 1), { discovery: true, joinedOwner: 'u' });
@@ -219,6 +228,10 @@ router.get('/', authenticate, async (req, res) => {
         requestQuery += ` AND r.community_id = $${requestParams.length} AND 'neighborhood' = ANY(string_to_array(r.visibility::text, ','))`;
       }
 
+      if (categoryIds.length) {
+        requestParams.push(categoryIds);
+        requestQuery += ` AND r.category_id = ANY($${requestParams.length}::uuid[])`;
+      }
       if (search) {
         requestQuery += ` AND (r.title ILIKE $${requestParams.length + 1} OR r.description ILIKE $${requestParams.length + 1})`;
         requestParams.push(`%${search}%`);

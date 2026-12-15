@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MainViewportContext } from '../context/MainViewportContext';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { COLORS } from '../utils/config';
-import useInboxBadges, { FeedSeenContext } from '../hooks/useInboxBadges';
+import useInboxBadges, { FeedSeenContext, FeedUpdateContext } from '../hooks/useInboxBadges';
 import { useAuth } from '../context/AuthContext';
 import BlurTabBar from '../components/BlurTabBar';
 
@@ -27,6 +27,7 @@ export default function MainNavigator() {
 
   return (
     <FeedSeenContext.Provider value={markFeedSeen}>
+    <FeedUpdateContext.Provider value={hasNewFeed}>
     <MainViewportContext.Provider value={viewport}>
     <Tab.Navigator
       tabBar={(props) => <BlurTabBar {...props} windowInsets={insets} profilePhotoUrl={user?.profilePhotoUrl} unreadCount={badgeCounts.messages + badgeCounts.notifications} hasNewFeed={hasNewFeed} />}
@@ -67,6 +68,7 @@ export default function MainNavigator() {
       />
     </Tab.Navigator>
     </MainViewportContext.Provider>
+    </FeedUpdateContext.Provider>
     </FeedSeenContext.Provider>
   );
 }

@@ -1,4 +1,5 @@
 import { groupPendingExchanges, groupRequestNotifications } from './requestActivity';
+import { needsReturnResponse, returnResponseLabel } from './returnReport';
 import { exchangeIsActive, exchangeHomeAction, exchangeStatus } from './homeAction';
 
 const stamp = value => new Date(value).getTime() || 0;
@@ -34,6 +35,11 @@ export function inboxActivity(notifications = [], transactions = [], userId) {
   return [...groups.values()].map(row => {
     const exchange = row.exchange || (!row.discussionId && !row.threadId && row.transactionId && byId.get(row.transactionId));
     if (!exchange) return row;
+    if (needsReturnResponse(exchange)) return {
+      ...row, exchange, title: exchange.listing?.title || row.listingTitle || 'Shared item',
+      body: returnResponseLabel(exchange), action: { priority: 0 },
+      destination: { name: 'ReturnHelp', params: { transaction: exchange } },
+    };
     const action = exchangeHomeAction(exchange, userId);
     const disputeId = row.disputeId || exchange.disputeId;
     const currentIssue = exchange.status === 'disputed' && row.type?.startsWith('dispute');

@@ -4,6 +4,9 @@ import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import Screen from '../../src/screens/OfferItemScreen';
 
+const mockShowToast = jest.fn();
+jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showToast: mockShowToast }) }));
+
 const navigation = { navigate: jest.fn(), goBack: jest.fn() };
 const route = { params: { request: { id: 'request-1', title: 'Need a drill' } } };
 beforeEach(() => {
@@ -49,6 +52,10 @@ it('requires explicit confirmation and offers only the selected item', async () 
   await act(async () => { await actions.find(a => a.text === 'Send private offer').onPress(); });
   expect(api.offerItem).toHaveBeenCalledWith('request-1', 'drill');
   expect(navigation.goBack).toHaveBeenCalled();
+  expect(mockShowToast).toHaveBeenCalledWith('Offer sent privately to the requester.', 'success', null,
+    expect.objectContaining({ label: 'View offer' }));
+  mockShowToast.mock.calls[0][3].onPress();
+  expect(navigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'request-1' });
 });
 
 it('retains the request context when adding a new private item', async () => {

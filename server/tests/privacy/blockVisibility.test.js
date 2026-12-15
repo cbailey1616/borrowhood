@@ -14,7 +14,7 @@ const app=express();app.use(express.json());app.use('/users',users);
 const get=(path,user=viewer)=>request(app).get('/users'+path).set('x-user',user);
 beforeAll(async()=>{
  state.db=new PGlite();
- await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, first_name TEXT DEFAULT 'Neighbor', last_name TEXT DEFAULT 'Bailey', display_name TEXT, profile_photo_url TEXT, bio TEXT DEFAULT 'My bio', city TEXT DEFAULT 'Upton', state TEXT DEFAULT 'MA', status TEXT DEFAULT 'active', lender_rating NUMERIC DEFAULT 5, lender_rating_count INT DEFAULT 1, total_transactions INT DEFAULT 1, is_verified BOOLEAN DEFAULT true, created_at TIMESTAMPTZ DEFAULT NOW(), email TEXT, phone TEXT);
+ await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, first_name TEXT DEFAULT 'Neighbor', last_name TEXT DEFAULT 'Bailey', display_name TEXT, profile_photo_url TEXT, bio TEXT DEFAULT 'My bio', city TEXT DEFAULT 'Upton', state TEXT DEFAULT 'MA', latitude NUMERIC, longitude NUMERIC, status TEXT DEFAULT 'active', lender_rating NUMERIC DEFAULT 5, lender_rating_count INT DEFAULT 1, total_transactions INT DEFAULT 1, is_verified BOOLEAN DEFAULT true, created_at TIMESTAMPTZ DEFAULT NOW(), email TEXT, phone TEXT);
  CREATE TABLE user_blocks(user_id UUID, blocked_id UUID);
  CREATE TABLE friendships(id UUID DEFAULT gen_random_uuid(), user_id UUID, friend_id UUID, status TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), UNIQUE(user_id,friend_id));
  CREATE TABLE community_memberships(community_id UUID, user_id UUID, joined_at TIMESTAMPTZ DEFAULT NOW());
@@ -67,4 +67,60 @@ it.each([[owner,viewer],[viewer,owner]])('denies blocked friend acceptance witho
  expect((await accept(separate)).status).toBe(200);
  await state.db.exec('DELETE FROM user_blocks');
  expect((await accept(target)).status).toBe(200);
+});
+
+it.each(['none', 'pending', 'received', 'accepted'])('uses profile status %s in search, suggestions and contacts', async status => {
+  if (status !== 'accepted') await state.db.exec('DELETE FROM friendships');
+  if (['pending', 'received'].includes(status)) {
+    const pair = status === 'pending' ? [viewer, owner] : [owner, viewer];
+    await state.db.query("INSERT INTO friendships(user_id, friend_id, status) VALUES($1,$2,'pending')", pair);
+  }
+  const results = await Promise.all([
+    get('/search?q=Neighbor'), get('/suggested'),
+    request(app).post('/users/contacts/match').set('x-user', viewer).send({ phoneNumbers: ['5551234567'] }),
+  ]);
+  for (const result of results) {
+    expect(result.status).toBe(200);
+    expect(result.body.find(person => person.id === owner)).toMatchObject({
+      isFriend: status === 'accepted', requestPending: status === 'pending', friendship: { status },
+    });
+  }
+});
+
+it('clears stale coordinates when editing town and ignores coordinate data from older clients', async () => {
+  await state.db.query('UPDATE users SET latitude=43, longitude=-71, is_verified=false WHERE id=$1', [viewer]);
+  const edit = body => request(app).patch('/users/me').set('x-user', viewer).send(body);
+  expect((await edit({ city: 'Boston', state: 'MA', latitude: 42, longitude: -70 })).status).toBe(200);
+  for (const location of [{ latitude: 42, longitude: -70 }, { latitude: 42 }, { longitude: -70 }]) {
+    const response = await edit(location);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ success: true });
+  }
+  expect((await edit({})).status).toBe(400);
+  expect((await edit({ unsupported: true })).status).toBe(400);
+  const { rows } = await state.db.query('SELECT city, state, latitude, longitude FROM users WHERE id=$1', [viewer]);
+  expect(rows[0]).toEqual({ city: 'Boston', state: 'MA', latitude: null, longitude: null });
+});
+
+it('allows setup without legacy coordinate columns and still locks verified towns', async () => {
+  await state.db.exec('ALTER TABLE users DROP COLUMN latitude, DROP COLUMN longitude');
+  try {
+    const edit = () => request(app).patch('/users/me').set('x-user', viewer).send({ city: 'Newport', state: 'RI' });
+    expect((await edit()).status).toBe(403);
+    await state.db.query('UPDATE users SET is_verified = false WHERE id = $1', [viewer]);
+    expect((await edit()).status).toBe(200);
+  } finally {
+    await state.db.exec('ALTER TABLE users ADD COLUMN latitude NUMERIC, ADD COLUMN longitude NUMERIC');
+  }
+});
+
+it('acknowledges a retried outgoing request without notifying the recipient twice', async () => {
+  const { sendNotification } = await import('../../src/services/notifications.js');
+  sendNotification.mockClear();
+  const add = () => request(app).post('/users/me/friends').set('x-user', viewer).send({ friendId: other });
+  expect((await add()).status).toBe(201);
+  const retry = await add();
+  expect(retry.status).toBe(200);
+  expect(retry.body).toEqual({ success: true, status: 'pending' });
+  expect(sendNotification).toHaveBeenCalledTimes(1);
 });

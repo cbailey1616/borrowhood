@@ -21,10 +21,10 @@ const rows = async (sql, params) => (await state.db.query(sql, params)).rows;
 const send = (user = borrower, dates = {}) => request(app).post('/transactions').set('x-user', user).send({ listingId: listing, startDate: '2026-10-01', endDate: '2026-10-03', ...dates });
 beforeAll(async () => {
   state.db = new PGlite();
-  await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, stripe_connect_account_id TEXT, city TEXT,
+  await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, email TEXT, rating NUMERIC, rating_count INT, stripe_connect_account_id TEXT, city TEXT,
       first_name TEXT DEFAULT 'Neighbor', last_name TEXT, display_name TEXT, profile_photo_url TEXT, is_verified BOOLEAN DEFAULT true);
     CREATE TABLE user_blocks(user_id UUID,blocked_id UUID);
-    CREATE TABLE listings(id UUID PRIMARY KEY, owner_id UUID, title TEXT, is_free BOOLEAN DEFAULT true, price_per_day NUMERIC DEFAULT 0,
+    CREATE TABLE listings(id UUID PRIMARY KEY, description TEXT, condition TEXT, owner_id UUID, title TEXT, is_free BOOLEAN DEFAULT true, price_per_day NUMERIC DEFAULT 0,
       deposit_amount NUMERIC DEFAULT 0, listing_type TEXT DEFAULT 'lend', direct_fee JSONB, is_available BOOLEAN DEFAULT true,
       status TEXT DEFAULT 'active', min_duration INT DEFAULT 1, max_duration INT DEFAULT 14);
     CREATE TABLE listing_availability(id UUID DEFAULT gen_random_uuid(), listing_id UUID, start_date DATE, end_date DATE, is_available BOOLEAN, note TEXT);
@@ -34,13 +34,17 @@ beforeAll(async () => {
       lender_response TEXT, status TEXT DEFAULT 'pending', payment_status TEXT DEFAULT 'none', stripe_payment_intent_id TEXT,
       accepted_at TIMESTAMPTZ, endorsement_started_at TIMESTAMPTZ, actual_pickup_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE listing_photos(listing_id UUID, url TEXT, sort_order INT);
-    CREATE TABLE disputes(id UUID DEFAULT gen_random_uuid(), transaction_id UUID, created_at TIMESTAMPTZ DEFAULT NOW());
+    CREATE TABLE ratings(transaction_id UUID, rater_id UUID, rating NUMERIC, comment TEXT);
+    CREATE TABLE return_reports(transaction_id UUID UNIQUE, status TEXT, response_due_at TIMESTAMPTZ,
+      response_at TIMESTAMPTZ, resolved_at TIMESTAMPTZ, appeal_status TEXT, detail TEXT);
+    CREATE TABLE safety_reports(content_type TEXT, content_id UUID, reporter_id UUID, reason TEXT);
+    CREATE TABLE disputes(id UUID DEFAULT gen_random_uuid(), status TEXT, transaction_id UUID, created_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE exchange_endorsements(transaction_id UUID, rater_id UUID, ratee_id UUID, positive BOOLEAN,
       UNIQUE(transaction_id,rater_id));`);
   app = express(); app.use(express.json()); app.use('/transactions', transactions); app.use('/listings', availability);
 }, 20000);
 beforeEach(async () => {
-  await state.db.exec('TRUNCATE user_blocks,listings, users, borrow_transactions, listing_availability, exchange_endorsements, disputes, listing_photos');
+  await state.db.exec('TRUNCATE ratings,return_reports,safety_reports,user_blocks,listings, users, borrow_transactions, listing_availability, exchange_endorsements, disputes, listing_photos');
   await state.db.query('INSERT INTO users(id) VALUES($1),($2),($3)', [owner, borrower, other]);
   await state.db.query("INSERT INTO listings(id,owner_id,title) VALUES($1,$2,'Ladder')", [listing, owner]);
 });
@@ -151,4 +155,23 @@ it('keeps existing exchange records available to participants after blocking',as
   expect(res.status).toBe(200);expect(res.body.map(t=>t.id)).toContain(created.body.id);
  }
  expect((await request(app).get('/transactions').set('x-user',other)).body).toEqual([]);
+});
+
+it('shows the response deadline to participants and a damage receipt only to its author', async () => {
+  const { body: { id } } = await send().expect(201);
+  const deadline = '2026-10-05T17:00:00.000Z';
+  await state.db.exec("UPDATE borrow_transactions SET status='picked_up', actual_pickup_at=NOW()");
+  await rows("INSERT INTO return_reports(transaction_id,status,response_due_at,detail) VALUES($1,'open',$2,'Private account notes')", [id, deadline]);
+  await rows("INSERT INTO safety_reports VALUES('exchange',$1,$2,'Item was damaged')", [id, owner]);
+  const report = { status: 'open', responseDueAt: deadline, responded: false, resolved: false, appealStatus: null };
+  const list = await request(app).get('/transactions').set('x-user', borrower).expect(200);
+  expect(list.body[0].returnReport).toEqual(report);
+  const details = user => request(app).get(`/transactions/${id}`).set('x-user', user);
+  expect((await details(owner).expect(200)).body).toMatchObject({ damageSubmitted: true, returnReport: report });
+  const mine = await details(borrower).expect(200);
+  expect(mine.body.damageSubmitted).toBe(false);
+  expect(mine.body.returnReport).toEqual(report);
+  await details(other).expect(404);
+  await rows("UPDATE return_reports SET response_at=NOW() WHERE transaction_id=$1", [id]);
+  expect((await details(borrower)).body.returnReport.responded).toBe(true);
 });

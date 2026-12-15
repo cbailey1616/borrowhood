@@ -244,7 +244,7 @@ export default function RootNavigator({ navigationRef }) {
           <Stack.Screen
             name="EditProfile"
             component={readableScreens.EditProfile}
-            options={modalScreenOptions('Edit Profile')}
+            options={modalScreenOptions('Edit profile')}
           />
           <Stack.Screen
             name="WantedPosts"
@@ -289,7 +289,7 @@ export default function RootNavigator({ navigationRef }) {
           <Stack.Screen
             name="MyCommunity"
             component={readableScreens.MyCommunity}
-            options={{ ...sharedScreenOptions, title: 'My Neighborhood' }}
+            options={{ ...sharedScreenOptions, title: 'My neighborhood' }}
           />
           <Stack.Screen
             name="CommunityChat"
@@ -395,7 +395,7 @@ export default function RootNavigator({ navigationRef }) {
           <Stack.Screen
             name="ChangePassword"
             component={readableScreens.ChangePassword}
-            options={modalScreenOptions('Change Password')}
+            options={modalScreenOptions('Change password')}
           />
         </>
       )}

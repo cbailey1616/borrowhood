@@ -36,12 +36,17 @@ export async function ensureProjectSchema(execute = query) {
     owned BOOLEAN NOT NULL DEFAULT false, optional BOOLEAN NOT NULL DEFAULT false, sort_order INTEGER NOT NULL DEFAULT 0,
     transaction_id UUID REFERENCES borrow_transactions(id) ON DELETE SET NULL)`);
   await execute('ALTER TABLE borrow_project_items ADD COLUMN IF NOT EXISTS optional BOOLEAN NOT NULL DEFAULT false');
+  // The private checklist owns the pointer. Public Wanted responses never
+  // contain plan IDs, and deleting a checklist cannot delete a Wanted post.
+  await execute('ALTER TABLE borrow_project_items ADD COLUMN IF NOT EXISTS wanted_request_id UUID REFERENCES item_requests(id) ON DELETE SET NULL');
+  await execute('CREATE INDEX IF NOT EXISTS borrow_project_items_wanted ON borrow_project_items(wanted_request_id) WHERE wanted_request_id IS NOT NULL');
   await execute('CREATE INDEX IF NOT EXISTS borrow_project_items_project ON borrow_project_items(project_id)');
 }
 // Called within request creation's transaction: failed association rolls back the request too.
 export async function lockProjectItem(client, itemId, userId) {
-  const { rows: [item] } = await client.query(`SELECT i.id,i.owned,i.transaction_id FROM borrow_project_items i
+  const { rows: [item] } = await client.query(`SELECT i.id,i.owned,i.transaction_id,i.wanted_request_id FROM borrow_project_items i
     JOIN borrow_projects p ON p.id=i.project_id WHERE i.id=$1 AND p.user_id=$2 FOR UPDATE OF i`, [itemId,userId]);
   if (!item) throw Object.assign(new Error('Project item no longer exists. Reopen your project.'), {status:404});
   if (item.owned || item.transaction_id) throw Object.assign(new Error('This checklist item is already covered. Refresh your project.'), {status:409});
+  return item;
 }

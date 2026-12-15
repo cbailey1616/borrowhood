@@ -1,5 +1,6 @@
 import { screenContent } from '../services/contentPolicy.js';
 import { publishOnce } from '../services/publicationReceipts.js';
+import { lockProjectItem } from '../services/projects.js';
 import { ownedPhotoReferences } from '../services/privatePhotos.js';
 import { townPreviewSql, canPreviewTownPost, townRequestPreview } from '../services/townPreview.js';
 import { listingAccessSql, requestAccessSql } from '../utils/sharingPolicy.js';
@@ -200,6 +201,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // ============================================
 router.post('/', authenticate,
   body('clientRequestId').optional().isUUID(),
+  body('projectItemId').optional().isUUID(),
   body('title').trim().isLength({ min: 3, max: 255 }),
   body('description').optional().isLength({ max: 2000 }),
   body('photoUrl').optional({ nullable: true }).isString().isLength({ max: 4096 }),
@@ -216,7 +218,7 @@ router.post('/', authenticate,
     }
 
     let {
-      title, description, communityId, categoryId,
+      title, description, communityId, categoryId, projectItemId,
       neededFrom, neededUntil, visibility, expiresIn, expiresAt,
       type, timeZone = 'UTC'
     } = req.body;
@@ -267,6 +269,18 @@ router.post('/', authenticate,
       }
 
       const { value: requestId, replayed } = await publishOnce({ userId: req.user.id, operation: 'request', payload: req.body }, async client => {
+        if (projectItemId) {
+          const item = await lockProjectItem(client, projectItemId, req.user.id);
+          if (item.wanted_request_id) {
+            const active = await client.query(
+              `SELECT id FROM item_requests r WHERE r.id=$1 AND r.user_id=$2 AND ${requestActiveSql('r')}`,
+              [item.wanted_request_id, req.user.id]
+            );
+            if (active.rows.length) {
+              throw Object.assign(new Error('You already asked for this item. Open your plan to view the request.'), { status: 409 });
+            }
+          }
+        }
         // Create request
         let result;
         if (expiresAtValue === null) {
@@ -311,6 +325,9 @@ router.post('/', authenticate,
         }
 
         const requestId = result.rows[0].id;
+        if (projectItemId) {
+          await client.query('UPDATE borrow_project_items SET wanted_request_id=$2 WHERE id=$1', [projectItemId, requestId]);
+        }
         if (photoUrl) await client.query('UPDATE item_requests SET photo_url=$1 WHERE id=$2', [photoUrl, requestId]);
         if (req.body.townPreviewEnabled === true && visibility.split(',').includes('town')) {
           await client.query('UPDATE item_requests SET town_preview_enabled=true WHERE id=$1', [requestId]);

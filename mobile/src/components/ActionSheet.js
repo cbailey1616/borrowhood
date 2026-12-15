@@ -20,6 +20,7 @@ export default function ActionSheet({
   title,
   message,
   actions = [],
+  renderAccessory,
   cancelLabel = 'Cancel',
   multiSelect = false,
   variant = 'menu',
@@ -114,6 +115,7 @@ export default function ActionSheet({
               ) : null}
               </>}
               </SheetDismissArea>
+              {renderAccessory?.(handleAction)}
               <View style={[styles.actionsContainer, confirmation && styles.confirmationActions, options && styles.optionsActions, itemMenu && styles.itemActions]}>
                 {actions.map((action, index) => (
                   <HapticPressable

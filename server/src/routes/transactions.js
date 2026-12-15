@@ -298,6 +298,18 @@ router.post('/', authenticate,
   }
 );
 
+// Only expose the reply state here. Details, photos and notes stay in Return Help.
+const returnReportColumns = `rr.status AS report_status, rr.response_due_at AS report_due_at,
+  rr.response_at IS NOT NULL AS report_responded, rr.resolved_at IS NOT NULL AS report_resolved,
+  rr.appeal_status AS report_appeal`;
+const returnReportSummary = t => t.report_status ? {
+  status: t.report_status,
+  responseDueAt: t.report_due_at,
+  responded: t.report_responded,
+  resolved: t.report_resolved,
+  appealStatus: t.report_appeal,
+} : null;
+
 // ============================================
 // GET /api/transactions
 // Get user's transactions
@@ -323,7 +335,7 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     const result = await query(
-      `SELECT t.*,
+      `SELECT t.*, ${returnReportColumns},
               l.title as listing_title, l.listing_type, l.direct_fee,
               (SELECT url FROM listing_photos WHERE listing_id = l.id ORDER BY sort_order LIMIT 1) as photo_url,
               COALESCE(b.display_name, b.first_name) as borrower_first_name,
@@ -337,6 +349,7 @@ router.get('/', authenticate, async (req, res) => {
        JOIN listings l ON t.listing_id = l.id
        JOIN users b ON t.borrower_id = b.id
        JOIN users lnd ON t.lender_id = lnd.id
+       LEFT JOIN return_reports rr ON rr.transaction_id = t.id
        WHERE ${whereClause}
        ORDER BY t.created_at DESC`,
       params
@@ -369,6 +382,7 @@ router.get('/', authenticate, async (req, res) => {
       startDate: t.requested_start_date,
       endDate: t.requested_end_date,
       actualPickupAt: t.actual_pickup_at,
+      returnReport: returnReportSummary(t),
       pickupReview: pickupReviewState(t, req.user.id),
       paymentStatus: t.payment_status || null,
       hasDispute: !!t.dispute_id,
@@ -393,13 +407,15 @@ router.get('/', authenticate, async (req, res) => {
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const result = await query(
-      `SELECT t.*,
+      `SELECT t.*, ${returnReportColumns},
               (SELECT COUNT(*) FROM borrow_transactions q
                 WHERE t.status='pending' AND q.listing_id=t.listing_id AND q.status='pending'
                   AND (q.created_at,q.id) < (t.created_at,t.id)) AS queue_ahead,
               EXISTS(SELECT 1 FROM borrow_transactions q
                 WHERE t.status='pending' AND q.listing_id=t.listing_id AND q.status='pending'
                   AND q.id<>t.id) AS queue_has_other_requests,
+              EXISTS(SELECT 1 FROM safety_reports sr WHERE sr.content_type='exchange'
+                AND sr.content_id=t.id AND sr.reporter_id=$2 AND sr.reason='Item was damaged') AS damage_submitted,
               l.title as listing_title, l.description as listing_description,
               l.condition as listing_condition, l.listing_type, l.direct_fee,
               (SELECT array_agg(url ORDER BY sort_order) FROM listing_photos WHERE listing_id = l.id) as photos,
@@ -419,6 +435,7 @@ router.get('/:id', authenticate, async (req, res) => {
        JOIN listings l ON t.listing_id = l.id
        JOIN users b ON t.borrower_id = b.id
        JOIN users lnd ON t.lender_id = lnd.id
+       LEFT JOIN return_reports rr ON rr.transaction_id = t.id
        WHERE t.id = $1 AND (t.borrower_id = $2 OR t.lender_id = $2)`,
       [req.params.id, req.user.id]
     );
@@ -465,8 +482,10 @@ router.get('/:id', authenticate, async (req, res) => {
       startDate: t.requested_start_date,
       endDate: t.requested_end_date,
       actualPickupAt: t.actual_pickup_at,
+      returnReport: returnReportSummary(t),
       pickupReview: pickupReviewState(t, req.user.id),
       actualReturnAt: t.actual_return_at,
+      damageSubmitted: !!t.damage_submitted,
       contactUnavailable: !!t.contact_unavailable,
       rentalDays: t.rental_days,
       dailyRate: parseFloat(t.daily_rate),

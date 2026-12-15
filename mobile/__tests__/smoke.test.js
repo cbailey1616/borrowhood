@@ -305,7 +305,7 @@ describe('CreateListing', () => {
     expect(titleInput).toBeTruthy();
 
     fireEvent.changeText(titleInput, 'My Power Drill');
-    fireEvent.press(getByText('Add optional details'));
+    fireEvent.press(getByText('Add a description'));
     fireEvent.changeText(getByTestId('CreateListing.input.description'), 'DeWalt 20V cordless drill');
 
     // Submit button should exist; label is "List Item" / "List Item for Free"
@@ -500,7 +500,7 @@ describe('EditProfile', () => {
     fireEvent.changeText(getByPlaceholderText('Choose a name neighbors will see'), 'Updated');
 
     await act(async () => {
-      fireEvent.press(getByText('Save Changes'));
+      fireEvent.press(getByText('Save changes'));
     });
 
     expect(api.updateProfile).toHaveBeenCalledWith({ displayName: 'Updated' });

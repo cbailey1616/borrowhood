@@ -24,10 +24,9 @@ function IdentityInfoBadge({ size, row = false }) {
       onPress={event => { event?.stopPropagation?.(); setVisible(true); }}
       style={row ? styles.row : { width: size + 4, minHeight: 32, alignItems: 'center', justifyContent: 'center' }}>
       {row ? <>
-        <Ionicons name="shield-outline" size={22} color={COLORS.primary} />
+        <Ionicons name="identity-seal" size={22} color={COLORS.primary} />
         <View style={styles.copy}>
           <Text style={styles.label}>Identity verified</Text>
-          <Text style={styles.note}>About identity checks</Text>
         </View>
         <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
       </> : <Ionicons name="identity-seal" size={size} color={COLORS.primary} />}
@@ -39,6 +38,7 @@ function IdentityInfoBadge({ size, row = false }) {
           <ScrollView bounces={false} contentContainerStyle={styles.content}>
             <Text accessibilityRole="header" style={styles.title}>Identity verified</Text>
             <Text style={styles.body}>This person verified their identity through Stripe.</Text>
+            <Text style={styles.body}>Their neighbor rank reflects past exchanges. An ID check doesn’t guarantee a good exchange.</Text>
             <HapticPressable accessibilityRole="button" onPress={close} style={styles.button}><Text maxFontSizeMultiplier={1.4} style={styles.buttonText}>Got it</Text></HapticPressable>
           </ScrollView>
         </View>
@@ -50,7 +50,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: SPACING.md, alignItems: 'center', borderBottomWidth: 1, borderBottomColor: COLORS.borderLight, paddingVertical: SPACING.lg },
   copy: { flex: 1, gap: SPACING.xs },
   label: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  note: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: COLORS.overlay },
   card: { ...CARD_SURFACE, width: '100%', maxWidth: 400, maxHeight: '85%', backgroundColor: COLORS.surface, borderRadius: RADIUS.xl, overflow: 'hidden' },
   content: { alignItems: 'flex-start', padding: 24, gap: 16 },

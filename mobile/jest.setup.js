@@ -435,6 +435,7 @@ jest.mock('./src/services/api', () => ({
     analyzeListingImage: jest.fn(),
     // Transactions
     getTransactions: jest.fn().mockResolvedValue([]),
+    getMessageDelivery: jest.fn(),
     getMessageCapabilities: jest.fn().mockResolvedValue({ idempotentMessages: false }),
     getTransaction: jest.fn(),
     createTransaction: jest.fn(),
@@ -480,6 +481,7 @@ jest.mock('./src/services/api', () => ({
     resetProjectItem: jest.fn(), addProjectItem: jest.fn(), deleteProjectItem: jest.fn(), deleteProject: jest.fn(),
     getFeed: jest.fn().mockResolvedValue({ items: [], hasMore: false }),
     recordFeedEvents: jest.fn().mockResolvedValue({ ok: true }),
+    getBlockedUsers: jest.fn().mockResolvedValue({ people: [], next: null }),
     getUserSafety: jest.fn().mockResolvedValue({ blocked: false }),
     blockUser: jest.fn().mockResolvedValue({ blocked: true }),
     unblockUser: jest.fn().mockResolvedValue({ blocked: false }),

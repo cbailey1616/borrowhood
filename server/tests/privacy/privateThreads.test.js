@@ -14,6 +14,7 @@ vi.mock('../../src/middleware/auth.js', () => ({ authenticate: (req, _res, next)
 vi.mock('../../src/services/contentPolicy.js', () => ({ screenContent: () => (_req, _res, next) => next() }));
 vi.mock('../../src/services/notifications.js', () => ({ sendNotification: vi.fn(async () => {}) }));
 vi.mock('../../src/services/communityChat.js', () => ({ communityConversations: async () => [] }));
+vi.mock('../../src/utils/sharingPolicy.js', () => ({ listingAccessSql: () => 'false' }));
 vi.mock('../../src/services/listingAccess.js', () => ({ canViewListing: async () => true }));
 
 const a = randomUUID(), b = randomUUID(), outsider = randomUUID();
@@ -23,7 +24,9 @@ const read = (sender, params = {}) => request(app).get(`/api/messages/conversati
 
 beforeAll(async () => {
   state.db = new PGlite();
-  await state.db.exec(`CREATE TABLE users(id uuid PRIMARY KEY, first_name text, last_name text, display_name text, profile_photo_url text);
+  await state.db.exec(`CREATE TABLE users(id uuid PRIMARY KEY, first_name text, last_name text, display_name text, profile_photo_url text, is_verified boolean DEFAULT false);
+    CREATE TABLE listings(id uuid PRIMARY KEY, title text);
+    CREATE TABLE listing_photos(listing_id uuid, url text, sort_order int);
     CREATE TABLE user_blocks(user_id uuid,blocked_id uuid);
     CREATE TABLE conversations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user1_id uuid,user2_id uuid,listing_id uuid,created_at timestamptz DEFAULT now());
     CREATE TABLE messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),conversation_id uuid REFERENCES conversations(id),sender_id uuid,content text,image_url text,
@@ -137,4 +140,21 @@ it('keeps idle polls read-only while preserving profile masking and per-account 
   await read(a, { threadId: incoming }).expect(200);
   await read(outsider, { threaded: true }).expect(404);
   expect(await versions()).toEqual(afterThread);
+});
+
+
+it('routes a DM preview to its parent and checks a lost send response only for the sender', async () => {
+  const clientRequestId = randomUUID();
+  const parent = (await send(a,b,{ content: 'Can you meet here?' })).body.id;
+  await send(b, a, { content: 'I can make it', parentId: parent, clientRequestId });
+  const inbox = await request(app).get('/api/messages/conversations').set('test-user',a).expect(200);
+  expect(inbox.body.find(c => c.id === conversation)).toMatchObject({
+    lastMessage: 'I can make it', lastMessageParentId: parent,
+  });
+  const check = user => request(app).get(`/api/messages/delivery/${clientRequestId}`).set('test-user', user);
+  expect((await check(b)).body).toEqual({ delivered: true, conversationId: conversation });
+  expect((await check(a)).body).toEqual({ delivered: false });
+  expect((await check(outsider)).body).toEqual({ delivered: false });
+  const unread = await state.db.query('SELECT is_read FROM messages WHERE client_request_id=$1', [clientRequestId]);
+  expect(unread.rows[0].is_read).toBe(false);
 });

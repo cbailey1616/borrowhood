@@ -27,6 +27,7 @@ export default function VerificationBenefits() {
       <Text maxFontSizeMultiplier={1.4} style={styles.link}>What does verification unlock?</Text>
     </HapticPressable>
     <Text style={styles.requirement}>You’ll need a photo ID and a selfie.</Text>
+    <Text style={styles.requirement}>After verification, your legal name and town are locked. Contact support to correct them.</Text>
     {visible && <PopupLayer visible onRequestClose={close}>
       <View style={styles.overlay} onAccessibilityEscape={close}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} />

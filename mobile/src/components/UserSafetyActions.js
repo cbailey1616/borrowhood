@@ -31,7 +31,7 @@ export default function UserSafetyActions({ userId, name = 'this person', label 
   const inFlight = useRef(false);
   useEffect(() => {
     let current = true;
-    if (variant === 'section' && userId) api.getUserSafety(userId).then(result => {
+    if ((variant === 'section' || variant === 'profile') && userId) api.getUserSafety(userId).then(result => {
       if (current) { setBlocked(result.blocked); onBlockChange?.(result.blocked); }
     }).catch(() => {});
     return () => { current = false; };
@@ -47,6 +47,7 @@ export default function UserSafetyActions({ userId, name = 'this person', label 
   const open = () => run(async () => {
     const result = await api.getUserSafety(userId);
     setBlocked(result.blocked);
+    if (variant === 'profile') onBlockChange?.(result.blocked);
     setSheet('menu');
   });
   const toggleBlock = () => run(async () => {
@@ -83,7 +84,14 @@ export default function UserSafetyActions({ userId, name = 'this person', label 
     actions: [{ label: blocked ? 'Unblock user' : 'Block user', destructive: !blocked, onPress: toggleBlock }],
   } : { ...feedback, actions: [{ label: 'Got it' }] };
   return <>
-    {variant === 'section' ? <View style={styles.section}>
+    {variant === 'profile' ? (
+      <HapticPressable style={styles.profileRow} onPress={open} disabled={busy}
+        accessibilityLabel={blocked ? 'Report or unblock' : 'Report or block'} pressedBackgroundColor={COLORS.cardHover}>
+        <Text style={styles.profileLabel}>{blocked ? 'Report or unblock' : 'Report or block'}</Text>
+        {busy ? <ActivityIndicator color={COLORS.spinner} /> :
+          <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} illustrated={false} />}
+      </HapticPressable>
+    ) : variant === 'section' ? <View style={styles.section}>
       <Text style={styles.heading}>Safety</Text>
       <LayeredCard><View style={styles.rows}>
         <SafetyRow icon="flag-outline" iconBg={COLORS.warningMuted} fillColor={COLORS.illustration.honey}
@@ -105,6 +113,8 @@ export default function UserSafetyActions({ userId, name = 'this person', label 
 }
 
 const styles = StyleSheet.create({
+  profileRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingVertical: SPACING.lg },
+  profileLabel: { ...TYPOGRAPHY.buttonSmall, color: COLORS.danger, flex: 1 },
   section: { marginBottom: SPACING.xl },
   heading: { ...TYPOGRAPHY.footnote, fontFamily: 'DMSans_500Medium', fontWeight: '500',
     color: COLORS.textMuted, marginLeft: SPACING.lg, marginBottom: SPACING.sm },

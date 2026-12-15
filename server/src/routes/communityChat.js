@@ -46,16 +46,20 @@ router.get('/', memberRoute(async (req, db, member) => {
   if (before && !sequence(before)) invalid('Invalid page');
   if (parentId && !uuid(parentId)) invalid('Invalid thread');
   let parentMessage = null;
+  let parentNeedsReceipt = false;
   if (parentId) {
     const parent = await db.query(`SELECT m.id, m.sequence::text, m.created_at, ${publicReactionSql('community_chat_reactions','message_id','m','$2')} AS reactions,
+      (m.deleted_at IS NULL AND m.sender_id <> $2 AND m.sequence > $5::bigint AND NOT EXISTS (
+        SELECT 1 FROM community_chat_seen seen WHERE seen.user_id = $2 AND seen.message_id = m.id)) AS needs_receipt,
       CASE WHEN m.deleted_at IS NULL THEN m.content ELSE 'Message removed' END AS content,
       (m.deleted_at IS NOT NULL) AS deleted, m.sender_id,
       COALESCE(NULLIF(TRIM(u.display_name), ''), u.first_name) AS name, u.profile_photo_url
       FROM community_chat_messages m JOIN users u ON u.id=m.sender_id WHERE m.id = $3
       AND m.community_id = $1 AND m.parent_id IS NULL AND m.created_at >= $4::timestamptz
-      AND ${blocked}`, [req.params.id, req.user.id, parentId, member.chat_joined_at]);
+      AND ${blocked}`, [req.params.id, req.user.id, parentId, member.chat_joined_at, member.chat_read_sequence]);
     if (!parent.rows.length) invalid('This thread is unavailable', 404);
     const row = parent.rows[0];
+    parentNeedsReceipt = row.needs_receipt;
     parentMessage = { id: row.id, content: row.content, reactions: row.deleted ? [] : row.reactions || [], createdAt: row.created_at, deleted: row.deleted, sender: { id: row.sender_id, name: row.name, photoUrl: row.profile_photo_url } };
   }
   const watermark = await db.query('SELECT COALESCE(MAX(sequence), 0)::text AS sequence FROM community_chat_messages WHERE community_id = $1', [req.params.id]);
@@ -71,7 +75,10 @@ router.get('/', memberRoute(async (req, db, member) => {
       AND ($4::bigint IS NULL OR m.sequence < $4)
     ORDER BY m.sequence DESC LIMIT 51
   ), counts AS (
-    SELECT reply.parent_id, COUNT(*) AS reply_count
+    SELECT reply.parent_id, COUNT(*) AS reply_count,
+      COUNT(*) FILTER (WHERE reply.deleted_at IS NULL AND reply.sender_id <> $2
+        AND reply.sequence > $7::bigint AND NOT EXISTS (
+          SELECT 1 FROM community_chat_seen seen WHERE seen.user_id = $2 AND seen.message_id = reply.id)) AS unread_reply_count
     FROM community_chat_messages reply
     WHERE reply.community_id = $1 AND reply.sequence <= $5::bigint
       AND reply.parent_id IN (SELECT id FROM page WHERE parent_id IS NULL)
@@ -84,14 +91,20 @@ router.get('/', memberRoute(async (req, db, member) => {
     CASE WHEN m.deleted_at IS NULL THEN m.content ELSE 'Message removed' END AS content,
     (m.deleted_at IS NOT NULL) AS deleted, m.sender_id,
     COALESCE(NULLIF(TRIM(u.display_name), ''), u.first_name) AS name, u.profile_photo_url,
-    COALESCE(counts.reply_count, 0) AS reply_count
+    COALESCE(counts.reply_count, 0) AS reply_count,
+    COALESCE(counts.unread_reply_count, 0) AS unread_reply_count,
+    (m.deleted_at IS NULL AND m.sender_id <> $2 AND m.sequence > $7::bigint AND NOT EXISTS (
+      SELECT 1 FROM community_chat_seen seen WHERE seen.user_id = $2 AND seen.message_id = m.id)) AS needs_receipt
     FROM page m JOIN users u ON u.id = m.sender_id
     LEFT JOIN counts ON counts.parent_id = m.id
-    ORDER BY m.sequence DESC`, [req.params.id, req.user.id, parentId || null, before || null, watermark.rows[0].sequence, member.chat_joined_at]);
+    ORDER BY m.sequence DESC`, [req.params.id, req.user.id, parentId || null, before || null, watermark.rows[0].sequence, member.chat_joined_at, member.chat_read_sequence]);
   const page = rows.rows.slice(0, 50);
-  return { parent: parentMessage, messages: page.map(m => ({ id: m.id, sequence: m.sequence, content: m.content, reactions: m.deleted ? [] : m.reactions || [],
+  // Only acknowledge messages returned on this page, never unseen threads.
+  const readMessageIds = page.filter(m => m.needs_receipt).map(m => m.id);
+  if (parentNeedsReceipt && !readMessageIds.includes(parentMessage.id)) readMessageIds.push(parentMessage.id);
+  return { parent: parentMessage, readMessageIds, messages: page.map(m => ({ id: m.id, sequence: m.sequence, content: m.content, reactions: m.deleted ? [] : m.reactions || [],
     parentId: m.parent_id, createdAt: m.created_at, deleted: m.deleted,
-    sender: { id: m.sender_id, name: m.name, photoUrl: m.profile_photo_url }, replyCount: Number(m.reply_count) })),
+    sender: { id: m.sender_id, name: m.name, photoUrl: m.profile_photo_url }, replyCount: Number(m.reply_count), unreadReplyCount: Number(m.unread_reply_count) })),
     nextBefore: rows.rows.length > 50 ? page[page.length - 1].sequence : null,
     readSequence: watermark.rows[0].sequence, muted: member.chat_muted, role: member.role };
 }));
@@ -137,14 +150,42 @@ router.post('/:messageId/react', react);
 router.delete('/:messageId/react', react);
 router.post('/read', memberRoute(async (req, db, member) => {
   if (!sequence(req.body.sequence)) invalid('Invalid read position');
+  const { messageIds } = req.body;
+  if (messageIds !== undefined && (!Array.isArray(messageIds) || messageIds.length > 51 || !messageIds.every(uuid))) {
+    invalid('Invalid read messages');
+  }
   // memberRoute already holds this membership's row lock. Idle and out-of-order
   // acknowledgements need neither a timeline lookup nor a new row version.
   if (BigInt(req.body.sequence) <= BigInt(member.chat_read_sequence)) return { success: true };
+  const params = [req.params.id, req.user.id, req.body.sequence];
+  if (messageIds !== undefined) {
+    if (!messageIds.length) return { success: true };
+    const seen = await db.query(`INSERT INTO community_chat_seen(message_id, user_id)
+      SELECT m.id, $2::uuid FROM community_chat_messages m
+      WHERE m.community_id = $1 AND m.id = ANY($4::uuid[]) AND m.sender_id <> $2
+        AND m.sequence <= $3::bigint AND m.sequence > $5::bigint AND m.deleted_at IS NULL
+        AND ${communityChatVisibleSql('m', '$6::timestamptz', '$2')} AND ${blocked}
+      ON CONFLICT DO NOTHING RETURNING message_id`,
+      [...params, messageIds, member.chat_read_sequence, member.chat_joined_at]);
+    if (!seen.rows.length) return { success: true };
+    // Don't advance across a gap. Once caught up, compact sparse receipts
+    // into the existing cursor, keeping steady-state storage bounded.
+    const gap = await db.query(`SELECT 1 FROM community_chat_messages m
+      WHERE m.community_id = $1 AND m.sequence > $4::bigint AND m.sequence <= $3::bigint
+        AND ${communityChatVisibleSql('m', '$5::timestamptz', '$2')} AND ${blocked}
+        AND m.sender_id <> $2 AND m.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM community_chat_seen seen WHERE seen.user_id = $2 AND seen.message_id = m.id)
+      LIMIT 1`, [...params, member.chat_read_sequence, member.chat_joined_at]);
+    if (gap.rows.length) return { success: true };
+  }
+  // Legacy builds and explicit "mark all" requests send only a sequence.
   await db.query(`UPDATE community_memberships SET chat_read_sequence = snapshot.position
     FROM (SELECT LEAST($3::bigint, COALESCE(MAX(sequence), 0)) AS position
       FROM community_chat_messages WHERE community_id = $1) snapshot
     WHERE community_id = $1 AND user_id = $2 AND chat_read_sequence < snapshot.position`,
-    [req.params.id, req.user.id, req.body.sequence]);
+    params);
+  await db.query(`DELETE FROM community_chat_seen seen USING community_chat_messages m
+    WHERE seen.user_id = $2 AND seen.message_id = m.id AND m.community_id = $1 AND m.sequence <= $3::bigint`, params);
   return { success: true };
 }));
 router.patch('/preferences', memberRoute(async (req, db) => {

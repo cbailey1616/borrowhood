@@ -1,6 +1,6 @@
 import { screenContent, unblockedSql, profileVisibleSql } from '../services/contentPolicy.js';
 import { endorsementSummary } from '../services/endorsements.js';
-import { friendshipSummary } from '../services/friendshipSummary.js';
+import { friendshipSummary, friendshipSummaries } from '../services/friendshipSummary.js';
 import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/constants.js';
 import { requirePaymentsEnabled } from '../middleware/freeLaunch.js';
 import { Router } from 'express';
@@ -51,17 +51,22 @@ router.patch('/me', authenticate,
 
     console.log('Profile update request for user:', req.user.id, 'data:', Object.keys(req.body));
 
-    // Check if user is verified — block changes to verified fields
-    const userResult = await query('SELECT is_verified FROM users WHERE id = $1', [req.user.id]);
+    const { firstName, lastName, phone, bio, city, state, profilePhotoUrl, displayName } = req.body;
+    const editsTown = city !== undefined || state !== undefined;
+    // The Railway schema has a legacy latitude/longitude pair. The original
+    // PostGIS schema and town-only installs do not have these columns.
+    const userResult = await query(editsTown
+      ? `SELECT is_verified, (SELECT count(*) = 2 FROM pg_attribute
+           WHERE attrelid = 'users'::regclass AND attname IN ('latitude', 'longitude') AND NOT attisdropped
+         ) AS has_coordinates FROM users WHERE id = $1`
+      : 'SELECT is_verified FROM users WHERE id = $1', [req.user.id]);
     const isVerified = userResult.rows[0]?.is_verified;
 
-    const { firstName, lastName, phone, bio, city, state, latitude, longitude, profilePhotoUrl, displayName } = req.body;
-
     if (isVerified && (firstName !== undefined || lastName !== undefined)) {
-      return res.status(403).json({ error: 'Name is locked to your verified identity. Re-verify to change it.' });
+      return res.status(403).json({ error: 'Name is locked to your verified identity. Contact support to request a correction.' });
     }
-    if (isVerified && (city !== undefined || state !== undefined)) {
-      return res.status(403).json({ error: 'Address is locked to your verified identity. Re-verify to change it.' });
+    if (isVerified && editsTown) {
+      return res.status(403).json({ error: 'Address is locked to your verified identity. Contact support to request a correction.' });
     }
 
     const updates = [];
@@ -96,14 +101,10 @@ router.patch('/me', authenticate,
       updates.push(`profile_photo_url = $${paramIndex++}`);
       values.push(profilePhotoUrl);
     }
-    // Update location if lat/lng provided
-    if (latitude !== undefined) {
-      updates.push(`latitude = $${paramIndex++}`);
-      values.push(latitude);
-    }
-    if (longitude !== undefined) {
-      updates.push(`longitude = $${paramIndex++}`);
-      values.push(longitude);
+    // Never persist a device fix sent by an older client. Clear outdated
+    // coordinates when the member edits their town or state.
+    if (editsTown && userResult.rows[0]?.has_coordinates) {
+      updates.push('latitude = NULL', 'longitude = NULL');
     }
     if (displayName !== undefined) {
       updates.push(`display_name = $${paramIndex++}`);
@@ -111,6 +112,12 @@ router.patch('/me', authenticate,
     }
 
     if (updates.length === 0) {
+      // Build 307 submits just the changed coordinate fields if a new fix
+      // resolves to the same town. Acknowledge it without writing the fix.
+      const fields = Object.keys(req.body);
+      if (fields.length && fields.every(key => key === 'latitude' || key === 'longitude')) {
+        return res.json({ success: true });
+      }
       return res.status(400).json({ error: 'No updates provided' });
     }
 
@@ -265,6 +272,24 @@ router.post('/me/friend-requests/:requestId/decline', authenticate, async (req, 
   }
 });
 
+async function peopleWithFriendship(viewerId, people) {
+  const statuses = await friendshipSummaries(viewerId, people.map(person => person.id));
+  return people.map(person => {
+    const friendship = statuses.get(person.id);
+    return {
+      id: person.id,
+      ...publicName(person),
+      profilePhotoUrl: person.profile_photo_url,
+      city: person.city,
+      state: person.state,
+      friendship,
+      isFriend: friendship.status === 'accepted',
+      requestPending: friendship.status === 'pending',
+      ...(person.normalized_phone && { matchedPhone: person.normalized_phone }),
+    };
+  });
+}
+
 // ============================================
 // GET /api/users/suggested
 // Get suggested users from the same neighborhood
@@ -304,21 +329,7 @@ router.get('/suggested', authenticate, async (req, res) => {
       );
     }
 
-    // Check which are already friends
-    const friendResult = await query(
-      "SELECT friend_id FROM friendships WHERE user_id = $1 AND status = 'accepted'",
-      [req.user.id]
-    );
-    const friendIds = new Set(friendResult.rows.map(r => r.friend_id));
-
-    res.json(result.rows.map(u => ({
-      id: u.id,
-      ...publicName(u),
-      profilePhotoUrl: u.profile_photo_url,
-      city: u.city,
-      state: u.state,
-      isFriend: friendIds.has(u.id),
-    })));
+    res.json(await peopleWithFriendship(req.user.id, result.rows));
   } catch (err) {
     console.error('Get suggested users error:', err);
     res.status(500).json({ error: 'Failed to get suggested users' });
@@ -350,21 +361,7 @@ router.get('/search', authenticate, async (req, res) => {
       [req.user.id, `%${q}%`]
     );
 
-    // Check which users are already friends
-    const friendResult = await query(
-      'SELECT friend_id FROM friendships WHERE user_id = $1',
-      [req.user.id]
-    );
-    const friendIds = new Set(friendResult.rows.map(r => r.friend_id));
-
-    res.json(result.rows.map(u => ({
-      id: u.id,
-      ...publicName(u),
-      profilePhotoUrl: u.profile_photo_url,
-      city: u.city,
-      state: u.state,
-      isFriend: friendIds.has(u.id),
-    })));
+    res.json(await peopleWithFriendship(req.user.id, result.rows));
   } catch (err) {
     console.error('Search users error:', err);
     res.status(500).json({ error: 'Failed to search users' });
@@ -405,22 +402,7 @@ router.post('/contacts/match', authenticate, async (req, res) => {
       [req.user.id, ...normalizedNumbers]
     );
 
-    // Check which users are already friends
-    const friendResult = await query(
-      'SELECT friend_id FROM friendships WHERE user_id = $1',
-      [req.user.id]
-    );
-    const friendIds = new Set(friendResult.rows.map(r => r.friend_id));
-
-    res.json(result.rows.map(u => ({
-      id: u.id,
-      ...publicName(u),
-      profilePhotoUrl: u.profile_photo_url,
-      city: u.city,
-      state: u.state,
-      isFriend: friendIds.has(u.id),
-      matchedPhone: u.normalized_phone,
-    })));
+    res.json(await peopleWithFriendship(req.user.id, result.rows));
   } catch (err) {
     console.error('Match contacts error:', err);
     res.status(500).json({ error: 'Failed to match contacts' });
@@ -498,13 +480,17 @@ router.post('/me/friends', authenticate,
         return res.status(200).json({ success: true, status: 'already_friends' });
       }
 
-      // Send new friend request
-      await query(
+      // Retrying a sent request must not send another notification.
+      const inserted = await query(
         `INSERT INTO friendships (user_id, friend_id, status)
          VALUES ($1, $2, 'pending')
-         ON CONFLICT (user_id, friend_id) DO NOTHING`,
+         ON CONFLICT (user_id, friend_id) DO NOTHING RETURNING id`,
         [req.user.id, friendId]
       );
+      if (!inserted.rows.length) {
+        const { status } = await friendshipSummary(req.user.id, friendId);
+        return res.status(200).json({ success: true, status });
+      }
 
       // Get requester name for notification
       const requester = await query(
