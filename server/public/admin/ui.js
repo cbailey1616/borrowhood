@@ -37,14 +37,14 @@ export const stats = rows => `<div class="stats">${rows.map(([name,value,note=''
 export const pages = {
   overview:['Overview',''],
   growth:['Growth & verification','Follow new members from sign-up to their first exchange request.'],
-  members:['Members','Account status, identity verification and admin access.'],
+  members:['Members','Select a member to review reports, add a note or manage access.'],
   neighborhoods:['Neighborhoods','Explore local groups and their current membership.'],
   listings:['Listings','Offers to lend, sell or give away. Restricted titles stay private.'],
   requests:['Wanted','What neighbors are looking for. Restricted titles stay private.'],
   exchanges:['Exchanges','Track each request through pickup, return and completion.'],
   ideas:['Ideas','See which project checklists neighbors use and how often they connect to listings.'],
   messages:['Messages','Conversation volume and replies. Message content stays private.'],
-  reports:['Safety reports','Follow reports and appeals. Review evidence and take action in the app.'],
+  reports:['Disputes','Review missing items, damage and safety reports. Appeals appear first.'],
   health:['System health','Check API traffic, database capacity and background delivery.'],
 };
 export const filters = {

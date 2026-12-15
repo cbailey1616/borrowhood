@@ -64,7 +64,7 @@ router.get('/status', authenticate, async (req, res) => {
           const dob = verifiedData.dob;
           const dobDate = dob ? `${dob.year}-${String(dob.month).padStart(2, '0')}-${String(dob.day).padStart(2, '0')}` : null;
           const addr = verifiedData.address;
-          await query(
+          const updated = await query(
             `UPDATE users SET
               status = 'verified', is_verified = true, verification_status = 'verified', verified_at = NOW(),
               first_name = COALESCE($2, first_name),
@@ -74,9 +74,17 @@ router.get('/status', authenticate, async (req, res) => {
               state = COALESCE($6, state),
               zip_code = COALESCE($7, zip_code),
               date_of_birth = COALESCE($8, date_of_birth)
-             WHERE id = $1 AND is_verified = false`,
+             WHERE id = $1 AND is_verified = false AND status <> 'suspended' RETURNING id`,
             [req.user.id, verifiedData.first_name, verifiedData.last_name, addr?.line1, addr?.city, addr?.state, addr?.postal_code, dobDate]
           );
+          // The webhook may have verified the member first, or a moderator
+          // may have suspended the account while this lookup was in flight.
+          if (!updated.rows.length) {
+            const current = await query('SELECT status FROM users WHERE id = $1', [req.user.id]);
+            if (current.rows[0]?.status === 'suspended') {
+              return res.status(403).json({ error: 'Account suspended.', code: 'ACCOUNT_SUSPENDED' });
+            }
+          }
         } else if (stripeStatus === 'requires_input') {
           verificationStatus = 'requires_input';
           await query(

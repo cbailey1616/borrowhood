@@ -143,6 +143,8 @@ it('prioritizes appeals and exposes report status without notes, reasons or evid
   expect((await find('reports', 'open')).map(r => r.queueStatus)).toEqual(['ready', 'waiting']);
   expect(JSON.stringify(pending)).not.toContain('Secret');
   expect(await find('reports', 'ready', 'damage')).toMatchObject([{ source: 'safety', issue: 'damage' }]);
+  expect(await find('reports', 'pending', 'Item not returned')).toHaveLength(2);
+  expect(await find('reports', 'all', 'Safety report')).toHaveLength(1);
   expect(await find('reports', 'reviewed')).toMatchObject([{ status: 'reviewed', issue: 'other' }]);
   expect(await find('reports', 'all', 'secret')).toEqual([]);
 });

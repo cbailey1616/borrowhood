@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import adminSession from './adminSession.js';
+import adminCases from './adminCases.js';
+import adminMembers from './adminMembers.js';
 import { getAdminOverview } from '../services/adminOverview.js';
 import { getAdminAdoption } from '../services/adminAdoption.js';
 import { getAdminRecords } from '../services/adminRecords.js';
@@ -19,8 +21,9 @@ router.use(rateLimit({
   message: { error: 'Please wait a minute before refreshing.' },
 }));
 
-// Keep this surface read-only. The mobile report review endpoints have their
-// own authorization, evidence handling, and decision/version checks.
+router.use('/members', adminMembers);
+router.use('/disputes', adminCases);
+
 const read = getData => async (req, res) => {
   try {
     const days = req.query.days ?? '30';

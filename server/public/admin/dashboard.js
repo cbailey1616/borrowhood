@@ -1,16 +1,19 @@
 import { icon, pages, sections, filters, date } from './ui.js';
 import { overview, messages, drawChart, adoption, health, download } from './activity.js';
 import { records, controls } from './records.js';
+import { createReviewer } from './review.js';
 
 const $ = selector => document.querySelector(selector);
 const pane=$('#data'), nav=$('nav'), login=$('#login'), notice=$('#notice');
 const shortcuts = ['refresh','menu','close','export','logout'];
 for (const id of shortcuts) $('#'+id).innerHTML=icon(id);
-nav.innerHTML=Object.entries(sections).map(([group,keys])=>`<div><small>${group}</small>${keys.map(k=>`<a href="#${k}">${icon(k)}${pages[k][0]}</a>`).join('')}</div>`).join('');
+const route = key => key==='reports'?'disputes':key;
+nav.innerHTML=Object.entries(sections).map(([group,keys])=>`<div><small>${group}</small>${keys.map(k=>`<a href="#${route(k)}">${icon(k)}${pages[k][0]}</a>`).join('')}</div>`).join('');
 
 let signedIn=false, expiryTimer, expires, version=0, loading=false;
 let section, days=30, series='members', q='', filter='all', page=1, report;
 const phone=matchMedia('(max-width: 940px)');
+const reviewer=createReviewer($('#review'),api,()=>load(true,true),()=>lock('Your session ended. Sign in again.'));
 function sidebar(open) {
   $('#console').classList.toggle('open',open);
   $('#menu').setAttribute('aria-expanded',String(open));
@@ -36,13 +39,17 @@ async function api(path,body) {
     headers:{'X-Borrowhood-Admin':'1',...(body?{'Content-Type':'application/json'}:{})},
     body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(16000),
   });
-  if (!res.ok) throw Object.assign(new Error('Request failed'),{status:res.status});
+  if (!res.ok) {
+    const detail = [400,403,404,409].includes(res.status) ? await res.json().catch(()=>null) : null;
+    throw Object.assign(new Error(detail?.error || 'Request failed'),{status:res.status});
+  }
   return res.status===204?null:res.json();
 }
 
 function lock(message='') {
   version++;
   signedIn=loading=false;
+  reviewer.reset();
   clearTimeout(expiryTimer);
   sidebar(false);
   $('#console').hidden=true;
@@ -93,14 +100,16 @@ $('#logout').onclick=async()=>{
 
 function navigate() {
   if (!signedIn) return;
-  const [key,f]=location.hash.slice(1).split('/');
+  reviewer.reset();
+  const [slug,f]=location.hash.slice(1).split('/');
+  const key=slug==='disputes'?'reports':slug;
   section=Object.hasOwn(pages,key)?key:'overview';
-  filter=filters[section]?.includes(f)?f:'all';
+  filter=filters[section]?.includes(f)?f:section==='reports' && f!=='all'?'pending':'all';
   page=1;q='';
   series=section==='messages'?'messages':'members';
   sidebar(false);
   nav.querySelectorAll('a').forEach(a=>{
-    if (a.hash==='#'+section) a.setAttribute('aria-current','page');
+    if (a.hash==='#'+route(section)) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   });
   const [name,intro]=pages[section];
@@ -115,7 +124,7 @@ function navigate() {
   if (filters[section]) {
     $('#filter').onchange=()=>{
       filter=$('#filter').value;
-      history.replaceState(null,'','#'+section+(filter==='all'?'':'/'+filter));
+      history.replaceState(null,'','#'+route(section)+(filter==='all'&&section!=='reports'?'':'/'+filter));
       page=1;load();
     };
     $('#search').onsubmit=e=>{
@@ -133,8 +142,9 @@ function showError(text) {
   $('#problem').textContent=text;
 }
 
-async function load(quiet=false) {
-  if (!signedIn || (quiet&&loading)) return;
+async function load(quiet=false,afterDecision=false) {
+  // A pre-decision refresh may still be in flight. Supersede it after a write.
+  if (!signedIn || (quiet&&loading&&!afterDecision)) return;
   const id=++version;
   const view=section;
   loading=true;
@@ -195,8 +205,9 @@ $('.period').onclick=e=>{
   if (e.target.dataset.days) {days=+e.target.dataset.days;load();}
 };
 pane.onclick=async e=>{
-  const button=e.target.closest('button');
+  const button=e.target.closest('button') || e.target.closest('tr')?.querySelector('[data-review]');
   if(!button) return;
+  if(button.dataset.review) return reviewer.open(button.dataset.review);
   if(button.dataset.chart && report) {
     series=button.dataset.chart;
     $('#series').value=series;
@@ -205,7 +216,7 @@ pane.onclick=async e=>{
     if (phone.matches) $('#plot').scrollIntoView({block:'center'});
   }
   if(button.hasAttribute('data-retry')) load();
-  if(button.hasAttribute('data-reset')) {history.replaceState(null,'','#'+section);navigate();}
+  if(button.hasAttribute('data-reset')) {history.replaceState(null,'','#'+route(section)+(section==='reports'?'/all':''));navigate();}
   if(button.dataset.page) {page=+button.dataset.page;scrollTo(0,0);load();}
   if(button.dataset.copy) {
     try {await navigator.clipboard.writeText(button.dataset.copy);button.textContent='Copied';}

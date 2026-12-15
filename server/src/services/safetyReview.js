@@ -58,8 +58,13 @@ export async function listSafetyReports(status, page, reportId = null) {
     r.reviewed_at AS "reviewedAt", r.reporter_id AS "reporterId", r.reported_id AS "reportedId",
     ${personName('reporter')} AS "reporterName", ${personName('reported')} AS "reportedName",
     reported.status AS "accountStatus", reported.is_admin AS "reportedIsAdmin",
+    (reported.status IN ('pending','verified') AND reported.is_admin IS FALSE
+      AND reported.moderation_suspended_at IS NULL
+      AND COALESCE(reported.email,'') NOT ILIKE '%@deleted.borrowhood.com') AS "canSuspend",
     (reported.status = 'suspended' AND reported.moderation_suspended_at IS NOT NULL
-      AND reported.email NOT LIKE '%@deleted.borrowhood.com') AS "canRestore",
+      AND COALESCE(reported.email,'') NOT ILIKE '%@deleted.borrowhood.com'
+      AND EXISTS (SELECT 1 FROM safety_review_actions a WHERE a.report_id=r.id
+        AND a.action='suspend' AND a.created_at=reported.moderation_suspended_at)) AS "canRestore",
     (SELECT COUNT(*)::int FROM safety_reports other WHERE other.reported_id=r.reported_id) AS "reportCount",
     (SELECT COUNT(*)::int FROM borrow_transactions b WHERE (b.borrower_id=r.reported_id OR b.lender_id=r.reported_id)
       AND b.status IN ('approved','paid','picked_up','return_pending')) AS "activeExchanges"
@@ -77,22 +82,47 @@ export async function listSafetyReports(status, page, reportId = null) {
   return { reports, page, hasMore: result.rows.length > 25 };
 }
 
-export async function reviewSafetyReport(adminId, reportId, { action, note, version }) {
+export async function isSafetyParticipant(adminId, { reporterId, reportedId, contentType, contentId }, db = { query }) {
+  if ([reporterId, reportedId].includes(adminId)) return true;
+  if (contentType !== 'exchange') return false;
+  // A borrower can be both the reporter and the reported member when
+  // disclosing damage. The lender still cannot decide that case.
+  const participant = await db.query('SELECT 1 FROM borrow_transactions WHERE id=$1 AND (lender_id=$2 OR borrower_id=$2)',
+    [contentId, adminId]);
+  return participant.rows.length > 0;
+}
+
+export async function reviewSafetyReport(adminId, reportId, { action, note, version }, checkDecision) {
   return withTransaction(async db => {
+    const actor = await db.query(`SELECT id FROM users WHERE id=$1 AND is_admin IS TRUE
+      AND status IN ('pending','verified') FOR SHARE`, [adminId]);
+    if (!actor.rows.length) throw failure(403, 'Administrator access is required.');
     const report = (await db.query('SELECT * FROM safety_reports WHERE id=$1 FOR UPDATE', [reportId])).rows[0];
     if (!report) throw failure(404, 'Report not found.');
+    if (await isSafetyParticipant(adminId, {
+      reporterId: report.reporter_id, reportedId: report.reported_id,
+      contentType: report.content_type, contentId: report.content_id,
+    }, db)) throw failure(403, 'Another administrator must review your own dispute.');
     if (report.version !== version) throw failure(409, 'This report changed. Refresh it before making a decision.');
+    if (checkDecision) await checkDecision(db, report);
     if (action === 'remove_content') await removeReportedContent(db, report, adminId);
     if (['suspend','restore'].includes(action)) {
       const account = (await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [report.reported_id])).rows[0];
-      if (!account || account.email?.endsWith('@deleted.borrowhood.com')) throw failure(409, 'This account has been deleted.');
+      if (!account || account.email?.toLowerCase().endsWith('@deleted.borrowhood.com')) throw failure(409, 'This account has been deleted.');
       if (account.id === adminId || account.is_admin) throw failure(403, 'Administrator accounts cannot be suspended here.');
       if (action === 'suspend') {
-        if (account.status === 'suspended') throw failure(409, 'This account is already suspended.');
+        if (!['pending','verified'].includes(account.status) || account.moderation_suspended_at) throw failure(409, 'This account cannot be suspended.');
         await db.query(`UPDATE users SET moderation_previous_status=status::text,
-          moderation_suspended_at=NOW(), status='suspended', token_invalidated_at=NOW() WHERE id=$1`, [account.id]);
+          moderation_suspended_at=NOW(), status='suspended',
+          token_invalidated_at=GREATEST(token_invalidated_at, date_trunc('second', clock_timestamp()) + INTERVAL '1 second')
+          WHERE id=$1`, [account.id]);
       } else {
         if (account.status !== 'suspended' || !account.moderation_suspended_at) throw failure(409, 'This account has no review suspension to restore.');
+        // NOW() is shared by the suspension and audit insert in one transaction.
+        // A later suspension, including one from Members, needs its own review.
+        const suspension = await db.query(`SELECT 1 FROM safety_review_actions a JOIN users u ON u.id=$1
+          WHERE a.report_id=$2 AND a.action='suspend' AND a.created_at=u.moderation_suspended_at`, [account.id, reportId]);
+        if (!suspension.rows.length) throw failure(409, 'This report did not cause the current suspension.');
         // Never elevate an unverified account during restoration.
         await db.query(`UPDATE users SET status=$2::user_status,
           moderation_suspended_at=NULL, moderation_previous_status=NULL WHERE id=$1`,

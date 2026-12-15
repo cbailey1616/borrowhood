@@ -119,7 +119,7 @@ export async function readOwnedPhoto(source, userId) {
   throw new Error('Use a photo uploaded for your own item.');
 }
 
-function managedPhoto(url) {
+export function managedPhoto(url) {
   try {
     const parsed = new URL(url);
     return parsed.hostname === `${bucket}.s3.${region}.amazonaws.com`

@@ -190,7 +190,7 @@ router.post('/verify-identity', authenticate, async (req, res) => {
 // ============================================
 router.post('/reset-verification', authenticate, async (req, res) => {
   try {
-    await query(
+    const result = await query(
       `UPDATE users SET
         is_verified = false,
         status = 'pending',
@@ -199,10 +199,11 @@ router.post('/reset-verification', authenticate, async (req, res) => {
         verified_at = NULL,
         verification_grace_until = NULL,
         verification_status = NULL
-       WHERE id = $1`,
+       WHERE id = $1 AND status <> 'suspended' RETURNING id`,
       [req.user.id]
     );
 
+    if (!result.rows.length) return res.status(403).json({ error: 'Account suspended.', code: 'ACCOUNT_SUSPENDED' });
     res.json({ success: true });
   } catch (err) {
     console.error('Reset verification error:', err);
@@ -248,11 +249,12 @@ router.post('/check-verification', authenticate, async (req, res) => {
     );
 
     if (verified) {
-      // Update user status and is_verified flag
-      await query(
-        "UPDATE users SET status = 'verified', is_verified = true WHERE id = $1",
+      // A moderation decision may have arrived while Stripe was responding.
+      const updated = await query(
+        "UPDATE users SET status = 'verified', is_verified = true WHERE id = $1 AND status <> 'suspended' RETURNING id",
         [req.user.id]
       );
+      if (!updated.rows.length) return res.status(403).json({ error: 'Account suspended.', code: 'ACCOUNT_SUSPENDED' });
       return res.json({ verified: true, status: 'verified' });
     }
 
@@ -333,7 +335,7 @@ router.post('/admin/reset-user', async (req, res) => {
         onboarding_completed = false,
         is_founder = false,
         is_verified = false,
-        status = 'pending',
+        status = CASE WHEN status = 'suspended' THEN status ELSE 'pending'::user_status END,
         verified_at = NULL,
         stripe_connect_account_id = NULL,
         verification_grace_until = NULL,

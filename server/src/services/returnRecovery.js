@@ -176,7 +176,8 @@ async function reconcileRestriction(db, borrowerId, create = true) {
 }
 export async function reviewReturnReport(reportId, adminId, action, note, version) {
   return withTransaction(async db => {
-    const admin = (await db.query('SELECT is_admin FROM users WHERE id=$1', [adminId])).rows[0];
+    const admin = (await db.query(`SELECT is_admin FROM users WHERE id=$1 AND is_admin IS TRUE
+      AND status IN ('pending','verified') FOR SHARE`, [adminId])).rows[0];
     if (!admin?.is_admin) throw fail(403, 'Administrator access is required.');
     const lookup = (await db.query('SELECT transaction_id FROM return_reports WHERE id=$1',[reportId])).rows[0];
     if (!lookup) throw fail(404,'Report not found.');
@@ -199,7 +200,8 @@ export async function reviewReturnReport(reportId, adminId, action, note, versio
       if (await confirmedOwners(db,t.borrower_id)<3 || r.status!=='confirmed' || r.appeal_status==='pending') throw fail(409,'Review three independent confirmed incidents and any pending appeal before a permanent ban.');
       const pending = (await db.query("SELECT 1 FROM return_reports WHERE borrower_id=$1 AND appeal_status='pending'",[t.borrower_id])).rows.length;
       if (pending) throw fail(409,'Review pending appeals first.');
-      await db.query("UPDATE borrowing_restrictions SET state='permanent',updated_at=NOW() WHERE user_id=$1",[t.borrower_id]);
+      const changed = await db.query("UPDATE borrowing_restrictions SET state='permanent',updated_at=NOW() WHERE user_id=$1 AND state='review' RETURNING user_id",[t.borrower_id]);
+      if (!changed.rows.length) throw fail(409,'This borrowing restriction has already changed.');
     } else if (action==='restore') {
       const restriction=(await db.query('SELECT * FROM borrowing_restrictions WHERE user_id=$1 FOR UPDATE',[t.borrower_id])).rows[0];
       if (!restriction || restriction.state!=='hold' || new Date(restriction.until_at)>new Date()) throw fail(409,'A temporary restriction must last at least 14 days. Review appeals to overturn an incorrect decision.');

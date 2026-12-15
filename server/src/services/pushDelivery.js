@@ -51,7 +51,7 @@ async function processJob(job) {
   // for an in-flight send, then removes the device and its remaining jobs.
   await withTransaction(async client => {
     const run = client.query.bind(client);
-    const { rows: [row] } = await run(`SELECT n.*, d.token, d.user_id AS device_user_id, u.notification_preferences
+    const { rows: [row] } = await run(`SELECT n.*, d.token, d.user_id AS device_user_id, u.notification_preferences, u.status AS account_status
       FROM push_deliveries p JOIN notifications n ON n.id=p.notification_id
       JOIN push_devices d ON d.id=p.device_id JOIN users u ON u.id=n.user_id
       WHERE p.id=$1 FOR SHARE OF d`, [job.id]);
@@ -81,7 +81,7 @@ async function processJob(job) {
         return;
       }
       const prefs = row.notification_preferences || {};
-      let allowed = row.device_user_id === row.user_id && !row.is_read && validPushToken(row.token)
+      let allowed = row.account_status !== 'suspended' && row.device_user_id === row.user_id && !row.is_read && validPushToken(row.token)
         && shouldSendPush(row.type, prefs, row.push_data || {})
         && await notificationAudienceAllowsPush(run, row.user_id, row.from_user_id, audiencePreferences(row.type, prefs, row.push_data || {}));
       if (allowed && row.type === 'new_message' && row.conversation_id) {

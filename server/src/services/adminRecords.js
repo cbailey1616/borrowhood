@@ -83,7 +83,9 @@ const sections = {
     },
   },
   reports: {
-    from: `(${reportRows}) r`, alias: 'r', search: `CONCAT_WS(' ', source, issue, status, "queueStatus")`,
+    from: `(${reportRows}) r`, alias: 'r', search: `CONCAT_WS(' ', source, issue, status, "queueStatus",
+      CASE issue WHEN 'non_return' THEN 'item not returned missing non-return'
+        WHEN 'damage' THEN 'item damage' ELSE 'safety report' END)`,
     fields: `r.source, r.issue, r.status, r.queue_status AS "queueStatus", r.response_due_at AS "responseDueAt"`,
     filters: {
       pending: "r.queue_status <> 'reviewed'", open: "r.queue_status IN ('ready','waiting')",
