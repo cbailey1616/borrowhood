@@ -1,5 +1,7 @@
 import React from 'react';
+import { Linking } from 'react-native';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
+import { BASE_URL } from '../../src/utils/config';
 import api from '../../src/services/api';
 import useBiometrics from '../../src/hooks/useBiometrics';
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0', nativeBuildVersion: '999' }));
@@ -12,6 +14,7 @@ const mockUser = {
   isFounder: false, referralCode: 'BH-TEST',
 };
 const mockRefreshUser = jest.fn();
+const mockShowError = jest.fn();
 
 const mockNavigation = {
   navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(),
@@ -26,13 +29,14 @@ jest.mock('../../src/context/AuthContext', () => ({
   }),
 }));
 jest.mock('../../src/context/ErrorContext', () => ({
-  useError: () => ({ showError: jest.fn(), showToast: jest.fn() }),
+  useError: () => ({ showError: mockShowError, showToast: jest.fn() }),
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
   delete mockUser.displayName;
   delete mockUser.endorsement;
+  delete mockUser.isAdmin;
   mockUser.totalTransactions = 5;
   mockUser.isVerified = true;
   mockRefreshUser.mockResolvedValue(mockUser);
@@ -184,14 +188,48 @@ describe('ProfileScreen', () => {
     expect(getByText('Borrowhood 1.0.0 · Build 999')).toBeTruthy();
   });
 });
-it('shows the unified Reports dashboard only to administrators', () => {
-  const ProfileScreen=require('../../src/screens/ProfileScreen').default;
-  mockUser.isAdmin=false;
-  const screen=render(<ProfileScreen navigation={mockNavigation} />);
-  expect(screen.queryByText('Reports')).toBeNull();
-  mockUser.isAdmin=true;
-  screen.rerender(<ProfileScreen navigation={mockNavigation} />);
-  fireEvent.press(screen.getByText('Reports'));
-  expect(mockNavigation.navigate).toHaveBeenCalledWith('AdminReports');
-  delete mockUser.isAdmin;
+
+describe('Profile admin tools', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('hides all admin tools until an administrator is confirmed and after access is removed', () => {
+    const Screen = require('../../src/screens/ProfileScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    expect(screen.queryByText('Admin')).toBeNull();
+    mockUser.isAdmin = true;
+    screen.rerender(<Screen navigation={mockNavigation} />);
+    fireEvent.press(screen.getByText('Reports'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('AdminReports');
+    fireEvent.press(screen.getByText('30-day summary'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('Insights');
+    mockUser.isAdmin = false;
+    screen.rerender(<Screen navigation={mockNavigation} />);
+    for (const title of ['Admin', 'Dashboard', 'Reports', '30-day summary']) {
+      expect(screen.queryByText(title)).toBeNull();
+    }
+  });
+
+  it('opens the dashboard in the browser without sharing mobile account details or tokens', () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+    mockUser.isAdmin = true;
+    const Screen = require('../../src/screens/ProfileScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(screen.getByRole('link', { name: 'Dashboard, opens in your browser' }));
+    expect(open.mock.calls).toEqual([[`${BASE_URL}/admin`]]);
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('offers a retry and the dashboard address when the browser cannot open', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue();
+    mockUser.isAdmin = true;
+    const Screen = require('../../src/screens/ProfileScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(screen.getByText('Dashboard'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining(`${BASE_URL}/admin`),
+      primaryAction: 'Try again',
+    })));
+    await mockShowError.mock.calls[0][0].onPrimaryPress();
+    expect(open).toHaveBeenCalledTimes(2);
+  });
 });

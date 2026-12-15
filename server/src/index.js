@@ -36,6 +36,9 @@ import requestRoutes from './routes/requests.js';
 import messageRoutes from './routes/messages.js';
 import safetyRoutes from './routes/safety.js';
 import safetyAdminRoutes from './routes/safetyAdmin.js';
+import adminDashboardRoutes from './routes/adminDashboard.js';
+import { ensureAdminSessionSchema } from './routes/adminSession.js';
+import { observeAdminHealth } from './services/adminHealth.js';
 import adminReportsRoutes from './routes/adminReports.js';
 import uploadRoutes from './routes/uploads.js';
 import discussionRoutes from './routes/discussions.js';
@@ -73,6 +76,7 @@ app.set('trust proxy', 1);
 // Security middleware
 app.use(helmet());
 app.use(observeRequest);
+app.use(observeAdminHealth);
 
 // CORS configuration
 const ALLOWED_ORIGINS = process.env.NODE_ENV === 'production'
@@ -140,11 +144,18 @@ app.get('/api/private-photos/:token', servePrivatePhoto);
 // Serve uploaded files (for local development without S3)
 app.use('/uploads', blockPublicListingPhoto, express.static(path.join(__dirname, '../uploads')));
 
-// Remove helmet CSP for admin pages (they use inline scripts/styles)
+// Only the legacy dispute tool uses inline scripts. Dashboard code, fonts and
+// artwork are served locally. Member data always requires a fresh role check.
 app.use('/admin', (req, res, next) => {
-  res.removeHeader('Content-Security-Policy');
+  res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'private, no-store');
+  if (/^\/disputes(?:\.html)?\/?$/.test(req.path)) res.removeHeader('Content-Security-Policy');
+  else {
+    res.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.set('X-Frame-Options', 'DENY');
+  }
   next();
 });
+app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, '../public/admin/index.html')));
 
 // Serve legal pages (terms, privacy)
 app.use(profileLinkRoutes);
@@ -227,6 +238,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/safety', safetyRoutes);
+app.use('/api/admin/dashboard', adminDashboardRoutes);
 app.use('/api/admin/safety-reports', safetyAdminRoutes);
 app.use('/api/admin/reports', adminReportsRoutes);
 app.use('/api/return-help', returnRecoveryRoutes);
@@ -277,7 +289,7 @@ const PORT = process.env.PORT || 3000;
 
 // Run migrations before starting server
 runMigrations().then(ensureNotificationSchema).then(ensurePublicationSchema)
-  .then(ensureVerificationPurchaseSchema).then(assertPrivatePhotoStorage).then(() => {
+  .then(ensureVerificationPurchaseSchema).then(ensureAdminSessionSchema).then(assertPrivatePhotoStorage).then(() => {
   let stopScheduler;
   const stopMonitoring = startPoolMonitoring();
   const server = app.listen(PORT, '0.0.0.0', () => {

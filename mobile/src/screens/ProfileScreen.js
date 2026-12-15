@@ -26,7 +26,7 @@ import { useError } from '../context/ErrorContext';
 import useBiometrics from '../hooks/useBiometrics';
 import { useContentDimensions } from '../context/MainViewportContext';
 import api from '../services/api';
-import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
+import { BASE_URL, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
 
 export default function ProfileScreen({ navigation, route }) {
   const scrollRef = useRef(null);
@@ -133,6 +133,20 @@ export default function ProfileScreen({ navigation, route }) {
 
   const handleLogout = () => {
     setShowLogoutSheet(true);
+  };
+
+  const openDashboard = async () => {
+    try {
+      await Linking.openURL(`${BASE_URL}/admin`);
+    } catch {
+      showError({
+        title: 'Couldn’t open the dashboard',
+        message: `Open ${BASE_URL}/admin in your browser and sign in with your admin account.`,
+        primaryAction: 'Try again',
+        onPrimaryPress: openDashboard,
+        secondaryAction: 'Cancel',
+      });
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -247,9 +261,18 @@ export default function ProfileScreen({ navigation, route }) {
           />
         </GroupedListSection>
 
-        {user?.isAdmin && <GroupedListSection header="Admin">
+        {user?.isAdmin === true && <GroupedListSection header="Admin">
+          <GroupedListItem
+            icon="grid-outline"
+            title="Dashboard"
+            accessibilityRole="link"
+            accessibilityLabel="Dashboard, opens in your browser"
+            chevron={false}
+            rightElement={<Ionicons name="open-outline" size={17} color={COLORS.textMuted} illustrated={false} />}
+            onPress={openDashboard}
+          />
           <GroupedListItem icon="shield-checkmark-outline" title="Reports" onPress={() => navigation.navigate('AdminReports')} />
-          <GroupedListItem icon="stats-chart-outline" title="App insights" onPress={() => navigation.navigate('Insights')} />
+          <GroupedListItem icon="stats-chart-outline" title="30-day summary" onPress={() => navigation.navigate('Insights')} />
         </GroupedListSection>}
         {/* Community Section */}
         {ENABLE_PAID_TIERS && (

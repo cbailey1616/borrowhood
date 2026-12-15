@@ -39,6 +39,7 @@ export async function ensureNotificationSchema() {
       UNIQUE(notification_id, device_id)
     )`);
     await client.query('CREATE INDEX IF NOT EXISTS push_deliveries_pending ON push_deliveries(status, available_at)');
+    await client.query('CREATE INDEX IF NOT EXISTS push_deliveries_created ON push_deliveries(created_at)');
     // The activity and per-device delivery jobs commit or roll back together.
     await client.query(`CREATE OR REPLACE FUNCTION enqueue_notification_push() RETURNS trigger AS $$
       BEGIN
