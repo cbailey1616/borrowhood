@@ -22,7 +22,7 @@ const call=(method,path,user=viewer) => request(app)[method](path).set('x-user',
 beforeAll(async () => {
   state.db=new PGlite();
   await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, city TEXT DEFAULT 'Upton', state TEXT DEFAULT 'MA', is_verified BOOLEAN DEFAULT false,
-    status TEXT DEFAULT 'pending', first_name TEXT DEFAULT 'Neighbor', last_name TEXT, display_name TEXT, profile_photo_url TEXT);
+    status TEXT DEFAULT 'pending', is_admin BOOLEAN DEFAULT false, first_name TEXT DEFAULT 'Neighbor', last_name TEXT, display_name TEXT, profile_photo_url TEXT);
     CREATE TABLE user_blocks(user_id UUID,blocked_id UUID,PRIMARY KEY(user_id,blocked_id));
     CREATE TABLE listings(id UUID PRIMARY KEY, owner_id UUID, title TEXT DEFAULT 'Ladder',description TEXT DEFAULT 'Borrow me',visibility TEXT DEFAULT 'town',
       community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true);
@@ -71,7 +71,9 @@ it('removes the reported post and its photos without deleting exchange records',
   await state.db.query("INSERT INTO listing_photos VALUES($1,'private-photo',0)",[item]);
   await call('post',`/safety/content/listing/${item}/report`).send({reason:'Inappropriate content'}).expect(200);
   const [report]=(await state.db.query('SELECT * FROM safety_reports')).rows;
-  await reviewSafetyReport(viewer,report.id,{action:'remove_content',note:'Photo violates community rules.',version:0});
+  const moderator=randomUUID();
+  await state.db.query('INSERT INTO users(id,is_admin) VALUES($1,true)',[moderator]);
+  await reviewSafetyReport(moderator,report.id,{action:'remove_content',note:'Photo violates community rules.',version:0});
   const [row]=(await state.db.query('SELECT * FROM listings')).rows;
   expect(row.status).toBe('deleted');expect(row.moderation_removed_at).toBeTruthy();
   expect((await state.db.query('SELECT * FROM listing_photos')).rows).toHaveLength(0);

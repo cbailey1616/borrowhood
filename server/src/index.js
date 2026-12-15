@@ -38,6 +38,7 @@ import safetyRoutes from './routes/safety.js';
 import safetyAdminRoutes from './routes/safetyAdmin.js';
 import adminDashboardRoutes from './routes/adminDashboard.js';
 import { ensureAdminSessionSchema } from './routes/adminSession.js';
+import { ensureAdminMemberSchema } from './services/adminMembers.js';
 import { observeAdminHealth } from './services/adminHealth.js';
 import adminReportsRoutes from './routes/adminReports.js';
 import uploadRoutes from './routes/uploads.js';
@@ -144,17 +145,14 @@ app.get('/api/private-photos/:token', servePrivatePhoto);
 // Serve uploaded files (for local development without S3)
 app.use('/uploads', blockPublicListingPhoto, express.static(path.join(__dirname, '../uploads')));
 
-// Only the legacy dispute tool uses inline scripts. Dashboard code, fonts and
-// artwork are served locally. Member data always requires a fresh role check.
+// The entire dashboard, including dispute review, uses the same protected shell.
 app.use('/admin', (req, res, next) => {
   res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'private, no-store');
-  if (/^\/disputes(?:\.html)?\/?$/.test(req.path)) res.removeHeader('Content-Security-Policy');
-  else {
-    res.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
-    res.set('X-Frame-Options', 'DENY');
-  }
+  res.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.set('X-Frame-Options', 'DENY');
   next();
 });
+app.get(['/admin/disputes', '/admin/disputes.html'], (_req, res) => res.redirect('/admin#disputes'));
 app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, '../public/admin/index.html')));
 
 // Serve legal pages (terms, privacy)
@@ -162,11 +160,6 @@ app.use(profileLinkRoutes);
 app.use(express.static(path.join(__dirname, '../public')));
 app.get('/terms', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/terms.html'));
-});
-app.get('/admin/disputes', (req, res) => {
-  // Remove helmet CSP so inline scripts/styles work on admin dashboard
-  res.removeHeader('Content-Security-Policy');
-  res.sendFile(path.join(__dirname, '../public/admin/disputes.html'));
 });
 app.get('/privacy', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/privacy.html'));
@@ -289,7 +282,8 @@ const PORT = process.env.PORT || 3000;
 
 // Run migrations before starting server
 runMigrations().then(ensureNotificationSchema).then(ensurePublicationSchema)
-  .then(ensureVerificationPurchaseSchema).then(ensureAdminSessionSchema).then(assertPrivatePhotoStorage).then(() => {
+  .then(ensureVerificationPurchaseSchema).then(ensureAdminSessionSchema).then(ensureAdminMemberSchema)
+  .then(assertPrivatePhotoStorage).then(() => {
   let stopScheduler;
   const stopMonitoring = startPoolMonitoring();
   const server = app.listen(PORT, '0.0.0.0', () => {

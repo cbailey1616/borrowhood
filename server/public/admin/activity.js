@@ -106,8 +106,8 @@ export function drawChart(daily,series,index=daily.length-1) {
 
 function attention(t,health) {
   const queue = [
-    ['reports/open','reports','Open reports',t.openSafety+t.openReturns,'clay'],
-    ['reports/appeal','reports','Appeals',t.appeals,'honey'],
+    ['disputes/open','reports','Open reports',t.openSafety+t.openReturns,'clay'],
+    ['disputes/appeal','reports','Appeals',t.appeals,'honey'],
     ['exchanges/overdue','clock','Overdue returns',t.overdue,'clay'],
     ['exchanges/pending','exchanges','Pending requests',t.pending,'honey'],
   ];

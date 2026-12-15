@@ -24,7 +24,7 @@ const reported=async(id,person=owner)=>{
  await state.db.query("UPDATE return_reports SET response_due_at=NOW()-INTERVAL '1 hour' WHERE id=$1",[r.id]);return r.id;
 };
 beforeAll(async()=>{
- state.db=new PGlite();await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY,is_admin BOOLEAN DEFAULT false,display_name TEXT,first_name TEXT DEFAULT 'Neighbor');
+ state.db=new PGlite();await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY,is_admin BOOLEAN DEFAULT false,status TEXT DEFAULT 'pending',display_name TEXT,first_name TEXT DEFAULT 'Neighbor');
  CREATE TABLE listings(id UUID PRIMARY KEY,listing_type TEXT DEFAULT 'lend',title TEXT DEFAULT 'Ladder',status TEXT DEFAULT 'active',is_available BOOLEAN DEFAULT false,times_borrowed INTEGER DEFAULT 0);
  CREATE TABLE borrow_transactions(id UUID PRIMARY KEY,listing_id UUID REFERENCES listings(id),lender_id UUID REFERENCES users(id),borrower_id UUID REFERENCES users(id),status TEXT,
  actual_pickup_at TIMESTAMPTZ,actual_return_at TIMESTAMPTZ,return_requested_at TIMESTAMPTZ,requested_end_date DATE,condition_at_pickup TEXT DEFAULT 'good',condition_at_return TEXT,condition_notes TEXT,payment_status TEXT,stripe_payment_intent_id TEXT,

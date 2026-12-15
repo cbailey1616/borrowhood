@@ -38,7 +38,7 @@ const count = async table => Number((await rows(`SELECT COUNT(*) AS n FROM ${tab
 beforeAll(async () => {
   state.db = new PGlite();
   await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, first_name TEXT DEFAULT 'Neighbor', last_name TEXT,
-    display_name TEXT, profile_photo_url TEXT, is_verified BOOLEAN DEFAULT true, push_token TEXT, notification_preferences JSONB DEFAULT '{}');
+    display_name TEXT, profile_photo_url TEXT, status TEXT DEFAULT 'verified', is_verified BOOLEAN DEFAULT true, push_token TEXT, notification_preferences JSONB DEFAULT '{}');
     CREATE TABLE listings(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', owner_id UUID, status TEXT DEFAULT 'active', listing_type TEXT DEFAULT 'lend');
     CREATE TABLE item_requests(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', user_id UUID, status TEXT DEFAULT 'open');
     CREATE TABLE listing_photos(listing_id UUID, url TEXT, sort_order INT);
@@ -216,6 +216,14 @@ describe('device ownership and durable delivery', () => {
     fetch.mockRejectedValueOnce(new Error('Network failure'));
     await processPushDeliveries();
     expect(await rows("SELECT status FROM push_deliveries WHERE status<>'failed'")).toEqual([]);
+  });
+  it('suppresses queued notifications if the recipient has since been suspended', async () => {
+    await registerPushDevice(A,'ExponentPushToken[phone]',phone,secret);
+    await sendNotification(A,'friend_request',{});
+    await state.db.query("UPDATE users SET status='suspended' WHERE id=$1",[A]);
+    await processPushDeliveries();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await rows('SELECT status FROM push_deliveries')).toEqual([{status:'suppressed'}]);
   });
   it('suppresses a notification read before the worker reaches it', async () => {
     await registerPushDevice(A,'ExponentPushToken[phone]',phone,secret);
