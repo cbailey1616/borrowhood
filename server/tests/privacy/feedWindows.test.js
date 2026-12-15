@@ -188,3 +188,33 @@ it('keeps cross-town grants and rejects hidden authors when narrowing the feed b
   const hidden = await get({ search: 'Fixture blocked', summary: 'true' }, readerToken);
   expect(hidden.body.latestPostAt).toBeNull();
 });
+
+it('filters listings, Wanted and summaries by the same single or multiple categories', async () => {
+  const tools = '00000000-0000-0000-0000-000000000001', kitchen = randomUUID(), other = randomUUID();
+  const neighbor = randomUUID(), reader = randomUUID();
+  const readerToken = jwt.sign({userId:reader}, process.env.JWT_SECRET);
+  await state.db.query('INSERT INTO users(id) VALUES ($1), ($2)', [neighbor, reader]);
+  await state.db.query(`INSERT INTO listings(owner_id,title,category_id,visibility) VALUES
+    ($1,'Filter drill',$2,'town'), ($1,'Filter mixer',$3,'town'),
+    ($1,'Filter kayak',$4,'town'), ($1,'Filter hidden',$2,'private')`, [neighbor,tools,kitchen,other]);
+  await state.db.query(`INSERT INTO item_requests(user_id,title,category_id) VALUES
+    ($1,'Filter saw',$2), ($1,'Filter toaster',$3), ($1,'Filter tent',$4)`, [neighbor,tools,kitchen,other]);
+  const single = await get({categoryId:tools, search:'Filter'}, readerToken);
+  expect(single.status).toBe(200);
+  expect(single.body.items.map(row => row.title).sort()).toEqual(['Filter drill','Filter saw']);
+  const categoryId = [tools,kitchen,...Array.from({length:12}, () => randomUUID())].join(',');
+  const result = await get({categoryId,layout:'sections',session:randomUUID()}, readerToken);
+  expect(result.status).toBe(200);
+  expect(result.body.items.map(row => row.title).sort()).toEqual(['Filter drill','Filter mixer']);
+  expect(result.body.requests.map(row => row.title).sort()).toEqual(['Filter saw','Filter toaster']);
+  const summary = await get({categoryId:randomUUID(), summary:'true'}, readerToken);
+  expect(summary.status).toBe(200);
+  expect(summary.body.latestPostAt).toBeNull();
+});
+
+it('rejects malformed and excessive category lists before running feed queries', async () => {
+  const id = randomUUID();
+  for (const categoryId of ['abc', id + ',', id + ',abc', [id,id], Array(41).fill(id).join(',')]) {
+    expect((await get({categoryId})).status).toBe(400);
+  }
+});

@@ -277,3 +277,30 @@ it('keeps a report visible when an old notification points to an unavailable exc
  expect(await s.findByText('The ladder is missing.')).toBeTruthy();
  expect(s.queryByText('Could not load return reports.')).toBeNull();
 });
+
+it('shows a local response deadline with time zone until a response is saved', async () => {
+  const response_due_at = '2026-09-26T19:00:00Z';
+  api.getTransaction.mockResolvedValue(borrowerExchange);
+  api.getReturnHelp.mockResolvedValueOnce({...noReports, reports:[{...report, response_due_at}]})
+    .mockResolvedValueOnce({...noReports, reports:[{...report, response_due_at, response:'Back tomorrow'}]});
+  const s = render(<Screen route={{params:{transaction:borrowerExchange}}} navigation={navigation}/>);
+  const local = new Date(response_due_at).toLocaleString(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  await s.findByText(`Reply by ${local}`);
+  fireEvent.press(s.getByLabelText('Refresh reports'));
+  await s.findByText('Back tomorrow');
+  expect(s.queryByText(/^Reply by /)).toBeNull();
+  expect(s.getByText('Update response')).toBeTruthy();
+});
+
+it('explains the missing item path before the due date and leaves the exchange open', async () => {
+  mockUser.id='owner';
+  api.getTransaction.mockResolvedValue({...ownerExchange,status:'return_pending'});
+  api.getReturnHelp.mockResolvedValue(noReports);
+  const s=render(<Screen route={{params:{transaction:ownerExchange,missing:true}}} navigation={navigation}/>);
+  await s.findByText('Still waiting for your item?');
+  expect(s.getByText(/^You can report a missing item after/)).toBeTruthy();
+  expect(s.getByRole('button',{name:'Message Alex'})).toBeTruthy();
+  expect(s.getByRole('button',{name:'Give more time'})).toBeTruthy();
+  expect(api.reportNonReturn).not.toHaveBeenCalled();
+  expect(api.confirmRentalReturn).not.toHaveBeenCalled();
+});

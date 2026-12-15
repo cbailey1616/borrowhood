@@ -105,8 +105,8 @@ it('keeps a quiet chat focused on the existing conversation with no suggested gr
  ];
  api.getCommunityChat.mockResolvedValue({messages:[...messages].reverse(),readSequence:'2',role:'member'});
  const screen=render(<Screen navigation={navigation} route={route}/>);await screen.findByText('Anyone around?');
- expect(screen.UNSAFE_getAllByType(MessageBubble).map(b=>b.props.startsGroup)).toEqual([true,false]);
- expect(screen.getAllByLabelText("View Sam's profile")).toHaveLength(1);
+ expect(screen.UNSAFE_getAllByType(MessageBubble).map(b=>b.props.startsGroup)).toEqual([true,true]);
+ expect(screen.getAllByLabelText("View Sam's profile")).toHaveLength(2);
  expect(screen.queryByLabelText(/Use starter/)).toBeNull();
  expect(screen.queryByText('Anyone up for a walk?')).toBeNull();
  expect(screen.getByLabelText('Message').props.value).toBe('');
@@ -244,4 +244,31 @@ it('names the thread, avoids nested reply actions and sends to the selected post
  await waitFor(() => expect(screen.getByLabelText('Thread reply').props.value).toBe(''));
  fireEvent(screen.getByText(root.content),'longPress');
  expect(screen.queryByLabelText('Reply in thread')).toBeNull();
+});
+
+it('opens the exact neighborhood thread and acknowledges only loaded messages', async () => {
+  const parent = { id: 'older', content: 'Where?', sender: { id: 'sam', name: 'Sam' }, createdAt: '2026-10-02T10:00:00Z' };
+  const child = { ...parent, id: 'child', parentId: 'older', content: 'By the gate', sequence: '72' };
+  api.getCommunityChat.mockResolvedValueOnce({ parent, messages: [child], readMessageIds: ['child'], readSequence: '93' });
+  const screen = render(<Screen navigation={navigation} route={{ params: { communityId: 'hood', threadId: 'older' } }} />);
+  await screen.findByText(child.content);
+  expect(screen.getByText(parent.content)).toBeTruthy();
+  expect(api.getCommunityChat).toHaveBeenCalledWith('hood', { parentId: 'older' });
+  expect(api.markCommunityChatRead).toHaveBeenCalledWith('hood', '93', ['child']);
+  expect(api.markCommunityChatRead).toHaveBeenCalledTimes(1);
+  fireEvent(screen.getByText(child.content), 'longPress');
+  fireEvent.press(screen.getByLabelText('React: Love'));
+  await waitFor(() => expect(api.reactToCommunityMessage).toHaveBeenCalledWith('hood', 'child', '❤️'));
+  fireEvent.press(screen.getByLabelText('Back to neighborhood chat'));
+  await waitFor(() => expect(api.getCommunityChat).toHaveBeenLastCalledWith('hood', {}));
+});
+
+it('lets a missing linked thread go back without sending to the channel', async () => {
+  api.getCommunityChat.mockRejectedValueOnce(Object.assign(new Error('Thread gone'), { status: 404 }));
+  const screen = render(<Screen navigation={navigation} route={{ params: { communityId: 'hood', threadId: 'gone' } }} />);
+  await screen.findByText('Thread gone');
+  expect(screen.getByLabelText('Send reply')).toBeDisabled();
+  expect(api.markCommunityChatRead).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByLabelText('Back to neighborhood chat'));
+  await screen.findByText('No messages yet.');
 });

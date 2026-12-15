@@ -69,12 +69,12 @@ function rowAccessibility(actions) {
   };
 }
 
-export default function MyItemsScreen({ navigation }) {
+export default function MyItemsScreen({ navigation, route }) {
   const { user } = useAuth();
-  return <Inventory key={user?.id} navigation={navigation} user={user} />;
+  return <Inventory key={user?.id} navigation={navigation} user={user} openSaved={route?.params?.openSaved} />;
 }
 
-function Inventory({ navigation, user }) {
+function Inventory({ navigation, user, openSaved }) {
   const tabBarHeight = useContext(BottomTabBarHeightContext) || 0;
   const { width, fontScale } = useWindowDimensions();
   const availableWidth = width;
@@ -82,7 +82,14 @@ function Inventory({ navigation, user }) {
   const gridWidth = availableWidth;
   const cellWidth = (gridWidth - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
   const { showError, showToast } = useError();
-  const [activeTab, setActiveTab] = useState(0);
+  const [activeTab, setActiveTab] = useState(openSaved ? 3 : 0);
+  useEffect(() => {
+    if (openSaved) {
+      setActiveTab(3);
+      navigation.setParams?.({ openSaved: undefined });
+    }
+  }, [openSaved, navigation]);
+  const compactTabs = width < 408 * (fontScale || 1);
   const [listings, setListings] = useState([]);
   const [requests, setRequests] = useState([]);
   const [sentRequests, setSentRequests] = useState([]);
@@ -132,7 +139,8 @@ function Inventory({ navigation, user }) {
     const exchangeData = exchangeRequest.current.promise.then(rows => {
       if (currentFetch === fetchId.current) {
         const tracked = Array.isArray(rows) ? trackedExchanges(rows, user?.id) : null;
-        setExchangeSummary({ userId: user?.id, count: tracked?.length });
+        setExchangeSummary({ userId: user?.id, count: tracked?.length,
+          needsYou: tracked?.filter(row => row.section === 'needs-you').length });
         if (activeTab === 2 && tracked) {
           setSentRequests(tracked.filter(({ transaction }) => isBorrower(transaction, user?.id)));
         }
@@ -532,7 +540,9 @@ function Inventory({ navigation, user }) {
             testID="MyItems.segment"
             variant="underline"
             fitContent
-            segments={['Items', 'Wanted posts', 'Requests sent', { label: 'Saved', icon: 'heart', color: COLORS.savedOutline, fillColor: COLORS.saved }]}
+            segments={compactTabs
+              ? ['Items', { label: 'Wanted', accessibilityLabel: 'Wanted posts' }, { label: 'Sent', accessibilityLabel: 'Requests sent' }, 'Saved']
+              : ['Items', 'Wanted posts', 'Requests sent', { label: 'Saved', icon: 'heart', color: COLORS.savedOutline, fillColor: COLORS.saved }]}
             selectedIndex={activeTab}
             onIndexChange={setActiveTab}
           />
@@ -560,6 +570,7 @@ function Inventory({ navigation, user }) {
         onRefresh={onRefresh}
         ListEmptyComponent={emptyContent}
         ListHeaderComponent={<ExchangeOverviewLink flat testID="MyItems.exchanges"
+          needsYou={exchangeSummary?.userId === user?.id ? exchangeSummary?.needsYou : undefined}
           count={exchangeSummary?.userId === user?.id ? exchangeSummary?.count : undefined} onPress={() => navigation.navigate('Exchanges')} />}
       />
       </>}

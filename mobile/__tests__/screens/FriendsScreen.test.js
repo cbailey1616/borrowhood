@@ -150,3 +150,37 @@ describe('FriendsScreen', () => {
     expect(screen.queryByText('Alice Jones')).toBeNull();
   });
 });
+
+it('distinguishes incoming and outgoing requests in search and accepts only the selected incoming request', async () => {
+  api.searchUsers.mockResolvedValue([
+    { id: 'a', firstName: 'Alex', friendship: { status: 'pending' } },
+    { id: 'b', firstName: 'Ally', friendship: { status: 'received', requestId: 'incoming' } },
+    { id: 'c', firstName: 'Albert', friendship: { status: 'none' } },
+  ]);
+  const Screen = require('../../src/screens/FriendsScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'search' } }} />);
+  fireEvent.changeText(screen.getByLabelText('Search people by name'), 'Al');
+  await screen.findByText('Request sent');
+  expect(screen.getByText('Add friend')).toBeTruthy();
+  await act(async () => fireEvent.press(screen.getByLabelText('Accept request from Ally')));
+  expect(api.acceptFriendRequest).toHaveBeenCalledWith('incoming');
+  expect(api.addFriend).not.toHaveBeenCalled();
+  expect(screen.getAllByText('Friends').length).toBeGreaterThan(1);
+  expect(screen.getByText('Request sent')).toBeTruthy();
+});
+
+it('offers a retry when contact matching fails, without inferring account membership', async () => {
+  Contacts.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+  Contacts.getContactsAsync.mockResolvedValue({ data: [{ name: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
+  api.matchContacts.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([
+    { id: 'a', firstName: 'Ava', matchedPhone: '5551234567', friendship: { status: 'pending' } },
+  ]);
+  const Screen = require('../../src/screens/FriendsScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
+  await screen.findByText('Couldn’t check contacts for matches.');
+  expect(screen.queryByText('Not on Borrowhood yet')).toBeNull();
+  expect(screen.getByLabelText('Invite Ava')).toBeTruthy();
+  fireEvent.press(screen.getByText('Retry'));
+  await screen.findByText('Request sent');
+  expect(screen.queryByLabelText('Invite Ava')).toBeNull();
+});

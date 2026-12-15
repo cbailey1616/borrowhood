@@ -85,13 +85,13 @@ describe('VerifyIdentityScreen', () => {
   it('has skip for now button', () => {
     const Screen = require('../../../src/screens/auth/VerifyIdentityScreen').default;
     const { getByText } = render(<Screen navigation={mockNavigation} route={route} />);
-    expect(getByText('Skip for now')).toBeTruthy();
+    expect(getByText('Later')).toBeTruthy();
   });
 
   it('skip button shows ActionSheet confirmation', () => {
     const Screen = require('../../../src/screens/auth/VerifyIdentityScreen').default;
     const { getByText } = render(<Screen navigation={mockNavigation} route={route} />);
-    fireEvent.press(getByText('Skip for now'));
-    expect(getByText('Skip Verification?')).toBeTruthy();
+    fireEvent.press(getByText('Later'));
+    expect(getByText('Skip verification?')).toBeTruthy();
   });
 });

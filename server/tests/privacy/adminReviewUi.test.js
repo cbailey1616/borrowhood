@@ -56,3 +56,13 @@ it('identifies a borrower’s own damage report and links a suspension to its or
   expect(account).toContain('data-review="disputes/safety/' + id + '"');
   expect(account.match(/data-review=/g)).toHaveLength(1);
 });
+
+it('retains the escaped subject and reference on the confirmation and prints a precise deadline', () => {
+  const report = { ...missing, id, title:'Tools <for two>', reportedName:'Jamie & Co', queueStatus:'waiting',
+    status:'open', responseDueAt:'2026-10-04T12:15:00Z' };
+  const form = confirmation(report, choices(report, false)[0]);
+  expect(form).toContain('Tools &lt;for two&gt;');
+  expect(form).toContain('Jamie &amp; Co');
+  expect(form).toContain('Case 7dbf0157');
+  expect(records('reports', { items:[report], page:1, pageSize:25 })).toMatch(/12:15.*UTC/);
+});

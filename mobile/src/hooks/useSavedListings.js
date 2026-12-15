@@ -1,4 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { randomUUID } from 'expo-crypto';
+import useNavigationTask from './useNavigationTask';
 import api from '../services/api';
 import { haptics } from '../utils/haptics';
 
@@ -51,7 +53,23 @@ async function reload(session) {
   publish(session);
 }
 
-async function change(session, id, save, feedback) {
+// Announce the destination only for an intentional, confirmed save. The
+// account session disappears on sign-out, and Undo never calls this helper.
+export function showSavedLocation(userId, navigation, showToast, isCurrent) {
+  const session = sessions.get(userId);
+  if (!session || session.locationShown || !isCurrent()) return;
+  session.locationShown = true;
+  return showToast('Saved to My items', 'success', null, {
+    label: 'View saved',
+    onPress: () => {
+      if (sessions.get(userId) === session && isCurrent()) {
+        navigation.navigate('Main', { screen: 'MyItems', params: { openSaved: randomUUID() } });
+      }
+    },
+  });
+}
+
+async function change(session, id, save, feedback, onSaved) {
   if (!session?.listeners.size || session.pending.has(id) || session.uncertain.has(id)) return;
   if (session.status !== 'ready') return reload(session);
   if (session.saved.has(id) === save) return;
@@ -84,6 +102,7 @@ async function change(session, id, save, feedback) {
   if (!session.listeners.size) return;
   if (!session.uncertain.has(id)) {
     if (save) {
+      onSaved?.();
       // Hydrate a newly saved listing from the access-filtered list, never
       // from a cached feed preview.
       if (session.listViews && !session.rows.some(row => row.id === id)) session.needsRefresh = true;
@@ -103,6 +122,7 @@ async function change(session, id, save, feedback) {
 }
 
 export default function useSavedListings(navigation, userId, feedback, { includeListings = false } = {}) {
+  const startTask = useNavigationTask(navigation, userId);
   const [snapshot, setSnapshot] = useState(empty);
   const current = useRef(null);
   const refresh = useCallback(() => {
@@ -137,7 +157,11 @@ export default function useSavedListings(navigation, userId, feedback, { include
   return {
     ...(snapshot.userId === userId ? snapshot : empty),
     refresh,
-    toggle: id => current.current?.userId === userId && change(current.current, id, !current.current?.saved.has(id), feedback),
+    toggle: id => {
+      const isCurrent = startTask();
+      return current.current?.userId === userId && change(current.current, id, !current.current.saved.has(id), feedback,
+        () => showSavedLocation(userId, navigation, feedback.showToast, isCurrent));
+    },
     remove: id => current.current?.userId === userId && change(current.current, id, false, feedback),
   };
 }

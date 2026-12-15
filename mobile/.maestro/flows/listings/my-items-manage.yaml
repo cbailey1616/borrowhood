@@ -10,15 +10,18 @@ tags:
 - tapOn: "List an Item"
 - tapOn:
     id: "CreateListing.button.addPhoto"
-- tapOn: "Choose from Library"
+- tapOn: "Gallery"
 - tapOn:
     index: 0
 - tapOn:
     id: "CreateListing.input.title"
 - inputText: "Maestro Test Item"
+- tapOn: "Add a description"
 - tapOn:
     id: "CreateListing.input.description"
 - inputText: "Item created by Maestro E2E test"
+- tapOn: "Edit item details.*"
+- tapOn: "Select a category"
 - tapOn: "Tools & Hardware"
 - tapOn: "Good"
 - tapOn:

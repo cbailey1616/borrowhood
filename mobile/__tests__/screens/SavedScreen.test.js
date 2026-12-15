@@ -53,7 +53,8 @@ describe('SavedScreen', () => {
   it('empty state shows "Browse Items" button', async () => {
     const SavedScreen = require('../../src/screens/SavedScreen').default;
     const { findByText } = render(<SavedScreen navigation={mockNavigation} />);
-    await findByText('Browse Items');
+    fireEvent.press(await findByText('Browse Items'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('Feed', { browseItems: expect.any(String) });
   });
 
   it('tap listing navigates to ListingDetail', async () => {

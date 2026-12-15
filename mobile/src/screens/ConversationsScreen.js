@@ -1,6 +1,7 @@
 import RefreshControl from '../components/HapticRefreshControl';
 import ShimmerImage from '../components/ShimmerImage';
 import LayeredCard from '../components/LayeredCard';
+import { communityMessageContent } from '../utils/communityChatPhoto';
 import { messagePresentation } from '../utils/conversationContext';
 import { useState, useEffect, useCallback } from 'react';
 import {
@@ -77,7 +78,12 @@ export default function ConversationsScreen({ navigation, onRead, selectedId, on
         haptic={null}
         style={[styles.card, selectedId === item.id && { backgroundColor: COLORS.primaryMuted }]}
         accessibilityState={{ selected: selectedId === item.id }}
-        onPress={() => item.kind === 'community' ? navigation.navigate('MyCommunity', { communityId: item.communityId }) : onSelect ? onSelect(item.id) : navigation.navigate('Chat', { conversationId: item.id })}
+        onPress={() => {
+          const thread = item.lastMessageParentId ? { threadId: item.lastMessageParentId } : {};
+          if (item.kind === 'community') navigation.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name, ...thread });
+          else if (onSelect) onSelect(item.id, thread);
+          else navigation.navigate('Chat', { conversationId: item.id, ...thread });
+        }}
       >
         <View style={styles.avatarContainer}>
           <ShimmerImage placeholderIcon={item.kind === 'community' ? 'people' : 'person'}
@@ -105,7 +111,7 @@ export default function ConversationsScreen({ navigation, onRead, selectedId, on
             style={[styles.lastMessage, item.unreadCount > 0 && styles.lastMessageUnread]}
             numberOfLines={1}
           >
-            {messagePresentation(item.lastMessage).text || (item.lastMessage ? 'Shared a post' : 'No messages yet')}
+            {item.lastMessageParentId ? 'Reply · ' : ''}{(item.kind === 'community' ? communityMessageContent(item.lastMessage || '') : messagePresentation(item.lastMessage)).text || (item.lastMessage ? 'Shared a post' : 'No messages yet')}
           </Text>
         </View>
 

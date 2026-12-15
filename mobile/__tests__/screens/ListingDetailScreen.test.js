@@ -422,3 +422,21 @@ it('lets a Town preview show the item while protecting profile and contact actio
   expect(mockNavigation.navigate).toHaveBeenCalledWith('IdentityVerification', { source: 'town_browse' });
   expect(mockNavigation.navigate).not.toHaveBeenCalledWith('UserProfile', expect.anything());
 });
+
+it('offers a retry on an interrupted lookup and keeps sharing off private offers', async () => {
+  api.getListing.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ ...mockListing, visibility: 'private' });
+  const Screen = require('../../src/screens/ListingDetailScreen').default;
+  const view = render(<Screen route={{ params: { id: mockListing.id } }} navigation={mockNavigation} />);
+  fireEvent.press(await view.findByText('Try again'));
+  await view.findByText(mockListing.title);
+  expect(view.queryByLabelText('Share listing')).toBeNull();
+  expect(api.getListing).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes a withdrawn listing from a connection issue', async () => {
+  api.getListing.mockRejectedValueOnce({ status: 404 });
+  const Screen = require('../../src/screens/ListingDetailScreen').default;
+  const view = render(<Screen route={{ params: { id: mockListing.id } }} navigation={mockNavigation} />);
+  await view.findByText('This listing is no longer available.');
+  expect(view.queryByText('Try again')).toBeNull();
+});

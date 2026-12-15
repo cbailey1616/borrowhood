@@ -48,8 +48,8 @@ describe('ProfileScreen', () => {
     mockLogout.mockResolvedValueOnce(true);
     const Screen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
-    fireEvent.press(screen.getByText('Delete Account'));
-    fireEvent.press(screen.getByText('Delete My Account'));
+    fireEvent.press(screen.getByText('Delete account'));
+    fireEvent.press(screen.getByText('Delete my account'));
     await waitFor(() => expect(mockLogout).toHaveBeenCalledWith({ sessionExpired:true }));
     expect(api.deleteAccount).toHaveBeenCalledTimes(1);
     expect(useBiometrics.mock.results.reduce((count, result) => count + result.value.disableBiometrics.mock.calls.length, 0)).toBe(1);
@@ -110,10 +110,10 @@ describe('ProfileScreen', () => {
     expect(queryByTestId('Profile.menu.subscription')).toBeNull();
   });
 
-  it('Edit Profile menu item navigates', () => {
+  it('Edit profile menu item navigates', () => {
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const { getByText } = render(<ProfileScreen navigation={mockNavigation} />);
-    fireEvent.press(getByText('Edit Profile'));
+    fireEvent.press(getByText('Edit profile'));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('EditProfile');
   });
 
@@ -148,7 +148,7 @@ describe('ProfileScreen', () => {
     mockUser.endorsement = { count: 0, percent: null, score: null, completedCount: 2 };
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<ProfileScreen navigation={mockNavigation} />);
-    expect(screen.getByLabelText('New neighbor. 2 completed exchanges')).toBeTruthy();
+    expect(screen.getByLabelText('New neighbor. 2 completed exchanges. 1 more exchange until your first rank')).toBeTruthy();
     expect(mockRefreshUser).toHaveBeenCalledTimes(1);
     const onFocus = mockNavigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
     mockRefreshUser.mockImplementationOnce(async () => {
@@ -161,7 +161,7 @@ describe('ProfileScreen', () => {
     expect(screen.getByText('3 completed exchanges')).toBeTruthy();
     expect(screen.getByText('Archer')).toBeTruthy();
     expect(screen.queryByText(/% positive/)).toBeNull();
-    expect(screen.queryByLabelText('New neighbor. 2 completed exchanges')).toBeNull();
+    expect(screen.queryByLabelText('New neighbor. 2 completed exchanges. 1 more exchange until your first rank')).toBeNull();
     expect(screen.queryByText('New neighbor')).toBeNull();
   });
 
@@ -233,4 +233,12 @@ describe('Profile admin tools', () => {
     await mockShowError.mock.calls[0][0].onPrimaryPress();
     expect(open).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each([[0, '3 more exchanges'], [2, '1 more exchange']])('shows first-rank progress after %i completed exchanges', (completedCount, remaining) => {
+  mockUser.endorsement = { completedCount };
+  const Profile = require('../../src/screens/ProfileScreen').default;
+  const screen = render(<Profile navigation={mockNavigation} />);
+  expect(screen.getByText('New neighbor')).toBeTruthy();
+  expect(screen.getByText(remaining + ' until your first rank')).toBeTruthy();
 });

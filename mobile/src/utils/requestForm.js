@@ -17,3 +17,24 @@ export function requestAudienceProblem(visibility, friends) {
   }
   return null;
 }
+
+// A request stops accepting offers at expiry or the end of its last needed
+// calendar day in the poster's time zone, whichever happens first.
+export function requestDeadlineLabel({ neededUntil, expiresIn, customExpiry }, now = new Date()) {
+  const days = { '1d': 1, '3d': 3, '1w': 7 }[expiresIn];
+  const expiry = expiresIn === 'custom' ? new Date(customExpiry)
+    : days ? new Date(now.getTime() + days * 86400000) : null;
+  const lastDay = neededUntil ? new Date(`${neededUntil}T23:59:59.999`) : null;
+  const day = date => localDate(date) === localDate(now) ? 'today'
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (lastDay && (!expiry || lastDay <= expiry)) {
+    return lastDay < now ? 'Choose a new end date.' : `Accepting offers through ${day(lastDay)}.`;
+  }
+  if (!expiry) return 'Accepting offers until you close this post.';
+  if (expiry <= now) return 'Choose a new expiry date.';
+  if (expiresIn === 'custom' || lastDay) {
+    const time = expiry.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return `Accepting offers until ${time} ${day(expiry)}.`;
+  }
+  return `Accepting offers for ${{ '1d': '1 day', '3d': '3 days', '1w': '1 week' }[expiresIn]}.`;
+}

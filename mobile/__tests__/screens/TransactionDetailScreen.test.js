@@ -168,13 +168,16 @@ describe('TransactionDetailScreen', () => {
     expect(api.getTransaction).toHaveBeenCalledTimes(2);
   });
 
-  it.each([true, false])('confirms a normal return in one tap (owner=%s)', async isLender => {
+  it.each([true, false])('checks condition only when the owner confirms (owner=%s)', async isLender => {
     api.getTransaction.mockResolvedValue({ ...mockTransaction, status: 'picked_up', isLender, isBorrower: !isLender, conditionAtPickup: 'like_new' });
     api.confirmRentalReturn.mockResolvedValue({});
     const Screen = require('../../src/screens/TransactionDetailScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     fireEvent.press(await screen.findByTestId('Transaction.button.confirmReturn'));
-    expect(screen.queryByLabelText('Close confirmation')).toBeNull();
+    if (isLender) {
+      expect(api.confirmRentalReturn).not.toHaveBeenCalled();
+      fireEvent.press(screen.getByText('Yes, back in the same condition'));
+    } else expect(screen.queryByLabelText('Close confirmation')).toBeNull();
     await waitFor(() => expect(api.confirmRentalReturn).toHaveBeenCalledTimes(1));
     expect(api.confirmRentalReturn).toHaveBeenCalledWith('txn-1', 'like_new');
   });
@@ -509,4 +512,40 @@ it('keeps return confirmation and reporting available without opening chat to a 
  const s=render(<Screen navigation={mockNavigation} route={{params:{id:'txn-1'}}}/>);
  await s.findByTestId('Transaction.button.confirmReturn');
  expect(s.getByTestId('Transaction.button.reportReturnIssue')).toBeTruthy();expect(s.queryByTestId('Transaction.button.message')).toBeNull();
+});
+
+it.each([
+  [false, false, false], [true, false, false], [false, true, false], [false, true, true],
+])('keeps reporting separate from ratings (can rate %s, rated %s, damage %s)', async (canRate, submitted, damageSubmitted) => {
+  api.getTransaction.mockResolvedValue({ ...mockTransaction, status:'completed', actualPickupAt:'2026-09-25T12:00:00Z',
+    isBorrower:false, isLender:true, endorsement:{canRate,submitted}, damageSubmitted });
+  const Screen = require('../../src/screens/TransactionDetailScreen').default;
+  const s = render(<Screen navigation={mockNavigation} route={{params:{id:'txn-1'}}} />);
+  fireEvent.press(await s.findByText(damageSubmitted ? 'View damage report' : 'Report damage'));
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('ExchangeIssue', {transactionId:'txn-1',reason:'damage'});
+});
+
+it.each([
+  ['Transaction.checkDamage', 'damage'], ['Transaction.checkMissing', 'non_return'],
+])('lets the owner inspect %s without confirming a return or filing a report', async (button, reason) => {
+  api.getTransaction.mockResolvedValue({ ...mockTransaction, status:'return_pending', actualPickupAt:'2025-09-25T12:00:00Z',
+    isBorrower:false, isLender:true, conditionAtPickup:'fair', endDate:'2025-09-26' });
+  const Screen = require('../../src/screens/TransactionDetailScreen').default;
+  const s = render(<Screen navigation={mockNavigation} route={{params:{id:'txn-1'}}} />);
+  fireEvent.press(await s.findByTestId('Transaction.button.confirmReturn'));
+  fireEvent.press(s.getByTestId(button));
+  await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith('ExchangeIssue', {transactionId:'txn-1',reason}));
+  expect(api.confirmRentalReturn).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('takes the borrower to the existing return report (responded=%s)', async responded => {
+  const transaction = { ...mockTransaction, status:'return_pending', actualPickupAt:'2026-09-25T12:00:00Z',
+    returnReport:{status:'open',responseDueAt:'2099-10-04T17:00:00Z',responded} };
+  api.getTransaction.mockResolvedValue(transaction);
+  const Screen = require('../../src/screens/TransactionDetailScreen').default;
+  const s = render(<Screen navigation={mockNavigation} route={{params:{id:'txn-1'}}} />);
+  fireEvent.press(await s.findByText(responded ? 'View return report' : 'View report and respond'));
+  expect(!!s.queryByText(/^Reply by /)).toBe(!responded);
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('ReturnHelp', {transaction});
+  expect(api.confirmRentalReturn).not.toHaveBeenCalled();
 });

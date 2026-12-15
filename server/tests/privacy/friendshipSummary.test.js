@@ -19,7 +19,7 @@ it('distinguishes a sent request, an incoming request and an accepted friendship
   expect(await friendshipSummary(viewer, profile)).toEqual({ status: 'none' });
   await insert(viewer, profile, 'pending');
   expect(await friendshipSummary(viewer, profile)).toEqual({ status: 'pending' });
-  expect(await friendshipSummary(profile, viewer)).toEqual({ status: 'received' });
+  expect(await friendshipSummary(profile, viewer)).toEqual({ status: 'received', requestId: expect.any(String) });
   await state.db.exec("UPDATE friendships SET status = 'accepted'");
   await insert(profile, viewer, 'accepted');
   expect(await friendshipSummary(viewer, profile)).toEqual({ status: 'accepted' });

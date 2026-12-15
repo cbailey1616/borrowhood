@@ -231,3 +231,69 @@ it('only counts replies visible in the selected neighborhood, including deleted 
   expect(JSON.stringify(thread.body)).not.toMatch(/Private detail|Hidden reply/);
   expect((await request(app).get(url).set('x-user',a)).body.messages[0].replyCount).toBe(3);
 });
+
+it('links Inbox previews to a reply and leaves other threads and later arrivals unread', async () => {
+  const first = (await send(a, 'first')).body.id;
+  const second = (await send(a, 'second')).body.id;
+  const one = (await send(a, 'one', { parentId: first })).body.id;
+  const two = (await send(a, 'two', { parentId: second })).body.id;
+  const summary = async () => (await communityConversations(b))[0];
+  const page = async (parentId) => (await request(app).get(url).query({ parentId }).set('x-user', b)).body;
+  const read = (sequence, messageIds) => request(app).post(`${url}/read`).set('x-user', b).send({ sequence, messageIds });
+  expect(await summary()).toMatchObject({ lastMessage: 'two', lastMessageParentId: second, unreadCount: 4 });
+  const opened = await page(second);
+  expect(opened.readMessageIds.sort()).toEqual([second, two].sort());
+  expect((await read(opened.readSequence, [])).status).toBe(200);
+  expect((await read(opened.readSequence, ['bad'])).status).toBe(400);
+  expect((await summary()).unreadCount).toBe(4);
+  const later = (await send(a, 'later')).body.id;
+  expect((await read(opened.readSequence, [...opened.readMessageIds, later])).status).toBe(200);
+  expect((await summary()).unreadCount).toBe(3);
+  const roots = await page();
+  expect(roots.messages.find(m => m.id === first).unreadReplyCount).toBe(1);
+  expect(roots.messages.find(m => m.id === second).unreadReplyCount).toBe(0);
+  expect((await read(roots.readSequence, roots.readMessageIds)).status).toBe(200);
+  expect((await summary()).unreadCount).toBe(1);
+  const replies = await page(first);
+  expect(replies.readMessageIds).toEqual([one]);
+  await read(replies.readSequence, replies.readMessageIds);
+  expect((await summary()).unreadCount).toBe(0);
+  expect((await state.db.query('SELECT * FROM community_chat_seen')).rows).toHaveLength(0);
+});
+
+it('hides replies to a blocked root in both Inbox and unread counts', async () => {
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2)', [group, outsider]);
+  const root = (await send(a, 'root')).body.id;
+  await send(outsider, 'reply', { parentId: root });
+  await state.db.query('INSERT INTO user_blocks VALUES($1,$2)', [b, a]);
+  expect((await communityConversations(b))[0]).toMatchObject({ lastMessage: null, lastMessageParentId: null, unreadCount: 0 });
+});
+
+it('compacts across hidden roots and blocked senders without creating a stale badge after unblock', async () => {
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2)', [group, outsider]);
+  const hidden = (await send(a, 'blocked')).body.id;
+  await send(outsider, 'hidden reply', { parentId: hidden });
+  await state.db.query('INSERT INTO user_blocks VALUES($1,$2)', [b, a]);
+  const visible = (await send(outsider, 'visible')).body.id;
+  const { readSequence, readMessageIds } = (await request(app).get(url).set('x-user', b)).body;
+  expect(readMessageIds).toEqual([visible]);
+  await request(app).post(`${url}/read`).set('x-user', b).send({ sequence: readSequence, messageIds: readMessageIds }).expect(200);
+  expect((await state.db.query('SELECT * FROM community_chat_seen')).rows).toHaveLength(0);
+  await state.db.query('DELETE FROM user_blocks WHERE user_id=$1', [b]);
+  expect((await communityConversations(b))[0].unreadCount).toBe(0);
+  await send(a, 'new');
+  expect((await communityConversations(b))[0].unreadCount).toBe(1);
+});
+
+it('does not repeatedly acknowledge an older parent outside the newest reply page', async () => {
+  const parentId = (await send(a, 'Old parent')).body.id;
+  await state.db.query(`INSERT INTO community_chat_messages(community_id,sender_id,content,client_request_id,parent_id)
+    SELECT $1,$2,'Reply',gen_random_uuid(),$3 FROM generate_series(1,55)`,[group,a,parentId]);
+  const fetchPage = async () => (await request(app).get(url).query({ parentId }).set('x-user', b)).body;
+  const page = await fetchPage();
+  expect(page.readMessageIds).toHaveLength(51);
+  expect(page.readMessageIds).toContain(parentId);
+  await request(app).post(`${url}/read`).set('x-user', b).send({ sequence: page.readSequence, messageIds: page.readMessageIds }).expect(200);
+  expect((await fetchPage()).readMessageIds).toEqual([]);
+  expect((await communityConversations(b))[0].unreadCount).toBe(5);
+});

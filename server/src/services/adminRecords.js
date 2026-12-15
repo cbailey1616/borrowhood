@@ -92,7 +92,9 @@ const sections = {
       ready: "r.queue_status = 'ready'",
       waiting: "r.queue_status = 'waiting'", appeal: "r.queue_status = 'appeal'", reviewed: "r.queue_status = 'reviewed'",
     },
-    priority: `CASE "queueStatus" WHEN 'appeal' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,`,
+    priority: `CASE "queueStatus" WHEN 'appeal' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
+      CASE WHEN "queueStatus"='waiting' THEN "responseDueAt"
+        WHEN "queueStatus" IN ('appeal','ready') THEN "createdAt" END ASC NULLS LAST,`,
   },
   ideas: {
     from: 'borrow_projects p', alias: 'p', search: 'template',

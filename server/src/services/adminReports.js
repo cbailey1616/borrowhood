@@ -47,8 +47,10 @@ export async function listAdminReports(issue = 'all', state = 'pending', page = 
       COUNT(*) FILTER (WHERE queue_status='appeal')::int AS appeals,
       COUNT(*) FILTER (WHERE queue_status='reviewed')::int AS reviewed FROM scoped`, [issue]),
     query(`${reportQueue} SELECT * FROM scoped
-      WHERE ($2::text='all' OR ($2='pending' AND queue_status<>'reviewed') OR ($2='reviewed' AND queue_status='reviewed'))
+      WHERE ($2::text='all' OR ($2='pending' AND queue_status<>'reviewed') OR $2=queue_status)
       ORDER BY CASE queue_status WHEN 'appeal' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
+        CASE WHEN queue_status='waiting' THEN response_due_at
+          WHEN queue_status IN ('appeal','ready') THEN created_at END ASC NULLS LAST,
         created_at DESC, id DESC, source LIMIT 26 OFFSET $3`, [issue, state, (page - 1) * 25]),
   ]);
   const reports = result.rows.slice(0, 25).map(row => ({

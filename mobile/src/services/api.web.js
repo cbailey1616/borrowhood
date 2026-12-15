@@ -39,7 +39,32 @@ const api = {
   getProjectIdeas: async () => projectIdeas(),
   getProjects: async () => projects,
   getProject: async id => projects.find(p=>p.id===id),
-  createProject: async ({templateId='custom',name,items}) => { const existing=projects.find(p=>p.templateId===templateId&&(templateId!=='custom'||p.name.toLowerCase()===name.toLowerCase()));if(existing)return existing;const template=projectIdeas().find(p=>p.id===templateId)||{name,items:[]};const p={...template,templateId,id:`project-${Date.now()}`,items:(items||template.items).map((i,n)=>({...template.items.find(t=>t.label===i.label),...i,id:`item-${Date.now()}-${n}`,icon:i.icon||'basket',matches:template.items.find(t=>t.label===i.label)?.matches||[],owned:!!i.owned}))};projects=[p,...projects];return p; },
+  createProject: async ({ templateId = 'custom', name, items }) => {
+    const existing = projects.find(p => p.templateId === templateId &&
+      (templateId !== 'custom' || p.name.toLowerCase() === name.trim().toLowerCase()));
+    if (existing) {
+      if (templateId === 'custom') {
+        const draft = items || [];
+        const same = existing.items.length === draft.length && existing.items.every((item, index) =>
+          item.label === draft[index].label.trim() && item.owned === !!draft[index].owned);
+        if (!same) throw Object.assign(new Error('You have another plan with this name.'), {
+          status: 409, code: 'PLAN_NAME_TAKEN', projectId: existing.id,
+        });
+      }
+      return existing;
+    }
+    const template = projectIdeas().find(p => p.id === templateId) || { name: name.trim(), items: [] };
+    const project = {
+      ...template, templateId, id: `project-${Date.now()}`,
+      items: (items || template.items).map((item, index) => {
+        const known = template.items.find(t => t.label === item.label);
+        return { ...known, ...item, label: item.label.trim(), id: `item-${Date.now()}-${index}`,
+          icon: item.icon || 'basket', matches: known?.matches || [], owned: !!item.owned };
+      }),
+    };
+    projects = [project, ...projects];
+    return project;
+  },
   updateProjectItem: async (id,itemId,data) => {const p=projects.find(p=>p.id===id);p.items=p.items.map(i=>i.id===itemId?{...i,...data}:i);},
   resetProjectItem: async (id,itemId) => {const p=projects.find(p=>p.id===id);p.items=p.items.map(i=>i.id===itemId?{...i,transactionId:null,transactionStatus:null}:i);},
   linkProjectExchange: async (id,itemId,transactionId) => {const exchange=previewExchanges.find(t=>t.id===transactionId);const p=projects.find(p=>p.id===id);p.items=p.items.map(i=>i.id===itemId?{...i,transactionId,transactionStatus:exchange.status,endDate:exchange.endDate}:i);},
@@ -115,6 +140,7 @@ const api = {
   },
   deleteCommunityMessage: async (_, id) => { groupChat = groupChat.map(row => row.id === id ? { ...row, deleted: true, content: '' } : row); },
   markCommunityChatRead: noop,
+  getBlockedUsers: async () => ({ people: [], next: null }),
   setCommunityChatMuted: async (_, muted) => { groupMuted = muted; return { muted }; },
   reactToCommunityMessage: async (_, id, emoji) => { groupChat = setDemoReaction(groupChat, id, emoji); },
   removeCommunityReaction: async (_, id) => { groupChat = setDemoReaction(groupChat, id); },

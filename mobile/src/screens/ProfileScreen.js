@@ -89,8 +89,8 @@ export default function ProfileScreen({ navigation, route }) {
     if (status !== 'granted') {
       showError({
         type: 'generic',
-        title: 'Camera Access Needed',
-        message: 'BorrowHood needs camera access to take a profile photo. You can enable it in your device Settings.',
+        title: 'Camera access needed',
+        message: 'Borrowhood needs camera access to take a profile photo. You can enable it in your device Settings.',
       });
       return;
     }
@@ -200,7 +200,7 @@ export default function ProfileScreen({ navigation, route }) {
               )}
             </View>
           </HapticPressable>
-          <MemberSummary user={user || {}} profileHeader centered openRating={route?.params?.openRating === true}
+          <MemberSummary user={user || {}} profileHeader centered showRankProgress openRating={route?.params?.openRating === true}
             onRatingClose={() => { if (route?.params?.openRating) navigation.setParams({ openRating: false }); }}>
             <Text style={styles.name} testID="Profile.header.name" accessibilityRole="header">
               {user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
@@ -216,14 +216,14 @@ export default function ProfileScreen({ navigation, route }) {
             haptic={null}
             testID="Profile.verifyBanner"
             accessibilityLabel="Verify your identity"
-            accessibilityHint="Use Stripe Identity to borrow across Town"
+            accessibilityHint="Use Stripe Identity to borrow across town"
           >
             <View style={styles.verifyBannerIcon}>
               <Ionicons name="shield-outline" size={22} color={COLORS.primary} />
             </View>
             <View style={styles.verifyBannerText}>
               <Text style={styles.verifyBannerTitle}>Verify your identity</Text>
-              <Text style={styles.verifyBannerSubtitle}>Use Stripe Identity to borrow across Town.</Text>
+              <Text style={styles.verifyBannerSubtitle}>Use Stripe Identity to borrow across town.</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
           </HapticPressable>
@@ -235,13 +235,13 @@ export default function ProfileScreen({ navigation, route }) {
         <GroupedListSection header="Account">
           <GroupedListItem
             icon="person-outline"
-            title="Edit Profile"
+            title="Edit profile"
             subtitle={user?.email}
             onPress={() => navigation.navigate('EditProfile')}
           />
           <GroupedListItem
             icon="home-outline"
-            title="My Neighborhood"
+            title="My neighborhood"
             onPress={() => navigation.navigate('MyCommunity')}
           />
           <GroupedListItem
@@ -279,7 +279,7 @@ export default function ProfileScreen({ navigation, route }) {
           <GroupedListSection header="Community">
             <GroupedListItem
               icon="gift-outline"
-              title="Invite Friends"
+              title="Invite friends"
               onPress={() => navigation.navigate('Referral')}
             />
           </GroupedListSection>
@@ -300,7 +300,7 @@ export default function ProfileScreen({ navigation, route }) {
           )}
           <GroupedListItem
             icon="lock-closed-outline"
-            title="Change Password"
+            title="Change password"
             onPress={() => navigation.navigate('ChangePassword', { email: user?.email, changeMode: true })}
           />
           <GroupedListItem
@@ -315,16 +315,17 @@ export default function ProfileScreen({ navigation, route }) {
           />
           <GroupedListItem
             icon="help-circle-outline"
-            title="Help & Support"
-            onPress={() => Linking.openURL('mailto:chris@borrowhood.net')}
+            title="Help & support"
+            onPress={() => Linking.openURL('mailto:chris@borrowhood.net')
+              .catch(() => showError({ message: 'Email chris@borrowhood.net for help.' }))}
           />
         </GroupedListSection>
 
-        {/* Sign Out Section */}
+        {/* Sign out section */}
         <GroupedListSection>
           <GroupedListItem
             icon="log-out-outline"
-            title="Sign Out"
+            title="Sign out"
             onPress={handleLogout}
             destructive
             testID="Profile.menu.signOut"
@@ -333,7 +334,7 @@ export default function ProfileScreen({ navigation, route }) {
           />
           <GroupedListItem
             icon="trash-outline"
-            title="Delete Account"
+            title="Delete account"
             onPress={() => setShowDeleteSheet(true)}
             destructive
             accessibilityLabel="Delete account"
@@ -350,11 +351,11 @@ export default function ProfileScreen({ navigation, route }) {
       <ActionSheet
         isVisible={showPhotoSheet}
         onClose={() => setShowPhotoSheet(false)}
-        title="Change Photo"
+        title="Change photo"
         message="Choose a photo for your profile"
         actions={[
-          { label: 'Take Photo', onPress: handleTakePhoto },
-          { label: 'Choose from Library', onPress: handlePickPhoto },
+          { label: 'Take photo', onPress: handleTakePhoto },
+          { label: 'Choose from library', onPress: handlePickPhoto },
         ]}
       />
 
@@ -388,25 +389,25 @@ export default function ProfileScreen({ navigation, route }) {
         ]}
       />
 
-      {/* Sign Out Sheet */}
+      {/* Sign out sheet */}
       <ActionSheet
         isVisible={showLogoutSheet}
         onClose={() => setShowLogoutSheet(false)}
-        title="Sign Out"
+        title="Sign out"
         message="Are you sure you want to sign out?"
         actions={[
-          { label: "Sign Out", destructive: true, onPress: logout },
+          { label: "Sign out", destructive: true, onPress: logout },
         ]}
       />
 
-      {/* Delete Account Sheet */}
+      {/* Delete account sheet */}
       <ActionSheet
         isVisible={showDeleteSheet}
         onClose={() => setShowDeleteSheet(false)}
-        title="Delete Account"
+        title="Delete account"
         message="This permanently deletes your account and posts and removes your profile from view. Records needed to resolve active exchanges or disputes are kept. This cannot be undone."
         actions={[
-          { label: isDeleting ? 'Deleting...' : 'Delete My Account', destructive: true, onPress: handleDeleteAccount },
+          { label: isDeleting ? 'Deleting...' : 'Delete my account', destructive: true, onPress: handleDeleteAccount },
         ]}
       />
     </View>

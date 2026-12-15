@@ -6,6 +6,7 @@ import NotificationIcon from '../components/NotificationIcon';
 import { listingIcon } from '../utils/listingPresentation';
 import ShimmerImage from '../components/ShimmerImage';
 import { trackedExchanges } from '../utils/exchangeTracking';
+import { pendingReplies } from '../utils/pendingReplies';
 import { inboxActivity } from '../utils/inboxActivity';
 import { publicReplyRoute, messagePresentation } from '../utils/conversationContext';
 import { communityMessageContent } from '../utils/communityChatPhoto';
@@ -105,7 +106,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const columns = width >= 700 && fontScale < 1.5 ? 2 : 1;
   const cellWidth = (width - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
   const renderCell = render => info => <View style={columns > 1 ? { width: cellWidth } : undefined}>{render(info)}</View>;
-  const { user } = useAuth();
+  const { user, requestPushPermission } = useAuth();
   const { showToast } = useError();
   const [activeTab, setActiveTab] = useState(route?.params?.tab === 'messages' ? 0 : 1);
   const [loadedNotifications, setNotifications] = useState([]);
@@ -129,7 +130,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const [reading, setReading] = useState(false);
   const [optionsVisible, setOptionsVisible] = useState(false);
   const [exchangeCount, setExchangeCount] = useState(undefined);
-  const [notifsDenied, setNotifsDenied] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState([]);
+  const [needsYou, setNeedsYou] = useState(undefined);
+  const [permission, setPermission] = useState(null);
+  const canAsk = permission === 'undetermined' && !!requestPushPermission;
   const [unseenActivityUnread, setUnseenActivityUnread] = useState(0);
   const requestVersion = useRef(0);
   const foreground = useRef(false);
@@ -150,6 +154,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     setActiveTab(route?.params?.tab === 'messages' ? 0 : 1);
     knownTransactions.current = [];
     setExchangeCount(undefined);
+    setNeedsYou(undefined);
     activityRecords.current = [];
     pageCount.current = 1;
     unreadFilter.current = false;
@@ -158,6 +163,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     setPendingReads(new Map());
     setNotifications([]);
     setConversations([]);
+    setUnconfirmed([]);
     setUnseenActivityUnread(0);
     setUnreadOnly(false);
     setReading(false);
@@ -178,10 +184,18 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const checkNotifPermission = useCallback(async () => {
     if (Platform.OS === 'web') return;
     try {
-      const { status } = await Notifications.getPermissionsAsync();
-      setNotifsDenied(status !== 'granted');
+      const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+      setPermission(status === 'undetermined' && canAskAgain === false ? 'denied' : status);
     } catch (_) {}
   }, []);
+
+  const enableNotifications = async () => {
+    try {
+      if (canAsk) await requestPushPermission('settings');
+      else if (permission === 'denied') await Linking.openSettings();
+      await checkNotifPermission();
+    } catch { showToast('Couldn’t open notification preferences. Please try again.', 'error'); }
+  };
 
   const fetchData = useCallback(async ({ more = false, poll = false } = {}) => {
     if (!foreground.current || accountId.current !== user?.id) return;
@@ -206,9 +220,12 @@ export default function InboxScreen({ navigation, route, onRead }) {
 
     if (exchangeResult.status === 'fulfilled') {
       knownTransactions.current = exchangeResult.value?.transactions || exchangeResult.value || [];
-      setExchangeCount(trackedExchanges(knownTransactions.current, user?.id).length);
+      const exchanges = trackedExchanges(knownTransactions.current, user?.id);
+      setExchangeCount(exchanges.length);
+      setNeedsYou(exchanges.filter(row => row.section === 'needs-you').length);
     } else {
       setExchangeCount(undefined);
+      setNeedsYou(undefined);
     }
     if (activityResult.status === 'fulfilled') {
       const responses = activityResult.value;
@@ -260,6 +277,9 @@ export default function InboxScreen({ navigation, route, onRead }) {
           if (!foreground.current) return;
           fetchData();
           checkNotifPermission();
+          pendingReplies(user?.id).then(rows => {
+            if (foreground.current && accountId.current === user?.id) setUnconfirmed(rows);
+          }).catch(() => {});
           if (initial) onRead?.();
         };
         if (initial) task = runWhenIdle(refresh);
@@ -272,7 +292,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
         else if (foreground.current) pause();
       });
       return () => { pause(); appState.remove(); };
-    }, [fetchData, checkNotifPermission, onRead])
+    }, [fetchData, checkNotifPermission, onRead, user?.id])
   );
 
   const onRefresh = () => {
@@ -446,14 +466,15 @@ export default function InboxScreen({ navigation, route, onRead }) {
     const unread = item.unreadCount > 0;
     const verified = !community && item.otherUser?.isVerified === true;
     const preview = conversationPreview(item);
+    const thread = item.lastMessageParentId ? { threadId: item.lastMessageParentId } : {};
     const time = conversationTime(item.lastMessageAt);
     return (
       <InboxRow
         onRead={unread && !reading && !pendingReads.has(`message:${item.id}`) ? () => markRowRead(item, { message: true }) : undefined}
-        accessibilityLabel={[unread && 'Unread', name, verified && 'Verified identity', preview, time].filter(Boolean).join('. ')}
+        accessibilityLabel={[unread && 'Unread', name, verified && 'Verified identity', thread.threadId && 'Reply', preview, time].filter(Boolean).join('. ')}
         onPress={() => community
-          ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name })
-          : nav.navigate('Chat', { conversationId: item.id })}
+          ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name, ...thread })
+          : nav.navigate('Chat', { conversationId: item.id, ...thread })}
       >
         <ShimmerImage placeholderIcon="person" source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }}
           style={styles.avatar}
@@ -471,7 +492,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
             {unread && <View style={styles.unreadDot} />}
           </View>
           <Text style={[styles.lastMessage, unread && styles.lastMessageUnread]} numberOfLines={fontScale > 1.2 ? 2 : 1}>
-            {preview}
+            {thread.threadId ? <Text style={styles.replyPrefix}>Reply · </Text> : null}{preview}
           </Text>
         </View>
       </InboxRow>
@@ -541,18 +562,18 @@ export default function InboxScreen({ navigation, route, onRead }) {
           onRefresh={onRefresh}
           ListHeaderComponent={
             <>
-              <ExchangeOverviewLink testID="Inbox.exchanges" count={exchangeCount} onPress={() => navigation.navigate('Exchanges')} />
+              <ExchangeOverviewLink testID="Inbox.exchanges" count={exchangeCount} needsYou={needsYou} onPress={() => navigation.navigate('Exchanges')} />
               {(loadError.activity || loadError.exchanges) && renderRetry(loadError.activity && loadError.exchanges ? 'Couldn’t refresh activity and exchanges.' : loadError.activity ? 'Couldn’t refresh activity.' : 'Couldn’t refresh exchanges.')}
-              {notifsDenied && (
+              {(canAsk || permission === 'denied') && (
                 <HapticPressable pressedBackgroundColor={COLORS.cardHover}
                   style={styles.notifBannerInline}
-                  accessibilityLabel="Notifications are off. Open settings"
-                  onPress={() => Linking.openSettings()}
+                  accessibilityLabel={canAsk ? 'Turn on notifications' : 'Notifications are off. Open settings'}
+                  onPress={enableNotifications}
                   haptic={null}
                 >
-                  <Ionicons name="notifications-off-outline" size={17} color={COLORS.textSecondary} />
-                  <Text style={styles.notifBannerInlineText}>Notifications are off</Text>
-                  <Text style={styles.notifSettings}>Settings</Text>
+                  <Ionicons name={canAsk ? 'notifications-outline' : 'notifications-off-outline'} size={17} color={COLORS.textSecondary} />
+                  <Text style={styles.notifBannerInlineText}>{canAsk ? 'Get alerts for replies and pickups' : 'Notifications are off'}</Text>
+                  <Text style={styles.notifSettings}>{canAsk ? 'Turn on' : 'Settings'}</Text>
                 </HapticPressable>
               )}
             </>
@@ -588,7 +609,20 @@ export default function InboxScreen({ navigation, route, onRead }) {
           contentContainerStyle={[styles.listContent, { paddingBottom: tabBarHeight + SPACING.lg }]}
           refreshing={isRefreshing}
           onRefresh={onRefresh}
-          ListHeaderComponent={loadError.messages ? renderRetry('Couldn’t refresh messages.') : null}
+          ListHeaderComponent={<>
+            {loadError.messages && renderRetry('Couldn’t refresh messages.')}
+            {unconfirmed.map(({ conversationId, threadId, contextId, contextType, scope }) => {
+              const name = conversations.find(row => row.id === conversationId)?.otherUser?.firstName;
+              return <HapticPressable key={scope} style={styles.deliveryRow} accessibilityRole="button"
+                onPress={() => nav.navigate('Chat', { conversationId, threadId, pendingReply: { threadId, contextId, contextType } })}>
+                <View style={styles.content}>
+                  <Text style={styles.name}>{name ? `Reply to ${name}` : 'Thread reply'}</Text>
+                  <Text style={styles.lastMessage}>Delivery unconfirmed</Text>
+                </View>
+                <Text style={styles.markAllBtn}>Check</Text>
+              </HapticPressable>;
+            })}
+          </>}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <HeroIcon icon="chatbubble" size={80} />
@@ -692,6 +726,9 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption1,
     color: COLORS.textMuted,
   },
+  deliveryRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm,
+    backgroundColor: COLORS.background, padding: SPACING.md, marginVertical: SPACING.xs, borderRadius: RADIUS.lg },
+  replyPrefix: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary },
   lastMessage: {
     ...TYPOGRAPHY.bodySmall,
     color: COLORS.textSecondary,

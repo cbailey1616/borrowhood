@@ -1,5 +1,6 @@
+import { friendshipLabel, requestOrAcceptFriend } from '../utils/friendship';
 import MemberSummary from '../components/MemberSummary';
-import VerifiedBadge, { VerificationDetailsRow } from '../components/VerifiedBadge';
+import { VerificationDetailsRow } from '../components/VerifiedBadge';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -27,6 +28,8 @@ export default function UserProfileScreen({ route, navigation }) {
   const { user: currentUser } = useAuth();
   const { showError } = useError();
   const [user, setUser] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [friendship, setFriendship] = useState('none');
   const [isAddingFriend, setIsAddingFriend] = useState(false);
@@ -37,7 +40,7 @@ export default function UserProfileScreen({ route, navigation }) {
   const isOwnProfile = String(currentUser?.id) === String(id);
   const isFriend = friendship === 'accepted';
   const requestPending = friendship === 'pending';
-  const friendActionLabel = isFriend ? 'Friends' : requestPending ? 'Request sent' : friendship === 'received' ? 'Accept request' : 'Add friend';
+  const friendActionLabel = friendshipLabel(friendship);
 
   useEffect(() => {
     let mounted = true;
@@ -54,10 +57,15 @@ export default function UserProfileScreen({ route, navigation }) {
         // Retain compatibility while the server update rolls out.
         const status = data.friendship?.status ?? ((await api.getFriends()).some(f => f.id === id) ? 'accepted' : 'none');
         if (!mounted || current !== revision) return;
+        setLoadFailed(false);
         setUser(data);
         if (beforeAction === friendshipRevision.current) setFriendship(status);
       } catch (error) {
-        if (mounted && current === revision && [403, 404].includes(error.status)) setUser(null);
+        if (mounted && current === revision) {
+          const unavailable = [403, 404].includes(error.status);
+          if (unavailable) setUser(null);
+          setLoadFailed(!unavailable);
+        }
         console.error('Failed to fetch user:', error);
       } finally {
         if (mounted && current === revision) setIsLoading(false);
@@ -66,15 +74,15 @@ export default function UserProfileScreen({ route, navigation }) {
     fetchProfile();
     const unsubscribe = navigation.addListener('focus', fetchProfile);
     return () => { mounted = false; unsubscribe(); };
-  }, [id, navigation]);
+  }, [id, navigation, retry]);
 
   const handleAddFriend = async () => {
     if (isAddingFriend || requestPending || isOwnProfile) return;
     friendshipRevision.current += 1;
     setIsAddingFriend(true);
     try {
-      const result = await api.addFriend(id);
-      setFriendship(['accepted', 'already_friends'].includes(result.status) ? 'accepted' : 'pending');
+      const status = await requestOrAcceptFriend({ id, friendship: friendship === 'received' ? user.friendship : undefined });
+      setFriendship(status);
       haptics.selection();
     } catch (error) {
       showError('Could not send friend request', 'Please try again.');
@@ -123,7 +131,10 @@ export default function UserProfileScreen({ route, navigation }) {
   if (!user) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>User not found</Text>
+        <Text accessibilityRole="alert" style={styles.errorText}>{loadFailed ? 'Couldn’t load this profile.' : 'Profile unavailable'}</Text>
+        {loadFailed && <HapticPressable style={styles.retry} onPress={() => setRetry(count => count + 1)}>
+          <Text style={styles.friendButtonText}>Try again</Text>
+        </HapticPressable>}
       </View>
     );
   }
@@ -143,42 +154,43 @@ export default function UserProfileScreen({ route, navigation }) {
           placeholder={initials ? <View style={styles.avatar} accessible={false}>
             <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{initials}</Text>
           </View> : undefined} />
-        <MemberSummary user={user} centered profileHeader
-          profileMeta={meta ? <Text style={styles.meta}>{meta}</Text> : null}>
+        <MemberSummary user={user} centered profileHeader profileMeta={<>
+          {!!meta && <Text style={styles.meta}>{meta}</Text>}
+          {!!user.bio && <Text style={styles.bio}>{user.bio}</Text>}
+          {!isOwnProfile && (
+            <View style={styles.actionButtons}>
+              <HapticPressable scaleDown={0.97} style={[styles.actionButton, styles.messageButton]}
+                onPress={handleMessage} disabled={messagesBlocked}>
+                <Text style={styles.messageButtonText}>{messagesBlocked ? 'Blocked' : 'Message'}</Text>
+              </HapticPressable>
+              <HapticPressable scaleDown={0.97}
+                style={[styles.actionButton, styles.friendButton, requestPending && { opacity: 1 }]}
+                onPress={isFriend ? () => setRemoveFriendSheetVisible(true) : handleAddFriend}
+                accessibilityLabel={friendActionLabel}
+                disabled={messagesBlocked || isAddingFriend || requestPending}
+              >
+                {isAddingFriend ? <ActivityIndicator size="small" color={COLORS.primary} /> : <>
+                  {(isFriend || requestPending) && (
+                    <Ionicons name={isFriend ? 'checkmark' : 'time-outline'} size={18} color={COLORS.primary} />
+                  )}
+                  <Text style={styles.friendButtonText}>{friendActionLabel}</Text>
+                </>}
+              </HapticPressable>
+            </View>
+          )}
+        </>}>
           <Text style={styles.name} accessibilityRole="header">{name}</Text>
-          {user.isVerified === true && <VerifiedBadge size={20} interactive />}
         </MemberSummary>
         {user.isVerified === true && <VerificationDetailsRow />}
-        {!!user.bio && <Text style={styles.bio}>{user.bio}</Text>}
-
-        {!isOwnProfile && <>
-          <View style={styles.actionButtons}>
-            <HapticPressable scaleDown={0.97} style={[styles.actionButton, styles.messageButton]}
-              onPress={handleMessage} disabled={messagesBlocked}>
-              <Text style={styles.messageButtonText}>{messagesBlocked ? 'Blocked' : 'Message'}</Text>
-            </HapticPressable>
-            <HapticPressable scaleDown={0.97}
-              style={[styles.actionButton, styles.friendButton, requestPending && { opacity: 1 }]}
-              onPress={isFriend ? () => setRemoveFriendSheetVisible(true) : handleAddFriend}
-              accessibilityLabel={friendActionLabel}
-              disabled={messagesBlocked || isAddingFriend || requestPending}
-            >
-              {isAddingFriend ? <ActivityIndicator size="small" color={COLORS.primary} /> : <>
-                {(isFriend || requestPending) && (
-                  <Ionicons name={isFriend ? 'checkmark' : 'time-outline'} size={18} color={COLORS.primary} />
-                )}
-                <Text style={styles.friendButtonText}>{friendActionLabel}</Text>
-              </>}
-            </HapticPressable>
-          </View>
-          <UserSafetyActions key={id} userId={id} name={user.firstName} variant="section" onBlockChange={setMessagesBlocked} />
-        </>}
+        {!isOwnProfile && (
+          <UserSafetyActions key={id} userId={id} name={user.firstName} variant="profile" onBlockChange={setMessagesBlocked} />
+        )}
       </ScrollView>
 
       <ActionSheet
         isVisible={removeFriendSheetVisible}
         onClose={() => setRemoveFriendSheetVisible(false)}
-        title="Remove Friend"
+        title="Remove friend"
         message={`Remove ${user.firstName} from your friends?`}
         actions={[
           {
@@ -209,6 +221,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: COLORS.surface,
   },
+  retry: { padding: SPACING.md, minHeight: 44 },
   errorText: {
     ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
@@ -219,10 +232,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginBottom: SPACING.md,
   },
   initials: { ...TYPOGRAPHY.h1, color: COLORS.primary },
-  name: { ...TYPOGRAPHY.title2, flexShrink: 1, textAlign: 'center', color: COLORS.text },
+  name: { ...TYPOGRAPHY.h1, flexShrink: 1, textAlign: 'center', color: COLORS.text },
   meta: { ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary, textAlign: 'center' },
-  bio: { ...TYPOGRAPHY.body, color: COLORS.text, marginTop: SPACING.lg },
-  actionButtons: { flexDirection: 'row', flexWrap: 'wrap', marginVertical: SPACING.xl, gap: SPACING.md },
+  bio: { alignSelf: 'stretch', ...TYPOGRAPHY.body, color: COLORS.text, marginTop: SPACING.lg },
+  actionButtons: { alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', marginTop: SPACING.lg, gap: SPACING.md },
   actionButton: {
     flexGrow: 1, flexBasis: 128, minHeight: 52, padding: SPACING.sm, borderRadius: RADIUS.md,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.xs,

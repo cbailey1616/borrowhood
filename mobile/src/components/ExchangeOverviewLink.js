@@ -5,7 +5,7 @@ import { Ionicons } from './Icon';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, testID, flat = false }) {
-  const title = flat ? 'All exchanges' : 'Your exchanges';
+  const title = 'Your exchanges';
   const summary = typeof count === 'number' ? needsYou ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you` : `${count} active` : null;
   return <HapticPressable testID={testID} onPress={onPress} style={[styles.shortcut, flat && styles.flat]}
     pressedBackgroundColor={COLORS.cardHover}

@@ -9,6 +9,7 @@ import MessageComposer from '../components/MessageComposer';
 import ComposerKeyboardView from '../components/ComposerKeyboardView';
 import ActionButton from '../components/ActionButton';
 import { privateMessagePrefix, messagePresentation } from '../utils/conversationContext';
+import { updatePendingReply } from '../utils/pendingReplies';
 import { mergeMessages } from '../utils/chatMessages';
 import ConversationHeader from '../components/ConversationHeader';
 import MessageBubble, { ChatDateDivider } from '../components/MessageBubble';
@@ -37,6 +38,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '../components/Icon';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
+import MessageActionSheet from '../components/MessageActionSheet';
 import ShimmerImage from '../components/ShimmerImage';
 import { ThemedAlert as Alert } from '../components/ThemedAlert';
 import MessageReactionMenu from '../components/MessageReactionMenu';
@@ -61,7 +63,9 @@ export default function ChatScreen(props) {
     {wide && <View style={{ width: Math.min(300, width * 0.32), borderRightWidth: 1, borderRightColor: COLORS.separator }}>
       <Text accessibilityRole="header" style={{ ...TYPOGRAPHY.title2, color: COLORS.primary, padding: SPACING.lg }}>Messages</Text>
       <ConversationsScreen navigation={props.navigation} selectedId={props.route.params?.conversationId}
-        onSelect={id => { if (id !== props.route.params?.conversationId) props.navigation.replace('Chat', { conversationId: id }); }} />
+        onSelect={(id, thread) => {
+          if (id !== conversationId || thread?.threadId) props.navigation.replace('Chat', { conversationId: id, ...thread });
+        }} />
     </View>}
     <ChatConversation key={`${user?.id}:${recipientId || conversationId || ''}`} {...props} />
   </View>;
@@ -119,7 +123,13 @@ function ChatConversation({ route, navigation }) {
   // removing it consumes only this reference, never the whole conversation.
   useEffect(() => { setUsedContextKey(null); }, [threadContext, listingId, passedListing]);
   const draftTarget = recipientId || conversation?.otherUser?.id;
-  const draftScope = user?.id && draftTarget ? `${user.id}.chat.${draftTarget}${contextId ? `.${threadContext?.type || 'listing'}.${contextId}` : ''}${activeThreadId ? `.thread.${activeThreadId}` : ''}` : null;
+  const recovery = activeThreadId && route.params?.pendingReply?.threadId === activeThreadId ? route.params.pendingReply : null;
+  const draftContextId = recovery?.contextId || contextId;
+  const draftContextType = recovery?.contextType || threadContext?.type || 'listing';
+  const draftScope = user?.id && draftTarget ? `${user.id}.chat.${draftTarget}${draftContextId ? `.${draftContextType}.${draftContextId}` : ''}${activeThreadId ? `.thread.${activeThreadId}` : ''}` : null;
+  const trackReply = keep => updatePendingReply(user?.id, {
+    scope: draftScope, conversationId, threadId: activeThreadId, contextId: draftContextId, contextType: draftContextType,
+  }, keep);
   // Show the correct unsent text immediately on Back, even when SecureStore is
   // still reading. Sending always waits for the scoped recovery record.
   const draftPreviews = useRef(new Map());
@@ -132,9 +142,17 @@ function ChatConversation({ route, navigation }) {
   const newMessage = composer.text;
   const setNewMessage = text => setComposer(current => ({ ...current, text }));
   const [safeRetries, setSafeRetries] = useState(false);
+  const [canCheckDelivery, setCanCheckDelivery] = useState(false);
+  const [receipt, setReceipt] = useState(null);
+  const [receiptVersion, setReceiptVersion] = useState(0);
   useEffect(() => {
     let active = true;
-    api.getMessageCapabilities().then(data => { if (active) { setSafeRetries(data.idempotentMessages === true); setSafeThreads(data.threadedMessages === true); } }).catch(() => { if (active) setSafeThreads(false); });
+    api.getMessageCapabilities().then(data => {
+      if (!active) return;
+      setSafeRetries(data.idempotentMessages === true);
+      setCanCheckDelivery(data.deliveryLookup === true);
+      setSafeThreads(data.threadedMessages === true);
+    }).catch(() => { if (active) setSafeThreads(false); });
     return () => { active = false; };
   }, []);
   const [isLoading, setIsLoading] = useState(true);
@@ -279,7 +297,7 @@ function ChatConversation({ route, navigation }) {
   };
 
   const switchThread = (id, root = null, compose = false) => {
-    if (draftReady && !composer.pending) {
+    if (draftReady) {
       if (composer.text) draftPreviews.current.set(draftScope, composer.text);
       else draftPreviews.current.delete(draftScope);
     }
@@ -302,12 +320,28 @@ function ChatConversation({ route, navigation }) {
     restoreOffset.current = id ? null : conversationOffset.current;
     nearBottom.current = restoreOffset.current == null;
   };
+  const pendingThread = useRef(null);
   const openThread = (message, compose = false) => {
-    if (!safeThreads || activeThreadId || sending.current || preparingPhoto.current || composer.pending || isUploading || !draftReady) return;
+    if (!safeThreads || activeThreadId || sending.current || preparingPhoto.current || isUploading) return;
+    // A slow read of the main draft must not swallow a tap on a reply. Its
+    // storage is separate from the thread. Wait only if someone already typed.
+    if (!draftReady && composer.text) {
+      pendingThread.current = { message, compose, scope: draftScope };
+      return;
+    }
     switchThread(message.id, message, compose);
   };
+  useEffect(() => {
+    const pending = pendingThread.current;
+    if (!pending) return;
+    if (pending.scope !== draftScope || activeThreadId || !isFocused) pendingThread.current = null;
+    else if (draftReady) {
+      pendingThread.current = null;
+      openThread(pending.message, pending.compose);
+    }
+  }, [draftScope, activeThreadId, isFocused, draftReady]);
   const closeThread = () => {
-    if (sending.current || (safeThreads && composer.pending) || isUploading) return false;
+    if (sending.current || isUploading) return false;
     switchThread(null);
     return true;
   };
@@ -335,6 +369,7 @@ function ChatConversation({ route, navigation }) {
     if (sending.current || !draftReady || messagesBlocked) return;
     sending.current = true;
     setChatError('');
+    setReceipt(null);
     setIsSending(true);
     let acknowledged = false;
     try {
@@ -343,6 +378,7 @@ function ChatConversation({ route, navigation }) {
       if (!(await draft.retry())) throw new Error('draft-storage');
       const result = await api.sendMessage(pending.payload);
       acknowledged = true;
+      trackReply(false);
       if (navigation.isFocused?.() !== false) requestPushPermission?.('new_message');
       if (pending.contextKey) setUsedContextKey(pending.contextKey);
       let remainingText;
@@ -379,6 +415,7 @@ function ChatConversation({ route, navigation }) {
       else await draft.clear();
     } catch (error) {
       if (acknowledged) return;
+      if (error.message !== 'draft-storage') trackReply(true);
       if (error.message === 'draft-storage') {
         // The request never left the device. Leave the editable draft ready to send.
         setComposer(current => ({ ...current, pending: null }));
@@ -425,13 +462,50 @@ function ChatConversation({ route, navigation }) {
   useEffect(() => {
     const notifiedThread = route.params?.threadId;
     if (!notifiedThread || notifiedThread === activeThreadId) return;
-    if (sending.current || composer.pending || isUploading) { setChatError('Finish your current send before opening the reply.'); return; }
+    if (sending.current || isUploading) { setChatError('Finish your current send before opening the reply.'); return; }
     switchThread(notifiedThread);
   }, [route.params?.threadId]);
+
+  // A lost response is ambiguous. Resolve only this sender's request ID,
+  // ignoring checks that finish after the user switches threads or accounts.
+  const attempt = !isSending && draftReady && composer.pending;
+  const requestId = attempt?.payload?.clientRequestId;
+  const checkDelivery = !!requestId && canCheckDelivery && safeRetries;
+  const delivery = receipt?.id === requestId ? receipt?.status : null;
+  useEffect(() => {
+    if (!isFocused || !checkDelivery) return;
+    let current = true;
+    setReceipt({ id: requestId, status: 'checking' });
+    api.getMessageDelivery(requestId).then(result => {
+      if (!current || currentScope.current !== scope) return;
+      if (result?.delivered === false) {
+        setReceipt({ id: requestId, status: 'missing' });
+        return;
+      }
+      if (!result?.delivered || !result.conversationId || (conversationId && conversationId !== result.conversationId)) {
+        throw new Error('Unknown delivery');
+      }
+      setComposer(value => {
+        if (value.pending?.payload?.clientRequestId !== requestId) return value;
+        const original = value.pending.composerText ?? value.pending.payload.content;
+        return { ...value, pending: null, text: value.text.trim() === original ? '' : value.text };
+      });
+      draft.retry();
+      trackReply(false);
+      if (attempt.contextKey) setUsedContextKey(attempt.contextKey);
+      if (attempt.attachmentUri) setAttachment(photo => photo?.uri === attempt.attachmentUri ? null : photo);
+      if (!conversationId) navigation.setParams({ conversationId: result.conversationId });
+      else fetchMessages();
+    }).catch(() => {
+      if (current) setReceipt({ id: requestId, status: 'unknown' });
+    });
+    return () => { current = false; };
+  }, [requestId, isFocused, checkDelivery, receiptVersion, scope]);
 
   const dismissPending = () => Alert.alert('Clear this send attempt?', 'The message may have arrived. Clearing this notice won’t remove any delivered messages.', [
     { text: 'Keep it here', style: 'cancel' },
     { text: 'Clear it', onPress: () => {
+      trackReply(false);
       setComposer(current => ({ ...current, pending: null }));
       setChatError('');
     } },
@@ -461,7 +535,7 @@ function ChatConversation({ route, navigation }) {
       setThreadMessages(prev => prev.map(deleted));
       setThreadRoot(prev => prev ? deleted(prev) : prev);
     } catch (error) {
-      console.error('Failed to delete message:', error);
+      setChatError('Couldn’t delete the message. Please try again.');
       haptics.error();
     }
   }, []);
@@ -504,32 +578,8 @@ function ChatConversation({ route, navigation }) {
     setThreadRoot(previous => previous ? update(previous) : previous);
   }, [user.id]);
 
-  const handleEmojiSelect = useCallback(async (emoji) => {
-    const message = emojiPickerMessage;
-    if (!message) return;
-    setEmojiPickerMessage(null);
-    setEmojiPickerPos(null);
-
-    // Check if user already has this emoji on this message
-    const existingReaction = (message.reactions || []).find(
-      r => r.userId === user.id && r.emoji === emoji
-    );
-
-    try {
-      if (existingReaction) {
-        await api.removeReaction(message.id);
-        updateMessageReactions(message.id, null);
-      } else {
-        await api.reactToMessage(message.id, emoji);
-        updateMessageReactions(message.id, emoji);
-      }
-    } catch (error) {
-      console.error('Failed to react:', error);
-      haptics.error();
-    }
-  }, [emojiPickerMessage, user.id, updateMessageReactions]);
-
   const handleToggleReaction = useCallback(async (message, emoji) => {
+    setChatError('');
     const existingReaction = (message.reactions || []).find(
       r => r.userId === user.id && r.emoji === emoji
     );
@@ -543,10 +593,17 @@ function ChatConversation({ route, navigation }) {
         updateMessageReactions(message.id, emoji);
       }
     } catch (error) {
-      console.error('Failed to toggle reaction:', error);
+      setChatError('Couldn’t update your reaction. Please try again.');
       haptics.error();
     }
   }, [user.id, updateMessageReactions]);
+
+  const handleEmojiSelect = useCallback(emoji => {
+    if (!emojiPickerMessage) return;
+    setEmojiPickerMessage(null);
+    setEmojiPickerPos(null);
+    return handleToggleReaction(emojiPickerMessage, emoji);
+  }, [emojiPickerMessage, handleToggleReaction]);
 
   const handleEmojiMore = useCallback(() => {
     const message = emojiPickerMessage;
@@ -575,7 +632,10 @@ function ChatConversation({ route, navigation }) {
         label: 'Delete message',
         icon: <Ionicons name="trash-outline" size={20} color={COLORS.danger} />,
         destructive: true,
-        onPress: () => handleDeleteMessage(message.id),
+        onPress: () => Alert.alert('Delete message?', 'This removes the message for both of you.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Delete', style: 'destructive', onPress: () => handleDeleteMessage(message.id) },
+        ]),
       });
     }
     if (!message.isOwnMessage && !message.isDeleted) actions.push({ label: 'Report or block', onPress: () => setSafetyTarget(message.id) });
@@ -592,8 +652,8 @@ function ChatConversation({ route, navigation }) {
   const renderMessage = ({ item, index, isRoot = false }) => {
     const previous = isRoot ? null : visibleMessages[index - 1] || threadRoot;
     const next = isRoot ? null : visibleMessages[index + 1];
-    const meta = chatMessageMeta(item, previous, undefined, { groupAcrossPauses: true });
-    const endsGroup = !next || chatMessageMeta(next, item, undefined, { groupAcrossPauses: true }).startsGroup;
+    const meta = chatMessageMeta(item, previous);
+    const endsGroup = !next || chatMessageMeta(next, item).startsGroup;
     const hasReplies = item.replyCount > 0;
     const offerReply = safeThreads && !activeThreadId && (hasReplies || (endsGroup && !item.isDeleted));
     const replyLabel = hasReplies ? `${item.replyCount} ${item.replyCount === 1 ? 'reply' : 'replies'}` : 'Reply';
@@ -618,7 +678,7 @@ function ChatConversation({ route, navigation }) {
           ? () => openThread(item, true) : undefined}
         replyLabel={replyLabel}
         replyAccessibilityLabel={hasReplies ? `View ${replyLabel} to message` : own ? 'Reply to your message' : `Reply to ${profileName}`}
-        replyDisabled={isSending || isUploading || !!composer.pending || !draftReady || actionSheetVisible || !!emojiPickerMessage || !!safetyTarget}
+        replyDisabled={isSending || isUploading || actionSheetVisible || !!emojiPickerMessage || !!safetyTarget}
         unreadReplyCount={item.unreadReplyCount}>
         {item.isDeleted ? <Text style={styles.deletedMessageText}>This message was deleted</Text> : <>
           {context && <View style={styles.messageContext}>
@@ -641,7 +701,7 @@ function ChatConversation({ route, navigation }) {
     thread={{
       preview: rootOffscreen ? messageSummary(threadRoot) : undefined,
       onBack: closeThread,
-      backDisabled: isSending || isUploading || !!(safeThreads && composer.pending),
+      backDisabled: isSending || isUploading,
       onOptions: threadRoot && !threadRoot.isDeleted ? () => {
         setSelectedMessage(threadRoot);
         setActionSheetVisible(true);
@@ -745,7 +805,10 @@ function ChatConversation({ route, navigation }) {
         <Text accessibilityRole="alert" style={styles.noticeText}>Delivery unconfirmed. Check the {activeThreadId ? 'replies' : 'conversation'} before sending again.</Text>
         {!!pendingPreview && <Text style={styles.noticePreview} numberOfLines={1}>{pendingPreview}</Text>}
         <View style={styles.noticeActions}>
-          {pending.retryable && safeRetries && !messagesBlocked && !threadUnavailable &&
+          {checkDelivery && delivery === 'checking' && <ActivityIndicator accessibilityLabel="Checking delivery" color={COLORS.spinner} />}
+          {checkDelivery && delivery === 'unknown' &&
+            <ActionButton onPress={() => setReceiptVersion(value => value + 1)} label="Check delivery" />}
+          {pending.retryable && safeRetries && (!checkDelivery || delivery === 'missing') && !messagesBlocked && !threadUnavailable &&
             <ActionButton onPress={() => deliver(pending)} label="Retry send" />}
           <HapticPressable onPress={dismissPending} style={styles.noticeAction} accessibilityLabel="Clear after checking">
             <Text style={styles.threadLinkText}>Clear after checking</Text>
@@ -822,7 +885,7 @@ function ChatConversation({ route, navigation }) {
       {/* Message Actions */}
       {!!safetyTarget && <ContentSafetyActions key={safetyTarget} type="message" id={safetyTarget} open
         onClose={() => setSafetyTarget(null)} onBlocked={() => setMessagesBlocked(true)} />}
-      <ActionSheet
+      <MessageActionSheet message={selectedMessage} userId={user.id} onReact={handleToggleReaction}
         isVisible={actionSheetVisible}
         onClose={() => {
           setActionSheetVisible(false);

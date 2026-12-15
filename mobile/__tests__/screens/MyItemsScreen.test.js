@@ -76,7 +76,7 @@ describe('MyItemsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     for (const tab of [0, 1, 2]) {
       await act(async () => fireEvent.press(screen.getByTestId(`MyItems.segment.${tab}`)));
-      fireEvent.press(await screen.findByRole('button', { name: 'All exchanges. 2 active' }));
+      fireEvent.press(await screen.findByRole('button', { name: 'Your exchanges. 2 active' }));
       expect(mockNavigation.navigate).toHaveBeenLastCalledWith('Exchanges');
     }
   });
@@ -144,7 +144,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Extension ladder');
-    expect(screen.getByRole('button', { name: 'All exchanges' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Your exchanges' })).toBeTruthy();
     expect(screen.getByText('Borrowed')).toBeTruthy();
     expect(screen.getByText('Exchange details couldn’t load. Pull to refresh.')).toBeTruthy();
     expect(screen.queryByText('Your listings start here')).toBeNull();
@@ -522,4 +522,14 @@ it('shows saved items under My items and keeps their heart pink',async()=>{
  expect(await screen.findByText('Saved cooler')).toBeTruthy();
  expect(screen.getByText('My items')).toBeTruthy();
  expect(screen.getByTestId('MyItems.segment.3').props.accessibilityState.selected).toBe(true);
+});
+
+it('opens Saved from a save receipt, consumes the request and allows changing tabs', async () => {
+  const Screen = require('../../src/screens/MyItemsScreen').default;
+  const setParams = jest.fn();
+  const screen = render(<Screen route={{ params: { openSaved: 'first' } }} navigation={{ ...mockNavigation, setParams }} />);
+  expect((await screen.findByRole('tab', { name: 'Saved' })).props.accessibilityState.selected).toBe(true);
+  expect(setParams).toHaveBeenCalledWith({ openSaved: undefined });
+  fireEvent.press(screen.getByRole('tab', { name: 'Items' }));
+  await screen.findByText('Your listings start here');
 });

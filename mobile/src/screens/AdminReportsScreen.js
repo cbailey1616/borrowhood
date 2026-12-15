@@ -19,7 +19,12 @@ const issues = [
 const states = ['pending', 'reviewed', 'all'];
 const issueLabels = { non_return: 'Not returned', damage: 'Damaged', other: 'Other report' };
 const emptyData = () => ({ reports: [], counts: null, page: 1, hasMore: false });
-const date = value => value ? new Date(value).toLocaleString() : '';
+const date = value => value ? new Date(value).toLocaleString(undefined, {
+  month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+}) : '';
+const queues = [
+  ['ready', 'Ready to review', 'ready'], ['waiting', 'Waiting for response', 'waiting'], ['appeal', 'Appeals', 'appeals'],
+];
 const statusLabel = report => report.queueStatus === 'appeal' ? 'Appeal pending'
   : report.queueStatus === 'waiting' ? 'Waiting for response'
   : report.queueStatus === 'ready' ? (report.returnResolved ? 'Return recorded · review report' : 'Ready to review')
@@ -28,6 +33,11 @@ const statusLabel = report => report.queueStatus === 'appeal' ? 'Appeal pending'
 
 export default function AdminReportsScreen({ navigation }) {
   const { user } = useAuth();
+  if (!user?.isAdmin) return <View style={styles.denied}><Text style={styles.body}>Administrator access is required.</Text></View>;
+  return <ReportQueue key={user.id} navigation={navigation} />;
+}
+
+function ReportQueue({ navigation }) {
   const insets = useSafeAreaInsets();
   const [issue, setIssue] = useState('all');
   const [state, setState] = useState('pending');
@@ -35,33 +45,51 @@ export default function AdminReportsScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
-  const load = useCallback(async (page = 1) => {
-    if (!user?.isAdmin) return;
+  const list = useRef(null);
+  const pages = useRef(1);
+  const offset = useRef(0);
+  const queue = queues.find(([name]) => name === state);
+  const load = useCallback(async (page = 1, restore = false) => {
     const token = ++generation.current;
     setLoading(true); setError('');
     try {
-      const result = await api.getAdminReports(issue, state, page);
+      // Keep rows on screen while refreshing after a decision. Fetch the
+      // previously visible pages in order so a removed case cannot leave a gap.
+      let result = await api.getAdminReports(issue, state, page);
       if (token !== generation.current) return;
-      setData(previous => ({ ...result, reports: page === 1 ? result.reports :
-        [...new Map([...previous.reports, ...result.reports].map(report => [`${report.source}:${report.id}`, report])).values()] }));
+      const rows = [...result.reports];
+      for (let next = page + 1; restore && next <= pages.current && result.hasMore; next++) {
+        result = await api.getAdminReports(issue, state, next);
+        if (token !== generation.current) return;
+        rows.push(...result.reports);
+      }
+      pages.current = result.page;
+      setData(previous => ({ ...result, reports:
+        [...new Map([...(page === 1 ? [] : previous.reports), ...rows].map(report => [`${report.source}:${report.id}`, report])).values()] }));
+      if (restore && offset.current > 0) requestAnimationFrame(() => {
+        if (token === generation.current) list.current?.scrollTo?.({ y: offset.current, animated: false });
+      });
     } catch (e) {
       if (token === generation.current) setError(e.message || 'Could not load reports. Please try again.');
     } finally { if (token === generation.current) setLoading(false); }
-  }, [issue, state, user?.id, user?.isAdmin]);
+  }, [issue, state]);
   useFocusEffect(useCallback(() => {
-    setData(emptyData()); setError(''); setLoading(false); load();
+    load(1, true);
     return () => { generation.current++; };
   }, [load]));
   const changeFilter = (setter, value) => {
+    if (value === (setter === setState ? state : issue)) return;
+    pages.current = 1; offset.current = 0;
+    list.current?.scrollTo?.({ y: 0, animated: false });
     generation.current++; setData(emptyData()); setError(''); setter(value);
   };
   const open = report => report.source === 'return'
     ? navigation.navigate('ReturnHelp', { admin: true, reportId: report.id })
     : navigation.navigate('SafetyReports', { reportId: report.id });
-  if (!user?.isAdmin) return <View style={styles.denied}><Text style={styles.body}>Administrator access is required.</Text></View>;
-  const count = data.counts && (state === 'all' ? data.counts.total : state === 'reviewed'
+  const count = data.counts && (queue ? data.counts[queue[2]] : state === 'all' ? data.counts.total : state === 'reviewed'
     ? data.counts.reviewed : data.counts.ready + data.counts.waiting + data.counts.appeals);
-  return <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
+  return <ScrollView ref={list} onScroll={event => { offset.current = Math.max(0, event.nativeEvent.contentOffset.y); }}
+    scrollEventThrottle={80} style={styles.page} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
     refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load()} tintColor={COLORS.spinner} colors={[COLORS.spinner]} />}>
     <View style={styles.heading}>
       <Text style={styles.title}>Reports</Text>
@@ -76,26 +104,29 @@ export default function AdminReportsScreen({ navigation }) {
       </HapticPressable>)}
     </View>
     <LayeredCard style={styles.stats}>
-      {[['ready', 'Ready to review'], ['waiting', 'Waiting for response'], ['appeals', 'Appeals']].map(([key, label]) =>
-        <View key={key} style={styles.stat} accessible accessibilityLabel={`${label}: ${data.counts ? data.counts[key] : 'Loading'}`}>
+      {queues.map(([name, label, key]) =>
+        <HapticPressable key={key} style={[styles.stat, state === name && styles.activeStat]} accessibilityRole="button"
+          accessibilityState={{ selected: state === name }} onPress={() => changeFilter(setState, name === state ? 'pending' : name)}
+          accessibilityLabel={`${label}: ${data.counts ? data.counts[key] : 'Loading'}`}>
           <Text style={styles.number}>{data.counts ? data.counts[key] : '—'}</Text><Text style={styles.caption}>{label}</Text>
-        </View>)}
+        </HapticPressable>)}
     </LayeredCard>
-    <SegmentedControl segments={['Pending', 'Reviewed', 'All reports']} selectedIndex={states.indexOf(state)}
+    <SegmentedControl segments={['Pending', 'Reviewed', 'All reports']} selectedIndex={queue ? 0 : states.indexOf(state)}
       onIndexChange={index => changeFilter(setState, states[index])} />
-    {count !== null && <Text style={styles.caption}>{count} {count === 1 ? 'report' : 'reports'}</Text>}
+    {count !== null && <Text style={styles.caption}>{count} {count === 1 ? 'report' : 'reports'}{queue ? ` · ${queue[1]}` : ''}</Text>}
     {!!error && <LayeredCard style={styles.errorCard}>
       <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
-      <ActionButton label="Try again" icon="refresh-outline" disabled={loading} onPress={() => load()} />
+      <ActionButton label="Try again" icon="refresh-outline" disabled={loading} onPress={() => load(1, true)} />
     </LayeredCard>}
     {loading && !data.reports.length && <ActivityIndicator color={COLORS.spinner} accessibilityLabel="Loading reports" />}
     {!loading && !error && !data.reports.length && <LayeredCard style={styles.card}>
       <Ionicons name="checkmark-circle-outline" size={28} color={COLORS.primary} />
-      <Text style={styles.name}>{state === 'pending' ? 'No pending reports' : state === 'reviewed' ? 'No reviewed reports' : 'No reports yet'}</Text>
+      <Text style={styles.name}>{queue ? 'No reports in this queue' : state === 'pending' ? 'No pending reports' : state === 'reviewed' ? 'No reviewed reports' : 'No reports yet'}</Text>
       <Text style={styles.body}>Reports for this issue will appear here.</Text>
     </LayeredCard>}
     {data.reports.map(report => <LayeredCard key={`${report.source}:${report.id}`} style={styles.card}>
       <HapticPressable accessibilityRole="button" accessibilityLabel={`Review ${issueLabels[report.issue].toLowerCase()} report for ${report.title} by ${report.reporterName}`}
+        accessibilityHint={`${statusLabel(report)}${report.queueStatus === 'waiting' ? '. Response due ' + date(report.responseDueAt) : ''}`}
         onPress={() => open(report)} style={styles.report}>
         <View style={styles.reportCopy}>
           <Text style={styles.issue}>{issueLabels[report.issue]}</Text>
@@ -129,7 +160,9 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   selectedFilter: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   filterText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary }, selectedFilterText: { color: COLORS.surface },
-  stats: { padding: 16, flexDirection: 'row', gap: 12 }, stat: { flex: 1, minWidth: 0, gap: 4 },
+  stats: { padding: 6, flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  stat: { flexBasis: 82, flexGrow: 1, minHeight: 48, padding: 6, gap: 4, borderRadius: RADIUS.md, borderWidth: 1, borderColor: 'transparent' },
+  activeStat: { backgroundColor: COLORS.primaryMuted, borderColor: COLORS.primary },
   number: { ...TYPOGRAPHY.h1, color: COLORS.primary }, card: { padding: 18, gap: 8 },
   report: { flexDirection: 'row', alignItems: 'center', gap: 12 }, reportCopy: { flex: 1, minWidth: 0, gap: 6 },
   status: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary }, appeal: { color: COLORS.warning },

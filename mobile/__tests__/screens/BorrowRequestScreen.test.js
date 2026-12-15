@@ -51,6 +51,29 @@ describe('BorrowRequestScreen', () => {
     await findByText('Camera');
   });
 
+  it('updates the direct fee estimate in cents when the return date changes', async () => {
+    const Screen = require('../../src/screens/BorrowRequestScreen').default;
+    const rental = { ...listing, directFee: { amount: 5.15, unit: 'day' } };
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: rental } }} />);
+    await screen.findByText('1 day × $5.15 = $5.15 estimated');
+    expect(screen.getByText('Pay Bob directly.')).toBeTruthy();
+    fireEvent.press(screen.getByText('Return by'));
+    const picker = screen.UNSAFE_getByType('DateTimePicker');
+    const later = new Date(picker.props.value);
+    later.setDate(later.getDate() + 2);
+    fireEvent(picker, 'change', { type: 'set' }, later);
+    expect(screen.getByText('3 days × $5.15 = $15.45 estimated')).toBeTruthy();
+    expect(screen.getByText('Send Request')).toBeTruthy();
+  });
+
+  it.each([['flat', '$5.00 flat fee'], ['hour', '$5.00/hour']])('shows a direct %s rate without multiplying by dates', async (unit, expected) => {
+    const Screen = require('../../src/screens/BorrowRequestScreen').default;
+    const rental = { ...listing, minDuration: 3, directFee: { amount: 5, unit } };
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: rental } }} />);
+    await screen.findByText(expected);
+    expect(screen.queryByText(/estimated/)).toBeNull();
+  });
+
   it('bounds a one-day loan and clamps an out-of-range end date', async () => {
     const Screen = require('../../src/screens/BorrowRequestScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: { ...listing, minDuration: 1, maxDuration: 1 } } }} />);

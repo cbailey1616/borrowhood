@@ -3,7 +3,7 @@ import useSavedListings, { refreshSavedListings } from '../../../src/hooks/useSa
 import api from '../../../src/services/api';
 
 let focus;
-const navigation = { addListener: jest.fn((event, callback) => { focus = callback; return jest.fn(); }) };
+const navigation = { navigate: jest.fn(), addListener: jest.fn((event, callback) => { if (event === 'focus') focus = callback; return jest.fn(); }) };
 const feedback = { showToast: jest.fn(), showError: jest.fn() };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -140,15 +140,31 @@ it('rejects dismissed, superseded and previous-account undo actions', async () =
   const first = feedback.showToast.mock.calls[0][3];
   await act(async () => result.current.toggle('saw'));
   await act(async () => result.current.remove('saw'));
-  const second = feedback.showToast.mock.calls[1][3];
+  const second = feedback.showToast.mock.calls.at(-1)[3];
   await act(async () => { first.onPress(); second.onDismiss(); second.onPress(); });
   expect(api.saveListing).toHaveBeenCalledTimes(1);
   await act(async () => result.current.remove('ladder'));
-  const last = feedback.showToast.mock.calls[2][3];
+  const last = feedback.showToast.mock.calls.at(-1)[3];
   api.getSavedListings.mockResolvedValue([]);
   rerender({ id: 'b' });
   await waitFor(() => expect(result.current.status).toBe('ready'));
   await act(async () => { last.onPress(); oldControls.toggle('saw'); });
   expect(api.saveListing).toHaveBeenCalledTimes(1);
   expect(result.current.savedIds.size).toBe(0);
+});
+
+it('offers the Saved shortcut once after a successful save and retires it on account change', async () => {
+  const { result, rerender } = renderHook(({ id }) => useSavedListings(navigation, id, feedback), { initialProps: { id: 'a' } });
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  await act(async () => result.current.toggle('ladder'));
+  const shortcut = feedback.showToast.mock.calls[0][3];
+  expect(shortcut.label).toBe('View saved');
+  shortcut.onPress();
+  expect(navigation.navigate).toHaveBeenCalledWith('Main', { screen: 'MyItems', params: { openSaved: expect.any(String) } });
+  await act(async () => result.current.toggle('chair'));
+  expect(feedback.showToast).toHaveBeenCalledTimes(1);
+  rerender({ id: 'b' });
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  shortcut.onPress();
+  expect(navigation.navigate).toHaveBeenCalledTimes(1);
 });

@@ -111,6 +111,7 @@ const request = async (endpoint, options = {}) => {
       const error = new Error(message || 'Something went wrong. Please try again.');
       error.status = response.status;
       error.code = data.code;
+      if (data.code === 'PLAN_NAME_TAKEN') error.projectId = data.projectId;
       error.retryAfter = data.retryAfter;
       if (data.code === 'ACCOUNT_LINK_REQUIRED') error.email = data.email;
       error.requiredTier = data.requiredTier;
@@ -124,6 +125,7 @@ const request = async (endpoint, options = {}) => {
     const apiError = new Error(error.message || 'Network error');
     apiError.status = error.status;
     apiError.code = error.code;
+    if (error.projectId) apiError.projectId = error.projectId;
     apiError.retryAfter = error.retryAfter;
     apiError.email = error.email;
     apiError.requiredTier = error.requiredTier;
@@ -866,7 +868,7 @@ export default {
   getCommunityChatSummary: id => get(`/communities/${id}/chat/summary`),
   getCommunityChat: (id, params) => get(`/communities/${id}/chat`, params),
   sendCommunityMessage: (id, data) => post(`/communities/${id}/chat`, data),
-  markCommunityChatRead: (id, sequence) => post(`/communities/${id}/chat/read`, { sequence }),
+  markCommunityChatRead: (id, sequence, messageIds) => post(`/communities/${id}/chat/read`, { sequence, ...(messageIds ? { messageIds } : {}) }),
   setCommunityChatMuted: (id, muted) => patch(`/communities/${id}/chat/preferences`, { muted }),
   deleteCommunityMessage: (id, messageId) => del(`/communities/${id}/chat/${messageId}`),
   getReturnHelp: (admin = false, page = 1, transactionId, reportId) => get(`/return-help${admin ? '/admin' : ''}?page=${page}${transactionId ? '&transactionId='+encodeURIComponent(transactionId) : ''}${admin && reportId ? '&reportId='+encodeURIComponent(reportId) : ''}`),
@@ -944,6 +946,7 @@ export default {
   // Feed
   getFeed,
   getProjectIdeas, getProjects, getProject, createProject, updateProjectItem, resetProjectItem, linkProjectExchange, addProjectItem, deleteProjectItem, deleteProject,
+  getBlockedUsers: after => get('/safety/blocked', after ? { after } : {}),
   getUserSafety: id => get(`/safety/${id}`),
   blockUser: id => post(`/safety/${id}/block`),
   unblockUser: id => del(`/safety/${id}/block`),
@@ -995,6 +998,7 @@ export default {
   getConversation,
   sendMessage,
   getMessageCapabilities,
+  getMessageDelivery: clientRequestId => get(`/messages/delivery/${clientRequestId}`),
   markConversationRead,
   deleteMessage,
   reactToMessage,

@@ -57,6 +57,36 @@ export function checklistGroups(ideas, saved) {
   return { nearby, other };
 }
 
+function NearbyPlan({ entry: { idea, preview, details }, navigation, compact, busy }) {
+  const count = idea.items.length;
+  const action = count === 1 ? 'See the checklist' : `See the ${count}-item list`;
+  return (
+    <View>
+      <Text accessibilityRole="header" style={styles.kicker}>Borrow nearby</Text>
+      <HapticPressable
+        accessibilityLabel={`View ${idea.name}`}
+        accessibilityHint={`${details}. ${preview}. ${action}.`}
+        disabled={busy}
+        pressedBackgroundColor={COLORS.cardHover}
+        onPress={() => navigation.push('Projects', { templateId: idea.id })}
+        style={styles.lead}
+      >
+        <View style={styles.leadTop}>
+          <View style={styles.copy}>
+            <Text style={styles.leadName}>{idea.name}</Text>
+            <Text style={styles.nearby}>{details}</Text>
+          </View>
+          <ProjectIllustration projectId={idea.id} width={compact ? 90 : 136} height={compact ? 74 : 106} />
+        </View>
+        {!!preview && <Text style={styles.supplies}>{preview}</Text>}
+        <View style={styles.openList}>
+          <Text style={styles.openListText}>{action}</Text>
+        </View>
+      </HapticPressable>
+    </View>
+  );
+}
+
 function Checklists({ title, entries, navigation, cellWidth, compact, busy }) {
   if (!entries.length) return null;
   return (
@@ -75,10 +105,10 @@ function Checklists({ title, entries, navigation, cellWidth, compact, busy }) {
             onPress={() => navigation.push('Projects', { templateId: idea.id })}
             style={[styles.row, { width: cellWidth }]}
           >
-            <ProjectIllustration projectId={idea.id} width={compact ? 68 : 96} height={compact ? 56 : 77} />
+            <ProjectIllustration projectId={idea.id} width={compact ? 54 : 68} height={compact ? 44 : 56} />
             <View style={styles.copy}>
               <Text style={styles.name}>{idea.name}</Text>
-              {!!preview && (
+              {!details && !!preview && (
                 <Text style={styles.detail} numberOfLines={2}>
                   {preview}
                 </Text>
@@ -112,6 +142,7 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
   const ordered = useMemo(() => [...plans].sort((a, b) => ready(a) - ready(b)), [plans]);
   const visible = expanded ? ordered : ordered.slice(0, INITIAL_PLANS);
   const shared = { navigation, cellWidth, compact, busy };
+  const [lead, ...remaining] = nearby;
   return (
     <>
       {!!plans.length && (
@@ -122,6 +153,11 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
           {visible.map((project) => {
             const progress = summary(project);
             const details = progress && progressLabel(progress);
+            const missing = project.nextItem ?? project.items?.find(
+              item => !item.owned && !item.transactionId && !item.wantedRequestId
+            )?.label;
+            const next = missing && `Still need · ${missing}`;
+            const status = [details, next].filter(Boolean).join('. ');
             return (
               <PlanSwipeRow
                 key={project.id}
@@ -132,7 +168,7 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
               >
                 <HapticPressable
                   accessibilityLabel={project.name}
-                  accessibilityValue={details ? { text: details } : undefined}
+                  accessibilityValue={status ? { text: status } : undefined}
                   accessibilityActions={[{ name: 'remove', label: 'Remove plan' }]}
                   onAccessibilityAction={(event) => {
                     if (event.nativeEvent.actionName === 'remove') onRemove(project);
@@ -144,6 +180,7 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
                   <Icon name="history-ledger" size={25} />
                   <View style={styles.copy}>
                     <Text style={styles.name}>{project.name}</Text>
+                    {!!next && <Text style={styles.nearby}>{next}</Text>}
                     {!!details && <Text style={styles.detail}>{details}</Text>}
                   </View>
                   <Icon name="chevron-forward" size={17} color={COLORS.textSecondary} />
@@ -163,8 +200,8 @@ export default function IdeasList({ ideas, plans, navigation, busy, onRemove, ce
           )}
         </View>
       )}
-      <Checklists {...shared} title="Borrow nearby" entries={nearby} />
-      <Checklists {...shared} title={nearby.length ? 'More checklists' : 'Browse checklists'} entries={other} />
+      {!!lead && <NearbyPlan {...shared} entry={lead} />}
+      <Checklists {...shared} title={lead ? 'More checklists' : 'Browse checklists'} entries={[...remaining, ...other]} />
       {!plans.length && !ideas.length && <Text style={styles.detail}>Use New plan to make a checklist.</Text>}
     </>
   );
@@ -175,12 +212,25 @@ const styles = StyleSheet.create({
   bannerButton: { paddingHorizontal: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.materials.thick },
   link: { ...TYPOGRAPHY.button, color: COLORS.primary },
   heading: { ...TYPOGRAPHY.title3, color: COLORS.text, marginBottom: 5 },
+  kicker: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
+  lead: {
+    paddingVertical: SPACING.md, gap: SPACING.md, maxWidth: 600,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: COLORS.border,
+  },
+  leadTop: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  leadName: { ...TYPOGRAPHY.title2, color: COLORS.text },
+  supplies: { ...TYPOGRAPHY.body, color: COLORS.textSecondary },
+  openList: {
+    backgroundColor: COLORS.primary, borderRadius: RADIUS.md, alignSelf: 'flex-start',
+    minHeight: 48, justifyContent: 'center', paddingHorizontal: SPACING.xl, paddingVertical: 10,
+  },
+  openListText: { ...TYPOGRAPHY.button, color: COLORS.surface, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: SPACING.lg },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
-    paddingVertical: 15,
+    paddingVertical: 9,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.border,
   },

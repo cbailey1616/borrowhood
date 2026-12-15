@@ -1,4 +1,4 @@
-import VerificationIntroduction from '../../components/VerificationIntroduction';
+import VerificationIntroduction, { useCompactVerification } from '../../components/VerificationIntroduction';
 import VerificationPurchaseActions from '../../components/VerificationPurchaseActions';
 import useVerificationOffer from '../../hooks/useVerificationOffer';
 import useNavigationTask from '../../hooks/useNavigationTask';
@@ -19,6 +19,7 @@ import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../utils/config';
 import { isUserVerified } from '../../utils/auth';
 
 export default function VerifyIdentityScreen({ navigation, route }) {
+  const compact = useCompactVerification();
   const { user, refreshUser } = useAuth();
   const startNavigationTask = useNavigationTask(navigation, `${user?.id || ''}:${route?.params?.source || ''}`);
   const purchase = useVerificationOffer(navigation, startNavigationTask, user?.id);
@@ -111,9 +112,9 @@ export default function VerifyIdentityScreen({ navigation, route }) {
     <View style={styles.actionFooter}>
       <View style={styles.readableWidth}>
         <VerificationPurchaseActions purchase={purchase} onVerify={handleStartVerification} disabled={isLoading} />
-        <HapticPressable style={styles.skipButton} onPress={handleSkipForNow} >
+        {!compact && <HapticPressable style={styles.skipButton} onPress={handleSkipForNow} >
           <Text maxFontSizeMultiplier={1.4} style={styles.skipButtonText}>Skip for now</Text>
-        </HapticPressable>
+        </HapticPressable>}
       </View>
     </View>
   );
@@ -122,7 +123,7 @@ export default function VerifyIdentityScreen({ navigation, route }) {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content}>
         <View style={styles.readableWidth}>
-          <VerificationIntroduction />
+          <VerificationIntroduction onLater={handleSkipForNow} />
           <HapticPressable
             style={styles.secondaryButton}
             onPress={handleCheckStatus}
@@ -138,7 +139,7 @@ export default function VerifyIdentityScreen({ navigation, route }) {
       <ActionSheet
         isVisible={skipSheetVisible}
         onClose={() => setSkipSheetVisible(false)}
-        title="Skip Verification?"
+        title="Skip verification?"
         message="You can explore now and verify later. Get verified to see who’s lending in Town borrow listings."
         actions={[
           {

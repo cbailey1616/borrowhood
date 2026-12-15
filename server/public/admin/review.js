@@ -52,8 +52,12 @@ export function confirmation(data, option) {
   const shared = data.source === 'return';
   const min = data.source === 'safety' ? 3 : 10;
   const visibility = shared ? 'The owner and borrower will both be notified and can read your note.' : 'Only admins can read this note.';
+  const subject = data.source ? [data.title, data.reportedName] : [data.name];
+  const reference = data.id ? `${data.source ? 'Case' : 'Member'} ${data.id.slice(0, 8)}` : '';
+  const context = [...subject, reference].filter(Boolean).map(value => `<bdi>${esc(value)}</bdi>`).join(' · ');
   return `<form class="reviewForm">
     <h2 id="reviewTitle" tabindex="-1">${esc(option.title)}</h2>
+    <p class="reviewNotice">${context}</p>
     <p>${esc(option.detail)}</p>
     <label for="reviewNote">${shared ? 'Decision note' : option.action === 'note' ? 'Admin note' : 'Reason'}</label>
     <p id="reviewVisibility" class="${shared ? 'reviewNotice' : 'note'}">${visibility}</p>

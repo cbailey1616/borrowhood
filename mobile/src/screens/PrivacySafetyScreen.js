@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '../components/Icon';
 import HapticPressable from '../components/HapticPressable';
 import LayeredCard from '../components/LayeredCard';
+import BlockedPeople from '../components/BlockedPeople';
 import ActionButton from '../components/ActionButton';
 import { GroupedListItem, GroupedListSection } from '../components/GroupedList';
 import { useError } from '../context/ErrorContext';
@@ -58,7 +59,7 @@ export default function PrivacySafetyScreen({ navigation }) {
       icon: 'flag-outline',
       tint: COLORS.accentMuted,
       title: 'Report or block',
-      summary: 'A little space when you need it.',
+      summary: 'Report a concern or manage blocked people.',
       detail: 'Open someone’s profile to report a concern or block them. You can get there by tapping their picture in a conversation. Blocking hides your profile, items and posts from that person, hides their posts from you, and stops new messages between you. Existing conversations and exchanges stay available. Reports are reviewed privately.',
     },
     {
@@ -116,6 +117,7 @@ export default function PrivacySafetyScreen({ navigation }) {
               {expanded && (
                 <View style={styles.details}>
                   <Text style={styles.detailText}>{section.detail}</Text>
+                  {section.id === 'safety' && <BlockedPeople />}
                   {section.action && <ActionButton label={section.action} onPress={section.onPress} style={styles.action} />}
                 </View>
               )}

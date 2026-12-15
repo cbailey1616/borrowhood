@@ -118,3 +118,15 @@ it('rejects invalid filters and page values before querying report data', async 
   for (const params of ['?issue=dispute', '?state=anything', '?page=0', '?page=1.5', '?page=10001', '?issue=damage%27'])
     expect((await get(params)).status).toBe(400);
 });
+
+it('filters pending subqueues server-side and puts the nearest deadline first', async () => {
+  const soon = await addReturn({ hours: 1 });
+  const later = await addReturn({ hours: 30 });
+  const ready = await addReturn({ hours: -4 });
+  const appeal = await addReturn({ status: 'confirmed', appealStatus: 'pending' });
+  for (const [queue, ids] of [['ready', [ready]], ['waiting', [soon, later]], ['appeal', [appeal]]]) {
+    const res = await get('?state=' + queue);
+    expect(res.body.reports.map(report => report.id)).toEqual(ids);
+    expect(res.body.counts.total).toBe(4);
+  }
+});

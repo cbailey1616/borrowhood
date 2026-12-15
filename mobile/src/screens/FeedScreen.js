@@ -1,5 +1,5 @@
 import { useTopReservedSpace } from '../context/ReservedRegionsContext';
-import { useContentDimensions as useWindowDimensions, useContentInsets as useSafeAreaInsets } from '../context/MainViewportContext';
+import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
 import { runWhenIdle } from '../utils/runWhenIdle';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { listingIcon } from '../utils/listingPresentation';
@@ -13,7 +13,7 @@ import LayeredCard from '../components/LayeredCard';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
-import { FeedSeenContext } from '../hooks/useInboxBadges';
+import { FeedSeenContext, FeedUpdateContext } from '../hooks/useInboxBadges';
 import * as Notifications from 'expo-notifications';
 import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
@@ -30,11 +30,12 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '../components/Icon';
-import CategoryIcon from '../components/CategoryIcon';
+import FeedFilterSheet from '../components/FeedFilterSheet';
 import VerifiedBadge from '../components/VerifiedBadge';
 import NeighborRankBadge from '../components/NeighborRankBadge';
 import RankInfoSheet from '../components/RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
+import { takeWelcomeNeighborhood } from '../utils/welcomeNeighborhood';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import useSavedListings from '../hooks/useSavedListings';
@@ -53,7 +54,6 @@ import { useAuth } from '../context/AuthContext';
 import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY } from '../utils/config';
-import { checkPremiumGate } from '../utils/premiumGate';
 import { ENABLE_PAID_TIERS } from '../utils/config';
 
 
@@ -65,19 +65,14 @@ const FILTER_OPTIONS = [
   { key: 'requests', label: 'Wanted' },
 ];
 
-const VISIBILITY_OPTIONS = [
-  { key: 'all', label: 'All' },
-  { key: 'close_friends', label: 'Friends' },
-  { key: 'neighborhood', label: 'Neighborhood' },
-  { key: 'town', label: 'Town' },
-];
-
 // Feed surfaces follow the shared app theme.
 const FEED = {
   bg: COLORS.surface, card: COLORS.card, cardBorder: COLORS.borderLight,
   body: COLORS.textSecondary, meta: COLORS.textMuted,
   thread: COLORS.gray[50], threadDeep: COLORS.surfaceElevated,
 };
+
+const isPreview = item => item?.ownerMasked || item?.previewOnly;
 
 // Older servers may still include the viewer's posts or unavailable items.
 const visibleOnHome = (item, userId) => {
@@ -129,16 +124,21 @@ function EmptyFeedSharingHint({ navigation, refreshing, onJoined }) {
 
 export default function FeedScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
+  const hasNewFeed = useContext(FeedUpdateContext);
   const markFeedSeen = useContext(FeedSeenContext);
-  const insets = useSafeAreaInsets();
   const reservedBottom = useTopReservedSpace();
   const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
-  const { user, refreshUser, isGracePeriodActive } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { showToast, showError } = useError();
   const saved = useSavedListings(navigation, user?.id, { showToast, showError });
+  const [welcome, setWelcome] = useState(null);
+  useEffect(() => {
+    const joined = takeWelcomeNeighborhood(user?.id);
+    if (joined) setWelcome({ ...joined, userId: user.id });
+  }, [user?.id]);
   const [feed, setFeed] = useState([]);
   const [requestCards, setRequestCards] = useState([]);
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   // The list starts below the header's reserved system area and can use the full window.
   const availableWidth = width;
   const columns = availableWidth >= 700 && fontScale < 1.5 ? (availableWidth >= 1200 ? 3 : 2) : 1;
@@ -166,7 +166,6 @@ export default function FeedScreen({ navigation, route }) {
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [activeDisputes, setActiveDisputes] = useState([]);
   const [activeExchanges, setActiveExchanges] = useState([]);
-  const [activeDropdown, setActiveDropdown] = useState(null);
   const [showFiltersSheet, setShowFiltersSheet] = useState(false);
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
@@ -179,6 +178,7 @@ export default function FeedScreen({ navigation, route }) {
   const [isFetching, setIsFetching] = useState(false);
   const feedRequest = useRef(0);
   const feedInFlight = useRef(false);
+  const pendingSearch = useRef(null);
   const previousSearch = useRef(search);
   const filtersInitialized = useRef(false);
   const feedSession = useRef(null);
@@ -195,7 +195,7 @@ export default function FeedScreen({ navigation, route }) {
     setNeighborhood(null);
     setVisibilityFilters([]); setCategoryFilters([]);
     previousSearch.current = ''; setSearch('');
-    setShowFiltersSheet(false); setActiveDropdown(null);
+    setShowFiltersSheet(false);
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [route?.params?.browseItems]);
 
@@ -208,17 +208,20 @@ export default function FeedScreen({ navigation, route }) {
     setNeighborhood(selection);
     setActiveFilters([]); setVisibilityFilters(['neighborhood']); setCategoryFilters([]);
     previousSearch.current = ''; setSearch('');
-    setShowFiltersSheet(false); setActiveDropdown(null);
+    setShowFiltersSheet(false);
     navigation.setParams?.({ neighborhoodItems: undefined, browseItems: undefined });
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [route?.params?.neighborhoodItems, navigation]);
 
   const onViewableItemsChanged = useRef(({ viewableItems }) => {
-    const events = viewableItems.filter(({ item, isViewable }) => {
+    const events = [];
+    for (const { item: row, isViewable } of viewableItems) {
+      const item = row.type === 'request-summary' ? row.request : row;
       const key = `${item.type}:${item.id}`;
-      if (!['listing', 'request'].includes(item.type) || !isViewable || impressions.current.has(key)) return false;
-      impressions.current.add(key); return true;
-    }).map(({ item }) => ({ id: item.id, type: item.type, event: 'seen' }));
+      if (!['listing', 'request'].includes(item.type) || !isViewable || impressions.current.has(key)) continue;
+      impressions.current.add(key);
+      events.push({ id: item.id, type: item.type, event: 'seen' });
+    }
     if (events.length) api.recordFeedEvents(events.slice(0, 30)).catch(() => {});
   }).current;
   const openFeedItem = item => {
@@ -226,8 +229,12 @@ export default function FeedScreen({ navigation, route }) {
     navigation.navigate(item.type === 'request' ? 'RequestDetail' : 'ListingDetail', { id: item.id });
   };
   const extraFilterCount = visibilityFilters.length + categoryFilters.length;
+  const unfiltered = postType === 'all' && !extraFilterCount && !neighborhood && !search.trim();
+  const showUpdates = unfiltered && hasNewFeed && loadedSearch === '' && !isFetching && !feedError && !searchFocused;
+  const showWelcome = unfiltered && !!welcome && welcome.userId === user?.id;
   const fetchFeed = useCallback(async (pageNum = 1, append = false, { resetScroll = true } = {}) => {
     if (append && feedInFlight.current) return;
+    clearTimeout(pendingSearch.current);
     feedInFlight.current = true;
     const requestId = ++feedRequest.current;
     setIsFetching(true);
@@ -278,8 +285,10 @@ export default function FeedScreen({ navigation, route }) {
       }
     } catch (error) {
       if (requestId !== feedRequest.current) return;
-      setFeedError(error.status === 409 ? 'refresh' : true);
-      // Keep the current feed visible when a requested refresh fails.
+      if (error.status === 401 || error.status === 403) {
+        setFeed([]); setRequestCards([]); setHasMore(false);
+      }
+      setFeedError(!append ? 'first' : error.status === 409 ? 'refresh' : 'more');
     } finally {
       if (requestId !== feedRequest.current) return;
       feedInFlight.current = false;
@@ -309,20 +318,30 @@ export default function FeedScreen({ navigation, route }) {
     fetchBannerData();
   }, []);
 
+  // Never show pages or Wanted cards under a different tab, query or audience.
+  // Invalidate outstanding work before the search debounce, including appends.
+  const criteria = JSON.stringify([user?.id, postType, search.trim(), neighborhood?.id, visibilityFilters, categoryFilters]);
   useLayoutEffect(() => {
-    // The mount effect owns the first request. Later filter changes must fetch
-    // even if an older initial request is still pending or has been superseded.
+    if (!filtersInitialized.current) return;
+    feedRequest.current += 1;
+    feedInFlight.current = false;
+    setFeed([]); setRequestCards([]); setHasMore(false); setPage(1);
+    setFeedError(false); setLoadedSearch(null);
+    setIsLoadingMore(false); setIsRefreshing(false);
+  }, [criteria]);
+
+  useLayoutEffect(() => {
     if (!filtersInitialized.current) { filtersInitialized.current = true; return; }
+    previousSearch.current = search;
     fetchFeed(1, false);
-  }, [activeFilters, visibilityFilters, categoryFilters, neighborhood]);
+  }, [activeFilters, visibilityFilters, categoryFilters, neighborhood, user?.id]);
 
   useEffect(() => {
     if (previousSearch.current === search) return;
     previousSearch.current = search;
-    const timer = setTimeout(() => fetchFeed(1, false), 350);
-    // Switching tabs or filters already requests the latest search. Cancel any older debounce.
-    return () => clearTimeout(timer);
-  }, [search, activeFilters, visibilityFilters, categoryFilters, neighborhood]);
+    pendingSearch.current = setTimeout(() => fetchFeed(1, false), 350);
+    return () => clearTimeout(pendingSearch.current);
+  }, [search]);
 
   const fetchActiveDisputes = useCallback(async () => {
     try {
@@ -448,62 +467,37 @@ export default function FeedScreen({ navigation, route }) {
     }
   }, [fetchFeed]);
 
-  const handleTownToggle = () => {
-    setNeighborhood(null);
-    toggleFilter('town', visibilityKeys, setVisibilityFilters);
+  const openComposer = (name, params) => {
+    if (neighborhood?.id) return navigation.navigate(name, { ...params, initialCommunityId: neighborhood.id });
+    return params ? navigation.navigate(name, params) : navigation.navigate(name);
   };
-
-  const toggleFilter = (key, allKeys, setFilters) => {
-    setFilters(prev => {
-      if (prev.includes(key)) {
-        return prev.filter(k => k !== key);
-      }
-      const next = [...prev, key];
-      if (allKeys.every(k => next.includes(k))) return [];
-      return next;
-    });
-  };
-
-  const visibilityKeys = VISIBILITY_OPTIONS.filter(o => o.key !== 'all').map(o => o.key);
-
-  const visibilityChipLabel = visibilityFilters.length === 0
-    ? 'Everyone'
-    : visibilityFilters.length === 1
-      ? VISIBILITY_OPTIONS.find(o => o.key === visibilityFilters[0])?.label
-      : `${visibilityFilters.length} Areas`;
-
-  const categoryChipLabel = categoryFilters.length === 0
-    ? 'All'
-    : categoryFilters.length === 1
-      ? categories.find(c => c.id === categoryFilters[0])?.name || 'Category'
-      : `${categoryFilters.length} Categories`;
 
   const createActions = [
     {
       label: 'List an Item',
       testID: 'Feed.create.listing',
       icon: <Ionicons name="basket" size={22}  />,
-      onPress: () => navigation.navigate('CreateListing'),
+      onPress: () => openComposer('CreateListing'),
     },
     {
       label: 'Post in Wanted',
       testID: 'Feed.create.request',
       icon: <Ionicons name="request-note" size={22}  />,
-      onPress: () => navigation.navigate('CreateRequest'),
+      onPress: () => openComposer('CreateRequest'),
     },
   ];
 
   const renderAuthor = (item, { compact = false, showTime = true } = {}) => {
     const time = showTime && formatTimeAgo(item.createdAt);
-    if (item.ownerMasked) return (
+    if (isPreview(item)) return (
       <View style={[styles.tileFooterRow, compact && styles.ribbonAuthor]}>
         <Ionicons name="lock-closed-outline" size={16} color={COLORS.textSecondary} illustrated={false} />
-        <Text style={styles.tileFooterText}>Town listing · Identity hidden</Text>
+        <Text style={styles.tileFooterText}>{item.type === 'request' ? 'Wanted · Identity hidden' : 'Town listing · Identity hidden'}</Text>
         {!!time && <Text maxFontSizeMultiplier={1.4} style={styles.tileTimeText}>{time}</Text>}
       </View>
     );
     const author = item.user || {};
-    const reputation = item.previewOnly ? null : memberReputation(author);
+    const reputation = memberReputation(author);
     const name = `${author.firstName || 'Neighbor'}${author.lastName ? ` ${author.lastName.charAt(0)}.` : ''}`;
     const initials = `${name.charAt(0)}${author.lastName?.charAt(0) || ''}`.toUpperCase();
     const inlineTime = !!time && tileWidth >= 340 && fontScale <= 1.1 && !reputation?.rank;
@@ -529,14 +523,13 @@ export default function FeedScreen({ navigation, route }) {
   // Keep the discussion entry attached to its post without fetching every
   // thread during scrolling. Opening it uses the existing permission checks.
   const renderPublicReplies = (item, { compact = false } = {}) => {
-    if (item.ownerMasked || item.previewOnly) return null;
+    if (isPreview(item)) return null;
     const count = item.commentCount;
     const description = Number.isInteger(count) ? `${count} ${count === 1 ? 'comment' : 'comments'}` : 'Comments';
-    // Leave the author's name room at larger text sizes and on narrow phones.
-    const shortLabel = compact && (fontScale > 1.2 || tileWidth < 330);
     return (
       <HapticPressable
         testID={`Feed.replies.${item.type}.${item.id}`}
+        accessibilityRole="button"
         accessibilityLabel={`Comments on ${item.title}`}
         accessibilityValue={Number.isInteger(count) ? { text: description } : undefined}
         onPress={() => navigation.navigate('ListingDiscussion', item.type === 'request'
@@ -547,7 +540,7 @@ export default function FeedScreen({ navigation, route }) {
       >
         <Ionicons name="chatbubbles-outline" size={20} illustrated={false} color={COLORS.primary} />
         <Text maxFontSizeMultiplier={1.4} style={[styles.publicRepliesText, compact && styles.ribbonRepliesText]}>
-          {shortLabel && Number.isInteger(count) ? count : description}
+          {compact && Number.isInteger(count) ? count : description}
         </Text>
         {!compact && <Text maxFontSizeMultiplier={1.4} style={styles.publicRepliesAction}>View</Text>}
       </HapticPressable>
@@ -559,7 +552,7 @@ export default function FeedScreen({ navigation, route }) {
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
         <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
           <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null} placeholderIcon={listingIcon(item)} style={styles.tileThumbImage} sharedTransitionTag={`listing-photo-${item.id}`} />
-          {!item.ownerMasked && (
+          {!isPreview(item) && (
             <HapticPressable
               testID={`Feed.save.${item.id}`}
               accessibilityRole="button"
@@ -588,6 +581,34 @@ export default function FeedScreen({ navigation, route }) {
       </View>
     </View>
   );
+
+  const renderSeeAll = () => (
+    <HapticPressable accessibilityRole="button" accessibilityLabel="See all Wanted posts"
+      style={styles.seeAll} haptic="selection" onPress={() => setActiveFilters(['requests'])}>
+      <Text style={styles.seeAllText}>See all</Text>
+    </HapticPressable>
+  );
+
+  const renderRequestSummary = item => {
+    const masked = isPreview(item);
+    const photo = !masked && item.user?.profilePhotoUrl;
+    return (
+      <View style={styles.wantedSummary}>
+        <HapticPressable style={styles.wantedLink} testID={`Feed.request.${item.id}`}
+          accessibilityRole="button" accessibilityLabel={`Wanted: ${item.title}`} onPress={() => openFeedItem(item)}>
+          {photo
+            ? <ShimmerImage source={{ uri: photo }} placeholderIcon="person" style={styles.sellerAvatar} />
+            : <RequestTypeIcon type={item.requestType} size={32} />}
+          <View style={styles.wantedCopy}>
+            <Text style={styles.wantedLabel}>{masked ? 'Wanted · Identity hidden' : 'Wanted'}</Text>
+            <Text style={styles.wantedTitle} numberOfLines={fontScale > 1.2 ? 2 : 1}>{item.title}</Text>
+          </View>
+          {carouselRequests.length === 1 && <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />}
+        </HapticPressable>
+        {carouselRequests.length > 1 && renderSeeAll()}
+      </View>
+    );
+  };
 
   const renderRibbonRequest = item => (
     <LayeredCard radius={RADIUS.xl} style={{ marginBottom: SPACING.sm }}>
@@ -664,26 +685,38 @@ export default function FeedScreen({ navigation, route }) {
     ? [...requestCards, ...feed.filter(item => item.type === 'request')].filter((item,index,all) => all.findIndex(other => other.id === item.id) === index) : [];
   const availableFeed = feed.filter(item => item.type !== 'listing' || listingAvailability(item).available);
   const verticalFeed = carouselRequests.length ? availableFeed.filter(item => item.type !== 'request') : availableFeed;
-  const showTownNote = carouselRequests.some(item => item.ownerMasked) || verticalFeed.some(item => item.ownerMasked);
-  const displayFeed = [
-    ...(featuredExchange && (feed.length || carouselRequests.length) ? [{ id:'banners',type:'feed-banners' }] : []),
-    ...(showTownNote ? [{ id: 'town-note', type: 'town-note' }] : []),
-    ...(carouselRequests.length ? [{ id:'request-carousel', type:'request-carousel' }] : []),
-    ...(carouselRequests.length && verticalFeed.length ? [{ id:'available-heading',type:'listing-heading' }] : []), ...verticalFeed,
+  const hasPosts = !!(verticalFeed.length || carouselRequests.length);
+  const compactWanted = !!(verticalFeed.length && carouselRequests.length);
+  const belowFirst = compactWanted && columns === 1 && (height - tabBarHeight < 650 || fontScale > 1.3);
+  const wantedRow = compactWanted
+    ? { id: carouselRequests[0].id, type: 'request-summary', request: carouselRequests[0] }
+    : { id: 'request-carousel', type: 'request-carousel' };
+  const leadingRows = [
+    ...(featuredExchange && hasPosts ? [{ id: 'banners', type: 'feed-banners' }] : []),
+    ...(carouselRequests.length && !belowFirst ? [wantedRow] : []),
   ];
-  const renderItem = ({ item, index }) => {
-    if (item.type === 'town-note') return (
-      <HapticPressable style={styles.townNote} accessibilityRole="button"
-        accessibilityLabel="Identity hidden. Get verified to see who’s sharing"
-        onPress={() => navigation.navigate('IdentityVerification', { source: 'town_browse' })}>
-        <Ionicons name="shield-checkmark" size={20} color={COLORS.primary} />
-        <Text style={styles.townNoteText}>Get verified to see who’s lending in Town.</Text>
-        <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />
-      </HapticPressable>
-    );
+  const displayFeed = [...leadingRows, ...verticalFeed];
+  if (belowFirst) displayFeed.splice(leadingRows.length + 1, 0, wantedRow);
+  // Attach the explanation to the first visible preview instead of pushing
+  // all photos down for a masked item farther down the feed.
+  const firstPreview = displayFeed.find(item => isPreview(item) || isPreview(item.request) ||
+    (item.type === 'request-carousel' && carouselRequests.some(isPreview)));
+  const renderTownNote = () => (
+    <HapticPressable style={styles.townNote} accessibilityRole="button"
+      accessibilityLabel="Identity hidden. Get verified to see who’s sharing"
+      onPress={() => navigation.navigate('IdentityVerification', { source: 'town_browse' })}>
+      <Ionicons name="shield-checkmark" size={20} color={COLORS.primary} />
+      <Text style={styles.townNoteText}>{firstPreview.type === 'listing'
+        ? 'Get verified to see who’s lending in Town.' : 'Get verified to see who’s asking in Town.'}</Text>
+      <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />
+    </HapticPressable>
+  );
+  const renderRow = item => {
+    if (item.type === 'request-summary') return renderRequestSummary(item.request);
     if (item.type === 'request-carousel') return <View style={{ marginBottom: SPACING.lg }}>
       <View style={{ flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:SPACING.sm }}>
-        <Text accessibilityRole="header" style={{ ...TYPOGRAPHY.title3,color:COLORS.primary,fontWeight:'600' }}>Neighbors are looking for</Text>
+        <Text accessibilityRole="header" style={styles.wantedHeading}>Neighbors are looking for</Text>
+        {carouselRequests.length > 1 && renderSeeAll()}
       </View>
       <FlatList horizontal testID="Feed.requests.carousel" data={carouselRequests} keyExtractor={request => request.id}
         showsHorizontalScrollIndicator={false} snapToInterval={requestTileWidth + 12} decelerationRate="fast"
@@ -691,21 +724,18 @@ export default function FeedScreen({ navigation, route }) {
         renderItem={({item:request}) => <View style={{ width:requestTileWidth,marginRight:12 }}>{renderRibbonRequest(request)}</View>} />
     </View>;
     if (item.type === 'feed-banners') return renderBanners();
-    if (item.type === 'listing-heading') return <View style={{ borderTopWidth:1,borderTopColor:COLORS.borderBrown,paddingTop:SPACING.lg,marginBottom:SPACING.md }}>
-      <Text accessibilityRole="header" style={{ ...TYPOGRAPHY.title3,color:COLORS.primary,fontWeight:'600' }}>Available nearby</Text>
-    </View>;
-    if (item.type === 'listing') {
-      return renderListingItem(item, index);
-    }
-    return renderRequestItem(item, index);
+    return item.type === 'listing' ? renderListingItem(item) : renderRequestItem(item);
   };
+  const renderItem = ({ item }) => (
+    <>{renderRow(item)}{firstPreview === item && renderTownNote()}</>
+  );
 
   const startPost = () => {
     if (postType === 'all') return setShowActionSheet(true);
     if (postType === 'sell' || postType === 'giveaway') {
-      return navigation.navigate('CreateListing', { initialListingType: postType });
+      return openComposer('CreateListing', { initialListingType: postType });
     }
-    navigation.navigate('CreateRequest');
+    openComposer('CreateRequest');
   };
 
   const renderEmptyResults = () => {
@@ -716,7 +746,7 @@ export default function FeedScreen({ navigation, route }) {
     if (feedError) return (
       <View style={styles.emptyContainer}>
         <HeroIcon icon="cloud-offline-outline" size={72} />
-        <Text style={styles.emptyTitle}>Couldn’t load nearby items</Text>
+        <Text style={styles.emptyTitle}>{postType === 'requests' ? 'Couldn’t load Wanted' : 'Couldn’t load nearby items'}</Text>
         <Text style={styles.emptySubtitle}>Check your connection and try again.</Text>
         <ActionButton variant="primary" label="Try again" onPress={() => fetchFeed()} />
       </View>
@@ -732,13 +762,13 @@ export default function FeedScreen({ navigation, route }) {
     if (!query && !neighborhood && !extraFilterCount) {
       return (
         <FeedEmptyState type={postType} onPress={startPost}>
-          {postType === 'all' && (hasMore || !user.id
+          {postType === 'all' && (showWelcome || hasMore || !user.id
             ? <Text style={styles.welcomePrivacy}>You choose who sees each post.</Text>
             : <EmptyFeedSharingHint key={user.id} navigation={navigation} refreshing={isRefreshing} onJoined={fetchFeed} />)}
         </FeedEmptyState>
       );
     }
-    const ask = () => query ? navigation.navigate('CreateRequest', { initialTitle: query }) : navigation.navigate('CreateRequest');
+    const ask = () => query ? openComposer('CreateRequest', { initialTitle: query }) : openComposer('CreateRequest');
     return (
       <View style={styles.emptyContainer}>
         <Text style={styles.emptyTitle}>{query ? `No matches for “${query}”` : 'No matches with these filters'}</Text>
@@ -825,7 +855,7 @@ export default function FeedScreen({ navigation, route }) {
           data={columns > 1 ? verticalFeed : displayFeed}
           renderItem={columns > 1 ? info => <View style={{ width: tileWidth }}>{renderItem(info)}</View> : renderItem}
           keyExtractor={(item) => `${item.type}-${item.id}`}
-          contentContainerStyle={[styles.listContent, { maxWidth: feedWidth }]}
+          contentContainerStyle={[styles.listContent, { maxWidth: feedWidth }, showUpdates && { paddingBottom: 80 }]}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
@@ -841,14 +871,42 @@ export default function FeedScreen({ navigation, route }) {
           ListHeaderComponent={
             <>
             <View style={{ height: feedHeader.height }} />
-            {columns > 1 && <View style={{ paddingHorizontal: SPACING.lg }}>{displayFeed.filter(item => ['feed-banners', 'town-note', 'request-carousel', 'listing-heading'].includes(item.type)).map(item => <View key={item.id}>{renderItem({ item })}</View>)}</View>}
+            {showWelcome && (
+              <View style={styles.joined}>
+                <HapticPressable style={styles.joinedAction} accessibilityRole="button"
+                  accessibilityLabel={`You joined ${welcome.name}. Ask for an item`}
+                  onPress={() => {
+                    setWelcome(null);
+                    openComposer('CreateRequest', { initialCommunityId: welcome.id });
+                  }}>
+                  <Ionicons name="neighbors-manage-outline" color={COLORS.primary} size={28} />
+                  <View style={styles.exchangeContent}>
+                    <Text style={styles.exchangeSummary}>You joined {welcome.name}</Text>
+                    <Text style={styles.seeAllText}>Ask for an item</Text>
+                  </View>
+                </HapticPressable>
+                <HapticPressable accessibilityLabel="Dismiss welcome" accessibilityRole="button"
+                  style={styles.joinedClose} onPress={() => setWelcome(null)}>
+                  <Ionicons name="close" color={COLORS.primary} size={20} />
+                </HapticPressable>
+              </View>
+            )}
+            {feedError === 'first' && hasPosts && !isFetching && (
+              <View style={styles.retryRefresh}>
+                <Text style={styles.feedEndText}>Couldn’t refresh posts.</Text>
+                <HapticPressable accessibilityRole="button" style={styles.backToTop} onPress={() => fetchFeed()}>
+                  <Text style={styles.backToTopText}>Try again</Text>
+                </HapticPressable>
+              </View>
+            )}
+            {columns > 1 && <View style={{ paddingHorizontal: SPACING.lg }}>{leadingRows.map(item => <View key={item.id}>{renderItem({ item })}</View>)}</View>}
             </>
           }
           ListHeaderComponentStyle={{ marginHorizontal: -SPACING.lg }}
           onScroll={feedHeader.onScroll}
           scrollEventThrottle={16}
           ListFooterComponent={
-            isLoadingMore ? (
+            feedError === 'first' || (feedError && !hasPosts) ? null : isLoadingMore ? (
               <View style={styles.loadingMore}>
                 <ActivityIndicator size="small" color={COLORS.spinner} />
               </View>
@@ -860,7 +918,7 @@ export default function FeedScreen({ navigation, route }) {
                   <Text style={styles.backToTopText}>{feedError === 'refresh' ? 'Refresh posts' : feedError ? 'Try again' : 'Load more posts'}</Text>
                 </HapticPressable>
               </View>
-            ) : !hasMore && (verticalFeed.length > 0 || carouselRequests.length > 0) ? (
+            ) : !hasMore && hasPosts ? (
               <View style={styles.feedEnd}>
                 <Text style={styles.feedEndText}>You’re all caught up</Text>
                 <HapticPressable accessibilityRole="button" accessibilityLabel="Back to top" style={styles.backToTop}
@@ -873,6 +931,10 @@ export default function FeedScreen({ navigation, route }) {
           }
           ListEmptyComponent={carouselRequests.length ? null : <View>{renderBanners()}{renderEmptyResults()}</View>}
         />
+        {showUpdates && (
+          <ActionButton style={styles.updates} icon="arrow-up" label="Show new posts" variant="primary"
+            onPress={() => fetchFeed(1, false)} />
+        )}
       </View>
 
       {selectedRank && <RankInfoSheet isVisible currentRank={selectedRank.rank} isNew={selectedRank.isNew}
@@ -887,75 +949,16 @@ export default function FeedScreen({ navigation, route }) {
       />
 
 
-      <ActionSheet
-        isVisible={showFiltersSheet}
+      {showFiltersSheet && <FeedFilterSheet categories={categories} categoryFilters={categoryFilters}
+        visibilityFilters={visibilityFilters} neighborhood={neighborhood}
         onClose={() => setShowFiltersSheet(false)}
-        title="Filter posts"
-        actions={[
-          { label: `Visibility · ${visibilityChipLabel}`, accessibilityLabel: 'Filter by visibility', icon: <Ionicons name="neighbors-manage-outline" size={26} />, onPress: () => setActiveDropdown('visibility') },
-          ...(categories.length ? [{ label: `Category · ${categoryChipLabel}`, accessibilityLabel: 'Filter by category', icon: <Ionicons name="grid-outline" size={26} />, onPress: () => setActiveDropdown('category') }] : []),
-          ...(extraFilterCount ? [{ label: 'Clear filters', onPress: () => { setVisibilityFilters([]); setCategoryFilters([]); setNeighborhood(null); } }] : []),
-        ]}
-      />
-
-      <ActionSheet
-        isVisible={activeDropdown === 'visibility'}
-        onClose={() => setActiveDropdown(null)}
-        title={
-          visibilityFilters.length > 0
-            ? <>{'Visibility  '}<Text onPress={() => { setVisibilityFilters([]); setNeighborhood(null); haptics.selection(); }} maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.buttonCaption, color: COLORS.primary }}>Clear</Text></>
-            : 'Visibility'
-        }
-        multiSelect
-        actions={[
-          {
-            label: 'Everyone',
-            icon: visibilityFilters.length === 0
-              ? <Ionicons name="selection-check" size={26} color={COLORS.primary} />
-              : <Ionicons name="selection-check-empty" size={26} illustrated={false} color={COLORS.textMuted} />,
-            onPress: () => { setVisibilityFilters([]); setNeighborhood(null); },
-          },
-          ...VISIBILITY_OPTIONS.filter(o => o.key !== 'all').map(opt => ({
-            label: opt.label,
-            icon: visibilityFilters.includes(opt.key)
-              ? <Ionicons name="selection-check" size={26} color={COLORS.primary} />
-              : <Ionicons name="selection-check-empty" size={26} illustrated={false} color={COLORS.textMuted} />,
-            onPress: opt.key === 'town'
-              ? handleTownToggle
-              : () => { setNeighborhood(null); toggleFilter(opt.key, visibilityKeys, setVisibilityFilters); },
-          })),
-        ]}
-      />
-
-      <ActionSheet
-        isVisible={activeDropdown === 'category'}
-        onClose={() => setActiveDropdown(null)}
-        title={
-          categoryFilters.length > 0
-            ? <>{'Category  '}<Text onPress={() => { setCategoryFilters([]); haptics.selection(); }} maxFontSizeMultiplier={1.4} style={{ ...TYPOGRAPHY.buttonCaption, color: COLORS.primary }}>Clear</Text></>
-            : 'Category'
-        }
-        multiSelect
-        actions={[
-          {
-            label: 'All',
-            icon: categoryFilters.length === 0
-              ? <Ionicons name="selection-check" size={26} color={COLORS.primary} />
-              : <Ionicons name="selection-check-empty" size={26} illustrated={false} color={COLORS.textMuted} />,
-            onPress: () => setCategoryFilters([]),
-          },
-          ...categories.map(cat => ({
-            label: cat.name,
-            icon: categoryFilters.includes(cat.id)
-              ? <Ionicons name="selection-check" size={26} color={COLORS.primary} />
-              : <CategoryIcon icon={cat.icon || 'pricetag-outline'} size={26} />,
-            onPress: () => {
-              const allCatIds = categories.map(c => c.id);
-              toggleFilter(cat.id, allCatIds, setCategoryFilters);
-            },
-          })),
-        ]}
-      />
+        onApply={(audience, selected, group) => {
+          setVisibilityFilters(audience);
+          setCategoryFilters(selected);
+          setNeighborhood(group);
+          setShowFiltersSheet(false);
+        }}
+      />}
 
       <ActionSheet
         isVisible={!!selectedRequest}
@@ -1035,6 +1038,20 @@ export default function FeedScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
+  updates: { position: 'absolute', bottom: SPACING.md, alignSelf: 'center', borderRadius: RADIUS.full, minHeight: 44 },
+  retryRefresh: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: SPACING.sm, marginBottom: SPACING.md },
+  joined: { flexDirection: 'row', alignItems: 'center', marginHorizontal: SPACING.lg, marginBottom: SPACING.md,
+    backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.md },
+  joinedAction: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.md, padding: SPACING.md },
+  joinedClose: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  wantedSummary: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, gap: SPACING.sm },
+  wantedLink: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: SPACING.sm },
+  wantedCopy: { flex: 1, gap: 1 },
+  wantedLabel: { ...TYPOGRAPHY.caption1, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.accent },
+  wantedTitle: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text },
+  wantedHeading: { ...TYPOGRAPHY.title3, color: COLORS.primary, flex: 1 },
+  seeAll: { minHeight: 44, minWidth: 52, justifyContent: 'center', alignItems: 'center' },
+  seeAllText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
   ribbonContent: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.sm, gap: SPACING.md },
   ribbonCopy: { flex: 1, gap: SPACING.sm },
   ribbonLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 24 },
@@ -1184,7 +1201,7 @@ const styles = StyleSheet.create({
   townNoteText: { ...TYPOGRAPHY.bodySmall, flex: 1, color: COLORS.primary },
   exchangeCard: {
     flexDirection: 'row',
-    marginBottom: SPACING.lg,
+    marginBottom: SPACING.sm,
     borderRadius: RADIUS.md,
     overflow: 'hidden',
     backgroundColor: COLORS.primaryMuted,

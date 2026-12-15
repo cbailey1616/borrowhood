@@ -23,6 +23,7 @@ import HapticPressable from '../../components/HapticPressable';
 import SearchBar from '../../components/SearchBar';
 import OnboardingProgressBar from '../../components/OnboardingProgressBar';
 import ActionSheet from '../../components/ActionSheet';
+import { friendshipLabel, friendshipStatus, requestOrAcceptFriend } from '../../utils/friendship';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { inviteMessage, inviteToBorrowhood } from '../../utils/invites';
@@ -38,7 +39,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [addedFriends, setAddedFriends] = useState([]);
+  const [addedFriends, setAddedFriends] = useState({});
 
   // Suggested neighbors
   const [suggestedUsers, setSuggestedUsers] = useState([]);
@@ -107,9 +108,9 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
       if (status !== 'granted') {
         setErrorSheet({
           visible: true,
-          title: 'Permission Required',
+          title: 'Permission required',
           message: canAskAgain
-            ? 'Contact access is needed to find friends who are already on BorrowHood.'
+            ? 'Contact access is needed to find friends who are already on Borrowhood.'
             : 'Contact access was denied. Please enable it in Settings to find friends.',
         });
         if (!canAskAgain) {
@@ -176,8 +177,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const handleAddFriend = async (user) => {
     setAddingFriendId(user.id);
     try {
-      await api.addFriend(user.id);
-      setAddedFriends(prev => [...prev, user.id]);
+      const status = await requestOrAcceptFriend(user);
+      setAddedFriends(prev => ({ ...prev, [user.id]: status }));
       haptics.light();
     } catch (error) {
       setErrorSheet({ visible: true, title: 'Error', message: 'Failed to send friend request.' });
@@ -198,8 +199,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
     }
   };
 
-  const isFriendOrAdded = (userId) =>
-    addedFriends.includes(userId);
+  const statusFor = item => addedFriends[item.id] || friendshipStatus(item);
+  const addedAnyone = Object.keys(addedFriends).length > 0;
 
   const renderUserRow = (item) => (
     <View style={styles.friendCard} key={item.id}>
@@ -212,23 +213,24 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
           <Text maxFontSizeMultiplier={1.4} style={styles.friendName}>{item.firstName} {item.lastName}</Text>
           {item.city && <Text style={styles.friendLocation}>{item.city}, {item.state}</Text>}
         </View>
-        {item.isFriend || isFriendOrAdded(item.id) ? (
+        {['accepted', 'pending'].includes(statusFor(item)) ? (
           <View style={styles.requestedBadge}>
             <Text maxFontSizeMultiplier={1.4} style={styles.requestedText}>
-              {item.isFriend ? 'Friends' : 'Requested'}
+              {friendshipLabel(statusFor(item))}
             </Text>
           </View>
         ) : (
           <HapticPressable
             style={[styles.addButton, addingFriendId === item.id && { opacity: 0.5 }]}
             onPress={() => handleAddFriend(item)}
-            disabled={addingFriendId === item.id}
+            accessibilityLabel={friendshipLabel(statusFor(item))}
+            disabled={!!addingFriendId}
             haptic="light"
           >
             {addingFriendId === item.id ? (
               <ActivityIndicator color={COLORS.spinner} size="small" />
             ) : (
-              <Ionicons name="person-add-outline" size={22} color={COLORS.primary} />
+              <Text style={styles.requestedText}>{friendshipLabel(statusFor(item))}</Text>
             )}
           </HapticPressable>
         )}
@@ -333,11 +335,11 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
         ) : (
           <FlatList
             data={[
-              ...(showContactMatches ? [{ type: 'header', key: 'contacts-header', title: 'From Your Contacts' }] : []),
+              ...(showContactMatches ? [{ type: 'header', key: 'contacts-header', title: 'From your contacts' }] : []),
               ...contactMatches.map(u => ({ ...u, type: 'user', key: `contact-${u.id}` })),
               ...(showSuggested ? [{ type: 'header', key: 'suggested-header', title: 'Your Neighbors' }] : []),
               ...suggestedUsers.map(u => ({ ...u, type: 'user', key: `suggested-${u.id}` })),
-              ...(showPhoneContacts ? [{ type: 'header', key: 'invite-header', title: 'Invite to BorrowHood' }] : []),
+              ...(showPhoneContacts ? [{ type: 'header', key: 'invite-header', title: 'Invite to Borrowhood' }] : []),
               ...(!showSearch && contactMatches.length === 0 ? phoneContacts.slice(0, 50).map(c => ({ ...c, type: 'contact', key: `phone-${c.id}` })) : []),
             ]}
             keyExtractor={(item) => item.key || item.id}
@@ -384,9 +386,9 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
               style={styles.primaryButton}
             >
               <Text style={styles.primaryButtonText}>
-                {addedFriends.length > 0 ? 'Continue' : 'Skip for now'}
+                {addedAnyone ? 'Continue' : 'Skip for now'}
               </Text>
-              {addedFriends.length > 0 && <Ionicons name="arrow-forward" size={22} illustrated={false} color={COLORS.white} />}
+              {addedAnyone && <Ionicons name="arrow-forward" size={22} illustrated={false} color={COLORS.white} />}
             </LinearGradient>
           </HapticPressable>
         </View>
@@ -497,8 +499,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   addButton: {
-    width: 44,
-    height: 44,
+    maxWidth: '46%', minHeight: 44, paddingHorizontal: SPACING.sm,
     borderRadius: RADIUS.full,
     backgroundColor: 'transparent',
     alignItems: 'center',

@@ -21,8 +21,29 @@ router.get('/capabilities', authenticate, async (req, res) => {
     const index = await query("SELECT to_regclass('idx_messages_client_request') AS ready");
     const threads = await query(`SELECT COUNT(*)::int AS count FROM information_schema.columns
       WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name IN ('parent_id','reply_to_id')`);
-    res.json({ idempotentMessages: schema.rows[0]?.count === 2 && !!index.rows[0]?.ready, threadedMessages: threads.rows[0]?.count === 2 });
+    const idempotentMessages = schema.rows[0]?.count === 2 && !!index.rows[0]?.ready;
+    res.json({ idempotentMessages, deliveryLookup: idempotentMessages, threadedMessages: threads.rows[0]?.count === 2 });
   } catch { res.json({ idempotentMessages: false }); }
+});
+
+// Delivery checks reveal only whether the signed-in sender's own immutable
+// request was accepted. Recipient activity, text and attachments stay private.
+router.get('/delivery/:clientRequestId', authenticate, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { clientRequestId } = req.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientRequestId)) {
+    return res.status(400).json({ error: 'Invalid send attempt' });
+  }
+  try {
+    const result = await query(
+      'SELECT conversation_id FROM messages WHERE sender_id = $1 AND client_request_id = $2',
+      [req.user.id, clientRequestId]
+    );
+    const message = result.rows[0];
+    res.json(message ? { delivered: true, conversationId: message.conversation_id } : { delivered: false });
+  } catch {
+    res.status(503).json({ error: 'Could not check delivery' });
+  }
 });
 
 // ============================================
@@ -56,6 +77,7 @@ router.get('/conversations', authenticate, async (req, res) => {
          END as other_photo_url,
          CASE WHEN c.user1_id = $1 THEN u2.is_verified ELSE u1.is_verified END AS other_verified,
          m.content as last_message,
+         m.parent_id as last_message_parent_id,
          m.created_at as last_message_at,
          m.sender_id as last_message_sender,
          m.deleted_at as last_message_deleted_at,
@@ -66,10 +88,10 @@ router.get('/conversations', authenticate, async (req, res) => {
        JOIN users u2 ON c.user2_id = u2.id
        LEFT JOIN listings l ON c.listing_id = l.id AND ${listingAccessSql('l', '$1')}
        LEFT JOIN LATERAL (
-         SELECT content, created_at, sender_id, deleted_at, image_url
+         SELECT content, created_at, sender_id, deleted_at, image_url, parent_id
          FROM messages
          WHERE conversation_id = c.id
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, id DESC
          LIMIT 1
        ) m ON true
        WHERE c.user1_id = $1 OR c.user2_id = $1
@@ -93,6 +115,7 @@ router.get('/conversations', authenticate, async (req, res) => {
       },
       lastMessage: c.last_message_deleted_at ? 'This message was deleted' : c.last_message_image_url && !c.last_message ? 'Sent a photo' : c.last_message,
       lastMessageAt: c.last_message_at,
+      lastMessageParentId: c.last_message_parent_id || null,
       lastMessageSenderId: c.last_message_sender,
       unreadCount: parseInt(c.unread_count) || 0,
       createdAt: c.created_at,

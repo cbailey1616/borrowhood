@@ -730,6 +730,11 @@ export async function runMigrations() {
     logger.info('Migrations check complete');
   } catch (err) {
     logger.error('Migration error:', err);
-    // Don't crash the server on migration errors - log and continue
+    // Legacy upgrades may log non-critical errors. Still require the columns
+    // used by every chat, plan and exchange read before accepting traffic.
   }
+  await query(`SELECT seen.message_id, seen.user_id, item.wanted_request_id,
+      report.transaction_id, report.response_due_at
+    FROM community_chat_seen seen CROSS JOIN borrow_project_items item
+      CROSS JOIN return_reports report LIMIT 0`);
 }

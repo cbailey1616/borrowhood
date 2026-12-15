@@ -13,6 +13,7 @@ const mockUser = {
 
 const mockParentNavigate = jest.fn();
 const mockShowToast = jest.fn();
+const mockRequestPushPermission = jest.fn();
 const mockNavigation = {
   navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(),
   addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn(), navigate: mockParentNavigate }),
@@ -20,7 +21,7 @@ const mockNavigation = {
 };
 
 jest.mock('../../src/context/AuthContext', () => ({
-  useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }),
+  useAuth: () => ({ user: mockUser, requestPushPermission: mockRequestPushPermission, isLoading: false, isAuthenticated: true }),
 }));
 jest.mock('../../src/context/ErrorContext', () => ({
   useError: () => ({ showError: jest.fn(), showToast: mockShowToast }),
@@ -733,4 +734,45 @@ it('stays on Messages when focus resumes after opening a conversation', async ()
   screen.rerender(<Screen navigation={mockNavigation} onRead={()=>{}} />);
   await waitFor(()=>expect(screen.getByRole('tab',{name:'Messages'}).props.accessibilityState.selected).toBe(true));
   expect(screen.getByText('See you soon')).toBeTruthy();
+});
+
+
+it('offers an undecided notification permission in the app without opening Settings', async () => {
+  Notifications.getPermissionsAsync.mockResolvedValueOnce({ status: 'undetermined', canAskAgain: true })
+    .mockResolvedValueOnce({ status: 'granted' });
+  const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+  try {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const button = await screen.findByLabelText('Turn on notifications');
+    expect(mockRequestPushPermission).not.toHaveBeenCalled();
+    fireEvent.press(button);
+    await waitFor(() => expect(screen.queryByLabelText('Turn on notifications')).toBeNull());
+    expect(mockRequestPushPermission).toHaveBeenCalledWith('settings');
+    expect(open).not.toHaveBeenCalled();
+  } finally { open.mockRestore(); }
+});
+
+it('opens the previewed reply directly from either type of Inbox row', async () => {
+  api.getConversations.mockResolvedValue([
+    { id: 'conv', otherUser: { firstName: 'Sam' }, lastMessage: 'Tomorrow?', lastMessageParentId: 'post', unreadCount: 1 },
+    { id: 'community:g', kind: 'community', name: 'Maple', communityId: 'g', lastMessage: 'At noon', lastMessageParentId: 'root' },
+  ]);
+  const Screen = require('../../src/screens/InboxScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'messages' } }} />);
+  fireEvent.press(await screen.findByText('Reply · Tomorrow?'));
+  expect(mockParentNavigate).toHaveBeenCalledWith('Chat', { conversationId: 'conv', threadId: 'post' });
+  fireEvent.press(screen.getByText('Reply · At noon'));
+  expect(mockParentNavigate).toHaveBeenCalledWith('CommunityChat', { communityId: 'g', communityName: 'Maple', threadId: 'root' });
+  expect(api.markConversationRead).not.toHaveBeenCalled();
+});
+
+it('routes an open borrower return report directly to Return Help with the deadline', async () => {
+  const transaction = { id: 'loan', status: 'picked_up', isBorrower: true, borrower: { id: mockUser.id },
+    listing: { title: 'Wheelbarrow' }, returnReport: { status: 'open', responseDueAt: '2030-04-13T15:00:00Z' } };
+  api.getTransactions.mockResolvedValue([transaction]);
+  const Screen = require('../../src/screens/InboxScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  fireEvent.press(await screen.findByText(/Reply by/));
+  expect(mockParentNavigate).toHaveBeenCalledWith('ReturnHelp', { transaction });
 });

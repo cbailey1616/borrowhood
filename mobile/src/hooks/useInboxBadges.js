@@ -7,6 +7,7 @@ import api from '../services/api';
 import { subscribeInboxChanges } from '../utils/inboxUpdates';
 
 const EMPTY_COUNTS = { messages: 0, notifications: 0, actions: 0, total: 0 };
+export const FeedUpdateContext = createContext(false);
 export const FeedSeenContext = createContext(() => {});
 const timestamp = value => new Date(value).getTime() || 0;
 

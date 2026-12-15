@@ -23,7 +23,7 @@ describe('UserProfileScreen', () => {
   it('shows verified badge', async () => {
     const Screen = require('../../src/screens/UserProfileScreen').default;
     const { findByLabelText, queryByText } = render(<Screen navigation={mockNavigation} route={route} />);
-    await findByLabelText('Verified identity');
+    await findByLabelText('Identity verified. About identity checks');
     expect(queryByText('Verified identity')).toBeNull();
   });
   it('explains the verification marker and uses the public name for photo initials', async () => {
@@ -33,7 +33,7 @@ describe('UserProfileScreen', () => {
     await screen.findByText('Avery Cole');
     expect(screen.getByText('AC')).toBeTruthy();
     expect(screen.getByText(/Boston, MA.*Joined May 2026/)).toBeTruthy();
-    fireEvent.press(screen.getByText('About identity checks'));
+    fireEvent.press(screen.getByText('Identity verified'));
     expect(screen.getByText('This person verified their identity through Stripe.')).toBeTruthy();
     fireEvent.press(screen.getByText('Got it'));
     expect(screen.queryByText('This person verified their identity through Stripe.')).toBeNull();
@@ -44,7 +44,7 @@ describe('UserProfileScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Alice Jones');
     expect(screen.queryByLabelText('Verified identity')).toBeNull();
-    expect(screen.queryByText('About identity checks')).toBeNull();
+    expect(screen.queryByText('Identity verified')).toBeNull();
   });
   it('shows Add Friend button for non-friend', async () => {
     const Screen = require('../../src/screens/UserProfileScreen').default;
@@ -123,7 +123,8 @@ describe('UserProfileScreen', () => {
     await screen.findByText('15 completed exchanges');
     const identity = within(screen.getByTestId('MemberSummary.identity'));
     expect(identity.getByText('Alice Jones')).toBeTruthy();
-    expect(identity.getByLabelText('Verified identity')).toBeTruthy();
+    expect(identity.queryByLabelText('Verified identity')).toBeNull();
+    expect(screen.getAllByLabelText('Identity verified. About identity checks')).toHaveLength(1);
     expect(screen.getByText('Boston, MA')).toBeTruthy();
     expect(screen.getByText('Archer')).toBeTruthy();
     expect(screen.getByText('90% positive · 10 ratings')).toBeTruthy();
@@ -164,8 +165,8 @@ describe('UserProfileScreen', () => {
 it('offers report and block from another member’s profile', async () => {
   const Screen = require('../../src/screens/UserProfileScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-2' } }} />);
+  fireEvent.press(await screen.findByText('Report or block'));
   await screen.findByText('Report user');
-  expect(screen.getByText('Safety')).toBeTruthy();
   expect(screen.queryByText('More')).toBeNull();
   expect(screen.getByText('Block user')).toBeTruthy();
   expect(api.getUserSafety).toHaveBeenCalledWith('user-2');
@@ -174,6 +175,7 @@ it('does not offer report/block for your own profile', async () => {
   const Screen = require('../../src/screens/UserProfileScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-1' } }} />);
   await screen.findByText('Alice Jones');
+  expect(screen.queryByText('Report or block')).toBeNull();
   expect(screen.queryByText('Report user')).toBeNull();
   expect(screen.queryByText('Block user')).toBeNull();
 });
@@ -186,4 +188,24 @@ it('clears a previously visible profile after access is revoked on focus', async
  const focus=mockNavigation.addListener.mock.calls.find(([event])=>event==='focus')[1];
  await act(async()=>focus());
  expect(screen.queryByText(/Alice/)).toBeNull();
+});
+
+it('offers a retry on a network failure without implying a profile is missing', async () => {
+  api.getUser.mockRejectedValueOnce(new Error('offline'));
+  const Screen = require('../../src/screens/UserProfileScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-2' } }} />);
+  fireEvent.press(await screen.findByText('Try again'));
+  await screen.findByText('Alice Jones');
+});
+
+it('keeps unblock reachable and disables messaging and friendship while blocked', async () => {
+  api.getUserSafety.mockResolvedValueOnce({ blocked: true }).mockResolvedValueOnce({ blocked: true });
+  const Screen = require('../../src/screens/UserProfileScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { id: 'user-2' } }} />);
+  const options = await screen.findByLabelText('Report or unblock');
+  expect(screen.getByText('Blocked')).toBeDisabled();
+  expect(screen.getByLabelText('Add friend')).toBeDisabled();
+  fireEvent.press(options);
+  await screen.findByText('Unblock user');
+  expect(api.unblockUser).not.toHaveBeenCalled();
 });

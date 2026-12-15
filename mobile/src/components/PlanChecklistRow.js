@@ -17,6 +17,7 @@ export default function PlanChecklistRow({
   onRemove,
   onOwned,
   onFind,
+  onRequest,
   onExchange,
   onReset,
 }) {
@@ -24,13 +25,14 @@ export default function PlanChecklistRow({
   const linked = !!item.transactionId;
   const nearby = !!item.matches?.length;
   const needsItem = !creating && !editing && !linked && !item.owned;
+  const requestOnly = needsItem && !nearby && !!item.wantedRequestId;
   const due =
     linked && item.endDate && ['approved', 'paid', 'picked_up'].includes(item.transactionStatus)
       ? formatCalendarDate(item.endDate, { month: 'short', day: 'numeric' })
       : null;
   return (
     <View style={styles.row}>
-      {!creating && !editing && !linked && (
+      {!editing && !linked && (
         <HapticPressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: !!item.owned, disabled: busy }}
@@ -55,15 +57,15 @@ export default function PlanChecklistRow({
       <View style={styles.copy}>
         {needsItem ? (
           <HapticPressable
-            accessibilityLabel={nearby ? `Find ${item.label}` : `Ask neighbors for ${item.label}`}
-            accessibilityHint={nearby ? state.label : 'Opens a Wanted draft'}
-            onPress={onFind}
+            accessibilityLabel={requestOnly ? `View request for ${item.label}` : nearby ? `Find ${item.label}` : `Ask neighbors for ${item.label}`}
+            accessibilityHint={nearby || requestOnly ? state.label : 'Opens a Wanted draft'}
+            onPress={requestOnly ? onRequest : onFind}
             disabled={busy}
             style={styles.titleRow}
           >
             <Text style={styles.title}>{item.label}</Text>
             <View style={styles.subtitle}>
-              <Text style={styles.link}>{nearby ? state.label : 'Ask neighbors'}</Text>
+              <Text style={styles.link}>{nearby || requestOnly ? state.label : 'Ask neighbors'}</Text>
               <Icon name="chevron-forward" size={16} />
             </View>
           </HapticPressable>
@@ -71,15 +73,20 @@ export default function PlanChecklistRow({
           <HapticPressable
             accessibilityLabel={`Edit or remove ${item.label}`}
             disabled={busy}
-            accessibilityHint={[!creating && (linked || item.owned) && state.label, due && `Return by ${due}`]
+            accessibilityHint={[(linked || item.owned) && state.label, due && `Return by ${due}`]
               .filter(Boolean)
               .join('. ')}
             onPress={onOptions}
             style={styles.titleRow}
           >
             <Text style={styles.title}>{item.label}</Text>
-            {!creating && (linked || item.owned) && <Text style={styles.detail}>{state.label}</Text>}
+            {(linked || item.owned) && <Text style={styles.detail}>{state.label}</Text>}
             {!!due && <Text style={styles.detail}>Return by {due}</Text>}
+          </HapticPressable>
+        )}
+        {!!item.wantedRequestId && !editing && !requestOnly && (
+          <HapticPressable accessibilityLabel={`View request for ${item.label}`} onPress={onRequest} style={styles.find}>
+            <Text style={styles.link}>Asked · View request</Text>
           </HapticPressable>
         )}
         {linked && (

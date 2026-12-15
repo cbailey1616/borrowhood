@@ -44,6 +44,28 @@ router.post('/content/:type/:id/:action', reportLimit, async (req, res) => {
     res.json({ ok: true });
   } catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : 'Could not complete that action. Please try again.' }); }
 });
+// Return only blocks initiated by this member. Never reveal an incoming block,
+// contact details, photos, or a legal name behind a chosen display name.
+router.get('/blocked', async (req, res) => {
+  const { after } = req.query;
+  if (after !== undefined && (typeof after !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(after))) {
+    return res.status(400).json({ error: 'Invalid page.' });
+  }
+  try {
+    const { rows } = await query(`
+      SELECT b.blocked_id AS id, COALESCE(NULLIF(TRIM(u.display_name), ''),
+        NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM(u.first_name), ''), LEFT(NULLIF(TRIM(u.last_name), ''), 1) || '.')), ''),
+        'Neighbor') AS name
+      FROM user_blocks b JOIN users u ON u.id=b.blocked_id
+      WHERE b.user_id=$1 AND ($2::uuid IS NULL OR b.blocked_id > $2)
+      ORDER BY b.blocked_id LIMIT 51`, [req.user.id, after ?? null]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ people: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null });
+  } catch {
+    res.status(500).json({ error: 'Could not load blocked people.' });
+  }
+});
 router.param('userId', async (req, res, next, id) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) || id === req.user.id) return res.status(400).json({ error: 'Choose another user' });
   try {

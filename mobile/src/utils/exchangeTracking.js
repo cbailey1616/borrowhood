@@ -1,4 +1,5 @@
 import { exchangeIsActive, exchangeHomeAction, exchangeStatus, isBorrower } from './homeAction';
+import { needsReturnResponse, returnResponseLabel } from './returnReport';
 import { groupPendingExchanges } from './requestActivity';
 import { isTransferListing } from './directFee';
 import { parseCalendarDate, formatCalendarDate } from './calendarDate';
@@ -30,11 +31,19 @@ function returnDate(transaction, now) {
 }
 
 export function trackedExchanges(transactions = [], userId, now = new Date(), disputes = []) {
-  const active = transactions.filter(transaction => belongsToUser(transaction, userId) && exchangeIsActive(transaction));
+  const active = transactions.filter(transaction => belongsToUser(transaction, userId) && (exchangeIsActive(transaction) || needsReturnResponse(transaction)));
   return groupPendingExchanges(active, userId).map(transaction => {
     const borrower = isBorrower(transaction, userId);
     const neighbor = borrower ? transaction.lender : transaction.borrower;
     const name = neighbor?.firstName || 'your neighbor';
+    if (needsReturnResponse(transaction)) {
+      return {
+        id: transaction.id, transaction, section: 'needs-you', title: transaction.listing?.title || 'Item unavailable',
+        person: `Return report from ${name}`, status: returnResponseLabel(transaction, now),
+        label: 'View report and respond', destination: { name: 'ReturnHelp', params: { transaction } },
+        priority: -1, time: Date.parse(transaction.returnReport.responseDueAt) || 0,
+      };
+    }
     const action = exchangeHomeAction(transaction, userId, now);
     const due = returnDate(transaction, now);
     const dispute = disputes.find(item => item.transactionId === transaction.id

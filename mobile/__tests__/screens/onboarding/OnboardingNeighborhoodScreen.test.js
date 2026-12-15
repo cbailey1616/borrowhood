@@ -3,6 +3,7 @@ import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import api from '../../../src/services/api';
 import Screen from '../../../src/screens/onboarding/OnboardingNeighborhoodScreen';
+import { takeWelcomeNeighborhood } from '../../../src/utils/welcomeNeighborhood';
 import navigationVisit from '../../setup/navigationVisit';
 let visit;
 let navigation;
@@ -12,6 +13,7 @@ jest.mock('../../../src/context/AuthContext', () => ({ useAuth: () => ({ user: m
 const neighborhood = { id: 'n-1', name: 'Oak Street', memberCount: 12, isMember: false };
 beforeEach(() => {
   jest.clearAllMocks();
+  takeWelcomeNeighborhood(mockUser.id);
   visit = navigationVisit();
   navigation = visit.navigation;
   api.getCommunities.mockResolvedValue([]);
@@ -53,7 +55,7 @@ it('joins only the selected neighborhood before advancing', async () => {
   const screen = render(<Screen navigation={navigation} />);
   fireEvent.press(await screen.findByRole('radio', { name: 'Oak Street, 12 neighbors' }));
   expect(screen.queryByLabelText('Search neighborhoods')).toBeNull();
-  expect(screen.getByText('Joining lets other members see you in the group. Your pickup address stays private.')).toBeTruthy();
+  expect(screen.getByText('Members can see you joined. Your pickup address stays private.')).toBeTruthy();
   expect(api.joinCommunity).not.toHaveBeenCalled();
   await press(screen, 'Join Oak Street');
   expect(api.joinCommunity).toHaveBeenCalledTimes(1);
@@ -203,4 +205,15 @@ it('locks repeated skips and ignores a completion after the screen loses focus',
   act(() => visit.blur());
   await act(async () => finish({}));
   expect(mockRefreshUser).not.toHaveBeenCalled();
+});
+
+it('explains the chosen group and passes its name and id to Home just once after joining', async () => {
+  api.getCommunities.mockResolvedValue([{ ...neighborhood, description: 'Between Main and the park' }]);
+  const screen = render(<Screen navigation={navigation} />);
+  fireEvent.press(await screen.findByRole('radio', { name: /Oak Street/ }));
+  expect(screen.getByText('Between Main and the park')).toBeTruthy();
+  expect(takeWelcomeNeighborhood(mockUser.id)).toBeUndefined();
+  await press(screen, 'Join Oak Street');
+  expect(takeWelcomeNeighborhood(mockUser.id)).toEqual({ id: 'n-1', name: 'Oak Street' });
+  expect(takeWelcomeNeighborhood(mockUser.id)).toBeUndefined();
 });

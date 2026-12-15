@@ -4,9 +4,9 @@ import HapticPressable from './HapticPressable';
 import Icon from './Icon';
 import { COLORS, RADIUS, TYPOGRAPHY } from '../utils/config';
 
-function Benefit({ icon, title, children }) {
+function Benefit({ icon, title, children, compact }) {
   return (
-    <View style={styles.row} accessible>
+    <View style={[styles.row, compact && styles.compactRow]} accessible>
       <Icon name={icon} size={28} color={COLORS.primary} />
       <View style={styles.copy}>
         <Text style={styles.heading}>{title}</Text>
@@ -17,16 +17,16 @@ function Benefit({ icon, title, children }) {
 }
 
 // Keep the distinction readable even before native illustration decoding finishes.
-export default function VerificationComparison({ collapsible = false }) {
+export default function VerificationComparison({ collapsible = false, compact = false }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <>
       <View style={styles.card}>
-        <Benefit icon="people" title="Meet more lenders">
+        <Benefit compact={compact} icon="people" title="Meet more lenders">
           See who’s lending across town and ask to borrow their items.
         </Benefit>
         <View style={styles.rule} />
-        <Benefit icon="identity-seal" title="A badge on your profile">
+        <Benefit compact={compact} icon="identity-seal" title="A badge on your profile">
           Neighbors can see you’ve verified your identity.
         </Benefit>
       </View>
@@ -52,6 +52,7 @@ export default function VerificationComparison({ collapsible = false }) {
 const styles = StyleSheet.create({
   card: { backgroundColor: COLORS.surface, borderRadius: RADIUS.xl, borderWidth: 1, borderColor: COLORS.borderLight, paddingHorizontal: 18 },
   row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingVertical: 14 },
+  compactRow: { paddingVertical: 9 },
   rule: { marginLeft: 42, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.border },
   copy: { flex: 1, gap: 4 },
   heading: { ...TYPOGRAPHY.headline, color: COLORS.text },

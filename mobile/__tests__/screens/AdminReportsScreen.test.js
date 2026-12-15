@@ -96,3 +96,25 @@ it('offers retry after a failure without showing a false empty queue', async () 
   fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('Ladder')).toBeTruthy();
 });
+
+it('filters the whole queue from status counts and toggles back to pending', async () => {
+  const screen = await open();
+  for (const [label, state] of [['Ready to review: 20','ready'], ['Waiting for response: 8','waiting'], ['Appeals: 2','appeal'], ['Appeals: 2','pending']]) {
+    fireEvent.press(await screen.findByLabelText(label));
+    await waitFor(() => expect(api.getAdminReports).toHaveBeenLastCalledWith('all', state, 1));
+  }
+  expect((await screen.findByLabelText('Appeals: 2')).props.accessibilityState.selected).toBe(false);
+});
+
+it('keeps the second page in view while refreshing after review', async () => {
+  api.getAdminReports.mockResolvedValueOnce(result([missing], { hasMore: true }));
+  const screen = await open();
+  api.getAdminReports.mockResolvedValueOnce(result([damage], { page: 2 }));
+  fireEvent.press(screen.getByRole('button', { name: 'Load more reports' }));
+  await screen.findByText('Pressure washer');
+  api.getAdminReports.mockResolvedValueOnce(result([missing], { hasMore: true }))
+    .mockResolvedValueOnce(result([{ ...damage, title: 'Updated report' }], { page: 2 }));
+  await act(async () => { onFocus(); });
+  await screen.findByText('Updated report');
+  expect(api.getAdminReports).toHaveBeenLastCalledWith('all', 'pending', 2);
+});

@@ -1,3 +1,4 @@
+import { friendshipLabel, friendshipStatus, requestOrAcceptFriend } from '../utils/friendship';
 import RefreshControl from '../components/HapticRefreshControl';
 import TextInput from '../components/AppTextInput';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -6,7 +7,7 @@ import {
   Text,
   StyleSheet,
   FlatList,
-  Image,
+  useWindowDimensions,
   ActivityIndicator,
   Linking,
 } from 'react-native';
@@ -36,6 +37,13 @@ export default function FriendsScreen({ navigation, route }) {
   const [contactMatches, setContactMatches] = useState([]);
   const [nonUserContacts, setNonUserContacts] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
+  const [contactsError, setContactsError] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchVersion, setSearchVersion] = useState(0);
+  const { width, fontScale } = useWindowDimensions();
+  const stackPerson = width < 390 || fontScale > 1.15;
+  const contactVersion = useRef(0);
+  const adding = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingRequests, setIsLoadingRequests] = useState(true);
   const [friendsError, setFriendsError] = useState(false);
@@ -80,10 +88,15 @@ export default function FriendsScreen({ navigation, route }) {
   }, []);
 
   const fetchContactMatches = useCallback(async () => {
+    const version = ++contactVersion.current;
+    setContactsError(false);
+    setContactMatches([]);
+    setNonUserContacts([]);
     setIsLoadingContacts(true);
     try {
       // Check current permission without prompting
       let { status } = await Contacts.getPermissionsAsync();
+      if (version !== contactVersion.current) return;
 
       // If undetermined, show the system prompt
       if (status === 'undetermined') {
@@ -91,24 +104,17 @@ export default function FriendsScreen({ navigation, route }) {
         status = result.status;
       }
 
+      if (version !== contactVersion.current) return;
       setContactsPermission(status);
 
-      if (status !== 'granted') {
-        setIsLoadingContacts(false);
-        setContactsFetched(true);
-        return;
-      }
+      if (status !== 'granted') return;
 
       // Get contacts with phone numbers
       const { data } = await Contacts.getContactsAsync({
         fields: [Contacts.Fields.PhoneNumbers, Contacts.Fields.Name],
       });
 
-      if (data.length === 0) {
-        setIsLoadingContacts(false);
-        setContactsFetched(true);
-        return;
-      }
+      if (version !== contactVersion.current || !data.length) return;
 
       // Extract all phone numbers
       const phoneNumbers = [];
@@ -116,14 +122,15 @@ export default function FriendsScreen({ navigation, route }) {
       const allContacts = []; // All contacts with a phone for invite
 
       data.forEach(contact => {
-        if (contact.phoneNumbers && contact.phoneNumbers.length > 0) {
-          const firstPhone = contact.phoneNumbers[0].number;
+        const numbers = contact.phoneNumbers?.filter(phone => !!phone.number);
+        if (numbers?.length) {
+          const firstPhone = numbers[0].number;
           const contactInfo = {
             name: contact.name || 'Unknown',
             phone: firstPhone,
           };
 
-          contact.phoneNumbers.forEach(phone => {
+          numbers.forEach(phone => {
             const digits = phone.number.replace(/\D/g, '');
             const normalized = digits.slice(-10);
             if (normalized.length >= 7) {
@@ -137,43 +144,21 @@ export default function FriendsScreen({ navigation, route }) {
         }
       });
 
-      // Show all phone contacts immediately as invite-able
       setNonUserContacts(allContacts);
-
-      // Then try to find matches on server
-      let matches = [];
-      try {
-        if (phoneNumbers.length > 0) {
-          matches = await api.matchContacts(phoneNumbers);
-        }
-      } catch (err) {
-        console.error('Server contact match failed:', err);
-        // Phone contacts still show even if server match fails
-      }
-
-      // Add contact name to matches
-      const matchesWithNames = matches.map(m => ({
-        ...m,
-        contactName: contactMap.get(m.matchedPhone)?.name,
-      }));
-
-      setContactMatches(matchesWithNames);
-
-      // Update non-user contacts by removing matched Borrowhood users
-      if (matches.length > 0) {
-        const matchedPhones = new Set(matches.map(m => m.matchedPhone));
-        const nonUsers = allContacts.filter(contact => {
-          const digits = contact.phone.replace(/\D/g, '').slice(-10);
-          return !matchedPhones.has(digits);
-        });
-        setNonUserContacts(nonUsers);
-      }
-
-    } catch (error) {
-      console.error('Failed to fetch contacts:', error);
+      const matches = phoneNumbers.length ? await api.matchContacts(phoneNumbers) : [];
+      if (version !== contactVersion.current) return;
+      const matchedContacts = new Set(matches.map(person => contactMap.get(person.matchedPhone)));
+      setContactMatches(matches.map(person => ({
+        ...person, contactName: contactMap.get(person.matchedPhone)?.name,
+      })));
+      setNonUserContacts(allContacts.filter(contact => !matchedContacts.has(contact)));
+    } catch {
+      if (version === contactVersion.current) setContactsError(true);
     } finally {
-      setIsLoadingContacts(false);
-      setContactsFetched(true);
+      if (version === contactVersion.current) {
+        setIsLoadingContacts(false);
+        setContactsFetched(true);
+      }
     }
   }, []);
 
@@ -186,6 +171,7 @@ export default function FriendsScreen({ navigation, route }) {
     const unsubscribe = navigation.addListener('focus', () => {
       fetchFriends();
       fetchFriendRequests();
+      if (activeTab === 'search') setSearchVersion(v => v + 1);
       // Re-check contacts permission when returning from Settings
       if (activeTab === 'contacts') {
         setContactsFetched(false);
@@ -201,7 +187,8 @@ export default function FriendsScreen({ navigation, route }) {
       setContactsFetched(false);
       fetchContactMatches();
     }
-  }, [activeTab]);
+    return () => { contactVersion.current += 1; };
+  }, [activeTab, fetchContactMatches]);
 
   // Auto-focus search input when switching to search tab
   useEffect(() => {
@@ -213,8 +200,9 @@ export default function FriendsScreen({ navigation, route }) {
 
   // Search for users
   useEffect(() => {
+    setSearchResults([]);
+    setSearchError(false);
     if (activeTab !== 'search' || search.length < 2) {
-      setSearchResults([]);
       setIsSearching(false);
       return;
     }
@@ -226,14 +214,14 @@ export default function FriendsScreen({ navigation, route }) {
         const results = await api.searchUsers(search);
         if (!cancelled) setSearchResults(results);
       } catch (error) {
-        console.error('Search failed:', error);
+        if (!cancelled) setSearchError(true);
       } finally {
         if (!cancelled) setIsSearching(false);
       }
     }, 300);
 
     return () => { cancelled = true; clearTimeout(timeoutId); };
-  }, [search, activeTab]);
+  }, [search, activeTab, searchVersion]);
 
   const onRefresh = async () => {
     setIsRefreshing(true);
@@ -279,46 +267,37 @@ export default function FriendsScreen({ navigation, route }) {
     // Add stable keys to non-user contacts
     const inviteContacts = nonUserContacts.map((contact, idx) => ({
       ...contact,
-      _inviteKey: `invite-${contact.phone?.replace(/\D/g, '').slice(-10) || idx}`,
+      _inviteKey: `invite-${idx}`,
     }));
     // Add a separator header between matched and invite sections
     const sections = [...contactMatches];
     if (contactMatches.length > 0 && inviteContacts.length > 0) {
-      sections.push({ _sectionHeader: 'Invite Your Contacts', _inviteKey: '_section-header' });
+      sections.push({ _sectionHeader: 'Invite contacts', _inviteKey: '_section-header' });
     }
     sections.push(...inviteContacts);
     return sections;
   }, [contactMatches, nonUserContacts]);
 
-  const handleAddFriend = async (user) => {
-    setAddingId(user.id);
+  const handleAddFriend = async person => {
+    if (adding.current || ['pending', 'accepted'].includes(friendshipStatus(person))) return;
+    adding.current = true;
+    setAddingId(person.id);
     try {
-      const result = await api.addFriend(user.id);
-      if (result.status === 'accepted') {
-        // They had already requested us, so we're now friends
-        setSearchResults(prev =>
-          prev.map(u => u.id === user.id ? { ...u, isFriend: true, requestPending: false } : u)
-        );
-        setContactMatches(prev =>
-          prev.map(u => u.id === user.id ? { ...u, isFriend: true, requestPending: false } : u)
-        );
+      const status = await requestOrAcceptFriend(person);
+      const update = people => people.map(p => p.id === person.id
+        ? { ...p, isFriend: status === 'accepted', friendship: { status } } : p);
+      setSearchResults(update);
+      setContactMatches(update);
+      if (status === 'accepted') {
         fetchFriends();
         fetchFriendRequests();
-        haptics.success();
-      } else {
-        // Request sent, waiting for them to accept
-        setSearchResults(prev =>
-          prev.map(u => u.id === user.id ? { ...u, requestPending: true } : u)
-        );
-        setContactMatches(prev =>
-          prev.map(u => u.id === user.id ? { ...u, requestPending: true } : u)
-        );
-        haptics.success();
       }
-    } catch (error) {
+      haptics.success();
+    } catch {
       haptics.error();
       showError('Could not add friend', 'Please try again.');
     } finally {
+      adding.current = false;
       setAddingId(null);
     }
   };
@@ -365,29 +344,28 @@ export default function FriendsScreen({ navigation, route }) {
     </LayeredCard>
   );
 
-  const renderPersonItem = (item, subtitle) => (
-    <LayeredCard style={styles.card}>
-      <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.cardContent}
-        onPress={() => navigation.navigate('UserProfile', { id: item.id })}>
-        <FriendAvatar uri={item.profilePhotoUrl} />
-        <FriendIdentity user={item} subtitle={subtitle} />
-      </HapticPressable>
-      {item.isFriend ? (
-        <View style={styles.friendBadge} accessible accessibilityLabel="Already friends">
-          <Ionicons name="checkmark-circle" size={22} color={COLORS.primary} />
-        </View>
-      ) : item.requestPending ? (
-        <View style={styles.pendingBadge}><Text style={styles.pendingText}>Requested</Text></View>
-      ) : (
-        <HapticPressable scaleDown={0.97} haptic={null} style={styles.addButton}
-          accessibilityLabel={`Add ${item.firstName} as a friend`}
-          onPress={() => handleAddFriend(item)} disabled={!!addingId}>
-          {addingId === item.id ? <ActivityIndicator size="small" color={COLORS.surface} />
-            : <Ionicons name="add" size={22} color={COLORS.surface} />}
+  const renderPersonItem = (item, subtitle) => {
+    const status = friendshipStatus(item);
+    const label = friendshipLabel(status);
+    const actionable = status !== 'accepted' && status !== 'pending';
+    return (
+      <LayeredCard style={[styles.card, stackPerson && styles.stacked]}>
+        <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={[styles.cardContent, stackPerson && { flex: 0 }]}
+          onPress={() => navigation.navigate('UserProfile', { id: item.id })}>
+          <FriendAvatar uri={item.profilePhotoUrl} />
+          <FriendIdentity user={item} subtitle={subtitle} />
         </HapticPressable>
-      )}
-    </LayeredCard>
-  );
+        {actionable ? (
+          <HapticPressable scaleDown={0.97} haptic={null} style={styles.addButton}
+            accessibilityLabel={status === 'received' ? `Accept request from ${item.firstName}` : `Add ${item.firstName} as a friend`}
+            onPress={() => handleAddFriend(item)} disabled={!!addingId}>
+            {addingId === item.id ? <ActivityIndicator size="small" color={COLORS.surface} />
+              : <Text style={styles.requestActionText}>{label}</Text>}
+          </HapticPressable>
+        ) : <Text accessibilityLiveRegion="polite" style={styles.personStatus}>{label}</Text>}
+      </LayeredCard>
+    );
+  };
   const renderContactItem = ({ item }) => renderPersonItem(item, item.contactName ? `In your contacts as “${item.contactName}”` : null);
   const renderSearchItem = ({ item }) => renderPersonItem(item, [item.city, item.state].filter(Boolean).join(', '));
 
@@ -396,11 +374,10 @@ export default function FriendsScreen({ navigation, route }) {
       <FriendAvatar />
       <View style={styles.info}>
         <Text maxFontSizeMultiplier={1.4} style={styles.name} numberOfLines={2}>{item.name}</Text>
-        <Text style={styles.subtitle}>Not on Borrowhood yet</Text>
       </View>
       <HapticPressable style={styles.inviteButton} onPress={() => handleInvite(item)}
         accessibilityLabel={`Invite ${item.name}`}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.inviteButtonText}>Invite</Text>
+        <Text maxFontSizeMultiplier={1.4} style={styles.inviteButtonText}>Invite by text</Text>
       </HapticPressable>
     </LayeredCard>
   );
@@ -479,6 +456,14 @@ export default function FriendsScreen({ navigation, route }) {
       </View>
 
       {activeTab === 'search' && <View style={styles.searchContainer}>{searchField}</View>}
+      {((activeTab === 'contacts' && contactsError) || (activeTab === 'search' && searchError)) && (
+        <View style={styles.errorRow}>
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {activeTab === 'contacts' ? 'Couldn’t check contacts for matches.' : 'Couldn’t search for people.'}
+          </Text>
+          <ActionButton label="Retry" onPress={activeTab === 'contacts' ? fetchContactMatches : () => setSearchVersion(v => v + 1)} />
+        </View>
+      )}
       {loadError && <View style={styles.errorRow}>
         <Text style={styles.errorText} accessibilityRole="alert">Couldn't load {activeTab === 'friends' ? 'friends' : 'friend requests'}. Please try again.</Text>
         <ActionButton label="Retry" onPress={onRefresh} loading={isRefreshing} accessibilityLabel="Retry friends" />
@@ -541,7 +526,7 @@ export default function FriendsScreen({ navigation, route }) {
         <>
           {contactsPermission !== null && contactsPermission !== 'granted' ? (
             <View style={styles.utilityIntro}>
-              <Text style={styles.utilityTitle}>Contacts Access Needed</Text>
+              <Text style={styles.utilityTitle}>Allow contact access</Text>
               <Text style={styles.utilitySubtitle}>
                 Allow access to your contacts to find friends on Borrowhood and invite others
               </Text>
@@ -576,7 +561,7 @@ export default function FriendsScreen({ navigation, route }) {
                 contactMatches.length > 0 ? (
                   <Text style={styles.sectionHeader}>On Borrowhood</Text>
                 ) : nonUserContacts.length > 0 ? (
-                  <Text style={styles.sectionHeader}>Invite Your Contacts</Text>
+                  <Text style={styles.sectionHeader}>Invite contacts</Text>
                 ) : null
               }
               ListFooterComponent={
@@ -585,7 +570,7 @@ export default function FriendsScreen({ navigation, route }) {
                   <Text maxFontSizeMultiplier={1.4} style={styles.updateAccessText}>Not seeing all your contacts? Update access in Settings</Text>
                 </HapticPressable>
               }
-              ListEmptyComponent={
+              ListEmptyComponent={contactsError ? null :
                 <View style={styles.emptyContainer}>
                   <HeroIcon icon="people-outline" size={80} />
                   <Text style={styles.emptyTitle}>No contacts found</Text>
@@ -608,7 +593,7 @@ export default function FriendsScreen({ navigation, route }) {
           renderItem={renderSearchItem}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
-          ListEmptyComponent={
+          ListEmptyComponent={searchError ? null :
             <View style={search.length < 2 && !isSearching ? styles.utilityIntro : styles.emptyContainer}>
               {isSearching ? (
                 <ActivityIndicator size="large" color={COLORS.spinner} />
@@ -783,32 +768,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
   addButton: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    minHeight: 44, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.md, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center',
   },
-  friendBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pendingBadge: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 2,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.separator,
-  },
-  pendingText: {
-    ...TYPOGRAPHY.caption1,
-    fontWeight: '400',
-    color: COLORS.textSecondary,
-  },
+  personStatus: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, textAlign: 'center' },
   cardContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -849,7 +814,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   inviteButton: {
-    minHeight: 44,
+    maxWidth: '45%', minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.sm,
@@ -857,7 +822,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryMuted,
   },
   inviteButtonText: {
-    ...TYPOGRAPHY.bodySmall,
+    ...TYPOGRAPHY.bodySmall, textAlign: 'center',
     fontWeight: '500',
     color: COLORS.primary,
     fontFamily: 'DMSans_500Medium',

@@ -1,3 +1,5 @@
+import { useError } from '../context/ErrorContext';
+import { privateOfferReceipt, returnWithReceipt } from '../utils/postReceipt';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import ShimmerImage from '../components/ShimmerImage';
 import React, { useCallback, useState } from 'react';
@@ -11,6 +13,7 @@ import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
 export default function OfferItemScreen({ route, navigation }) {
+  const { showToast } = useError();
   const { request } = route.params;
   const startNavigationTask = useNavigationTask(navigation, request.id);
   const insets = useSafeAreaInsets();
@@ -44,8 +47,7 @@ export default function OfferItemScreen({ route, navigation }) {
         try {
           await api.offerItem(request.id, item.id);
           if (!isCurrent()) return;
-          Alert.alert('Private offer sent', 'You can withdraw it from the wanted post.');
-          navigation.goBack();
+          returnWithReceipt(navigation, showToast, privateOfferReceipt(request, item.id));
         } catch (e) {
           Alert.alert('Could not send offer', e.message || 'Please try again.');
           if ([404, 409, 410].includes(e.status)) await load();

@@ -8,6 +8,8 @@ import ExchangeEndorsement from '../components/ExchangeEndorsement';
 import ActionButton from '../components/ActionButton';
 import ActionRow from '../components/ActionRow';
 import { isSaleListing, isTransferListing } from '../utils/directFee';
+import { needsReturnResponse, returnResponseLabel } from '../utils/returnReport';
+import { returnHelpGuidance } from '../utils/returnHelpGuidance';
 import { borrowGuidance } from '../utils/borrowStatus';
 import { exchangeDetailRows } from '../utils/exchangeDetails';
 import { useState, useCallback, useEffect, useRef } from 'react';
@@ -62,6 +64,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const [fetchError, setFetchError] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [returnCheck, setReturnCheck] = useState(null);
   const [pickupSheetVisible, setPickupSheetVisible] = useState(false);
   const [moreTimeSheetVisible, setMoreTimeSheetVisible] = useState(false);
   const [cancelSheetVisible, setCancelSheetVisible] = useState(false);
@@ -75,7 +78,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const revealDetails = useRef(false);
 
   useFocusEffect(useCallback(() => {
-    setTransaction(null); setIsLoading(true); setUnavailable(false);
+    setTransaction(null); setIsLoading(true); setUnavailable(false); setReturnCheck(null);
     fetchTransaction();
     dismissRelatedNotifications(id);
     pollRef.current = setInterval(fetchTransaction, 10000);
@@ -95,9 +98,11 @@ export default function TransactionDetailScreen({ route, navigation }) {
       const data = await api.getTransaction(id);
       if (!current() || generation !== fetchGeneration.current) return;
       setUnavailable(false); setTransaction(data);
+      setReturnCheck(previous => previous && previous.status === data.status && previous.id === data.id ? previous : null);
       setFetchError(null);
     } catch (error) {
       if (!current() || generation !== fetchGeneration.current) return;
+      setReturnCheck(null);
       const missing = [403,404].includes(error.status);
       if (missing) { setTransaction(null); setUnavailable(true); clearInterval(pollRef.current); }
       setFetchError(missing ? 'This exchange is no longer available. You can still find your other exchanges in Activity.' : 'Could not load this exchange. Check your connection and try again.');
@@ -278,6 +283,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
     }
   };
   const openPickupSheet = () => setPickupSheetVisible(true);
+  const confirmSameCondition = () => handleConfirmReturn(transaction.conditionAtPickup || transaction.listing.condition || 'good');
   const primaryAction = ((transaction.status === 'account_deleted' || !canContact) && !needsPickup && !needsReturn)
     ? { label: 'Contact support', testID: 'Transaction.button.support', onPress: async () => {
       try { await Linking.openURL(`mailto:chris@borrowhood.net?subject=${encodeURIComponent(`Help with exchange ${id}`)}`); }
@@ -287,7 +293,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
     ? { label: 'View queue', testID: 'Transaction.button.queue', onPress: viewQueue }
     : arrangePickup ? { label: `Message ${neighborName}`, accessibilityLabel: `Message ${neighborName} privately`, testID: 'Transaction.button.message', onPress: messageNeighbor }
     : needsPickup ? { label: 'Confirm pickup', testID: 'Transaction.button.confirmPickup', onPress: openPickupSheet }
-    : needsReturn ? { label: transaction.isBorrower ? 'I returned it' : 'Confirm return', testID: 'Transaction.button.confirmReturn', onPress: () => handleConfirmReturn(transaction.conditionAtPickup || transaction.listing.condition || 'good') }
+    : needsReturn ? { label: transaction.isBorrower ? 'I returned it' : 'Confirm return', testID: 'Transaction.button.confirmReturn', onPress: transaction.isBorrower ? confirmSameCondition : () => setReturnCheck({ id, status: transaction.status }) }
     : !finished ? { label: `Message ${otherPerson.firstName} privately`, testID: 'Transaction.button.message', onPress: messageNeighbor }
     : null;
   const primaryButton = primaryAction && <ActionButton testID={primaryAction.testID} label={primaryAction.label}
@@ -298,7 +304,19 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const returnDue = formatCalendarDate(transaction.endDate, { weekday: 'short', month: 'short', day: 'numeric' });
   const showMessageRow = canContact && !primaryIsMessage && !finished && !needsPickupReview;
   const canReportDamage = !!transaction.actualPickupAt && !isGiveaway && ['picked_up','return_pending','returned','completed','closed_not_returned','account_deleted'].includes(transaction.status);
-  const showReturnHelp = transaction.status === 'closed_not_returned' || activeReturn && transaction.isLender && !!transaction.actualPickupAt;
+  const needsReply = needsReturnResponse(transaction);
+  const hasReport = !!transaction.returnReport || transaction.status === 'closed_not_returned';
+  const showReturnOptions = !hasReport && activeReturn && transaction.isLender && !!transaction.actualPickupAt;
+  const viewReturn = () => navigation.navigate('ReturnHelp', { transaction });
+  const viewDamage = () => navigation.navigate('ExchangeIssue', { transactionId: id, reason: 'damage' });
+  const openIssue = () => navigation.navigate('ExchangeIssue', { transactionId: id });
+  const damageLabel = transaction.damageSubmitted ? 'View damage report' : 'Report damage';
+  const issueLabel = transaction.damageSubmitted || finished ? damageLabel : 'Report an issue';
+  const openMissing = () => {
+    if (hasReport) return viewReturn();
+    if (!returnHelpGuidance(transaction)?.canReport) return navigation.navigate('ReturnHelp', { transaction, missing: true });
+    navigation.navigate('ExchangeIssue', { transactionId: id, reason: 'non_return' });
+  };
 
   return (
     <KeyboardAvoidingView
@@ -349,6 +367,16 @@ export default function TransactionDetailScreen({ route, navigation }) {
           </View>
         </LayeredCard>}
 
+        {hasReport && <LayeredCard radius={RADIUS.xl} style={styles.nextStepCard}>
+          {needsReply && <>
+            <Text style={styles.cardEyebrow}>Return report</Text>
+            <Text style={styles.heroTitle}>{returnResponseLabel(transaction)}</Text>
+            <Text style={styles.heroDescription}>{neighborName} reported that this item hasn’t come back.</Text>
+          </>}
+          <ActionButton label={needsReply ? 'View report and respond' : 'View return report'}
+            variant={needsReply ? 'primary' : 'secondary'} testID="Transaction.button.returnHelp" onPress={viewReturn} />
+        </LayeredCard>}
+
         <LayeredCard radius={RADIUS.xl} style={[allDone ? styles.completedEndorsement : styles.nextStepCard, arrangePickup && styles.pickupPlanning, onLoan && styles.flatSection]}
           accessibilityLiveRegion="polite" testID="Transaction.nextStep">
           {!!fetchError && <View style={{ gap: 8 }}>
@@ -381,9 +409,6 @@ export default function TransactionDetailScreen({ route, navigation }) {
           {!onLoan && primaryButton}
           {arrangePickup && <ActionButton label="Confirm pickup" testID="Transaction.button.confirmPickup" variant="secondary"
             icon="checkmark-circle-outline" loading={actionLoading} disabled={!!fetchError} onPress={openPickupSheet} />}
-          {canReportDamage && !onLoan && <ActionButton label="Report an issue" variant="secondary" icon="flag-outline"
-            testID="Transaction.button.reportReturnIssue" disabled={actionLoading || !!fetchError}
-            onPress={() => navigation.navigate('ExchangeIssue', { transactionId: id })} />}
           {needsPickupReview && <ActionButton label="Give more time" testID="Transaction.button.giveMoreTime"
             disabled={actionLoading || !!fetchError} style={styles.outlinedAction} onPress={() => setMoreTimeSheetVisible(true)} />}
           {canCancel && <HapticPressable accessibilityRole="button" accessibilityLabel={cancelLabel} testID="Transaction.button.cancel"
@@ -393,17 +418,20 @@ export default function TransactionDetailScreen({ route, navigation }) {
           {needsPickupReview && canContact && <ActionButton label={`Message ${otherPerson.firstName}`} accessibilityLabel={`Message ${otherPerson.firstName} privately`}
             disabled={actionLoading} style={styles.outlinedAction} onPress={messageNeighbor} />}
           </>}
+          {canReportDamage && !onLoan && <ActionButton label={issueLabel} variant="secondary" icon="flag-outline"
+            testID="Transaction.button.reportReturnIssue" disabled={actionLoading || !!fetchError}
+            onPress={finished || transaction.damageSubmitted ? viewDamage : openIssue} />}
         </LayeredCard>
 
-        {!showEndorsement && (showMessageRow || showReturnHelp || onLoan) && <LayeredCard radius={RADIUS.xl} style={[styles.groupedActions, onLoan && styles.flatSection]}>
+        {!showEndorsement && (showMessageRow || showReturnOptions || onLoan) && <LayeredCard radius={RADIUS.xl} style={[styles.groupedActions, onLoan && styles.flatSection]}>
           {showMessageRow && <ActionRow label={`Message ${otherPerson.firstName}`} icon="chatbubble-outline"
-            accessibilityLabel={`Message ${otherPerson.firstName} privately`} onPress={messageNeighbor} isLast={!showReturnHelp && !onLoan} />}
+            accessibilityLabel={`Message ${otherPerson.firstName} privately`} onPress={messageNeighbor} isLast={!showReturnOptions && !onLoan} />}
           {onLoan && <ActionRow label="View listing" icon="image" onPress={() => navigation.navigate('ListingDetail', { id: transaction.listing.id })}
-            isLast={!canReportDamage && !showReturnHelp} />}
-          {onLoan && canReportDamage && <ActionRow label="Report an issue" icon="flag-outline" disabled={actionLoading || !!fetchError}
-            testID="Transaction.button.reportReturnIssue" onPress={() => navigation.navigate('ExchangeIssue', { transactionId: id })} isLast={!showReturnHelp} />}
-          {showReturnHelp && <ActionRow label={transaction.status === 'closed_not_returned' ? 'View return report' : 'Return options'} icon="return-down-back-outline"
-            testID="Transaction.button.returnHelp" onPress={() => navigation.navigate('ReturnHelp', { transaction })} isLast />}
+            isLast={!canReportDamage && !showReturnOptions} />}
+          {onLoan && canReportDamage && <ActionRow label={issueLabel} icon="flag-outline" disabled={actionLoading || !!fetchError}
+            testID="Transaction.button.reportReturnIssue" onPress={transaction.damageSubmitted ? viewDamage : openIssue} isLast={!showReturnOptions} />}
+          {showReturnOptions && <ActionRow label="Return options" icon="return-down-back-outline"
+            testID="Transaction.button.returnHelp" onPress={viewReturn} isLast />}
         </LayeredCard>}
 
         {!isGiveaway && !onLoan && <LayeredCard radius={RADIUS.xl}><View style={styles.detailCard}>
@@ -481,6 +509,20 @@ export default function TransactionDetailScreen({ route, navigation }) {
         </View>}
         </>}
       </ScrollView>
+
+      <ActionSheet
+        isVisible={!!returnCheck && returnCheck.id === id && needsReturn && transaction.isLender && !fetchError}
+        onClose={() => setReturnCheck(null)}
+        variant="confirmation"
+        icon={<ListingTypeIcon listing={transaction} size={28} />}
+        title="Is the item back?"
+        message={`Check “${transaction.listing.title}” for damage and missing parts before confirming.`}
+        actions={[
+          { label: 'Yes, back in the same condition', testID: 'Transaction.confirmSameCondition', onPress: confirmSameCondition, primary: true },
+          ...(canReportDamage ? [{ label: damageLabel, testID: 'Transaction.checkDamage', onPress: viewDamage }] : []),
+          { label: 'I don’t have it yet', testID: 'Transaction.checkMissing', onPress: openMissing },
+        ]}
+      />
 
       <ActionSheet
         isVisible={pickupSheetVisible}

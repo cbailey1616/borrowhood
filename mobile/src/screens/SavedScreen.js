@@ -1,6 +1,7 @@
 import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
+import { randomUUID } from 'expo-crypto';
 import useSavedListings from '../hooks/useSavedListings';
 import useTabReselect from '../hooks/useTabReselect';
 import SwipeActionsRow from '../components/SwipeActionsRow';
@@ -139,7 +140,7 @@ export default function SavedScreen({ navigation, embedded = false, savedOffsetR
               </Text>
               <HapticPressable scaleDown={0.97}
                 style={styles.browseButton}
-                onPress={() => navigation.navigate('Feed')}
+                onPress={() => navigation.navigate('Feed', { browseItems: randomUUID() })}
               >
                 <Text maxFontSizeMultiplier={1.4} style={styles.browseButtonText}>Browse Items</Text>
               </HapticPressable>

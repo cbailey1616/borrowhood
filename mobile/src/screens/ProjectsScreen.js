@@ -1,5 +1,6 @@
 import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { View, Text, StyleSheet, ActivityIndicator, Keyboard, Platform, useWindowDimensions } from 'react-native';
 import useTabReselect from '../hooks/useTabReselect';
@@ -18,6 +19,7 @@ import PlanChecklistRow from '../components/PlanChecklistRow';
 import HapticPressable from '../components/HapticPressable';
 import ActionButton from '../components/ActionButton';
 import ActionSheet from '../components/ActionSheet';
+import { ThemedAlert } from '../components/ThemedAlert';
 import ShimmerImage from '../components/ShimmerImage';
 import { formatCalendarDate } from '../utils/calendarDate';
 import { projectProgress, projectItemState, progressLabel } from '../utils/projectProgress';
@@ -46,6 +48,9 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
   const [planName, setPlanName] = useState('');
+  const nameInput = useRef(null);
+  const [conflict, setConflict] = useState(null);
+  const [saved, setSaved] = useState(null);
   const [editedItem, setEditedItem] = useState(null),
     [editedLabel, setEditedLabel] = useState('');
   const startNavigationTask = useNavigationTask(
@@ -60,6 +65,25 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
     [custom, setCustom] = useState('');
   const generation = useRef(0),
     mutating = useRef(false);
+  const dirty = !!data?.preview && (
+    !!planName.trim() || !!custom.trim() ||
+    data.items.length !== data.originalLabels.length ||
+    data.items.some((item, index) => item.owned || item.label !== data.originalLabels[index]) ||
+    (!!editedItem && editedLabel !== data.items.find(item => item.id === editedItem)?.label)
+  );
+  usePreventRemove(dirty && !saved, ({ data: event }) => {
+    const isCurrent = startNavigationTask();
+    ThemedAlert.alert('Leave this plan?', 'Your checklist hasn’t been saved yet.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard changes', style: 'destructive', onPress: () => {
+        if (isCurrent()) navigation.dispatch(event.action);
+      } },
+    ]);
+  });
+  // Allow replacement only after the unsaved-changes guard has been lifted.
+  useEffect(() => {
+    if (saved?.isCurrent()) navigation.replace('Projects', { id: saved.id });
+  }, [saved, navigation]);
   const load = useCallback(async () => {
     const current = ++generation.current;
     try {
@@ -68,7 +92,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
       if (id) {
         result = await api.getProject(id);
       } else if (newCustom) {
-        result = { name: 'New plan', templateId: 'custom', preview: true, items: [] };
+        result = { name: 'New plan', templateId: 'custom', preview: true, items: [], originalLabels: [] };
       } else {
         // A catalog outage should never lock a neighbor out of a saved plan.
         // Require the saved list before offering a template to avoid duplicates.
@@ -88,6 +112,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
             ...idea,
             templateId,
             preview: true,
+            originalLabels: idea.items.map(item => item.label),
             items: idea.items.map((item, index) => ({
               ...item,
               id: `preview-${templateId}-${index}`,
@@ -121,6 +146,10 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
   }, [id, templateId, newCustom, isPlan, user?.id]);
   useEffect(() => {
     setData(null);
+    setSaved(null);
+    setConflict(null);
+    setPlanName('');
+    setCustom('');
     setSheet(null);
     setEditing(false);
     setAdding(false);
@@ -132,29 +161,38 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
       off?.();
     };
   }, [load, navigation]);
-  const mutate = async (task) => {
+  const mutate = async (task, { refresh = true } = {}) => {
     if (mutating.current) return;
     mutating.current = true;
     setBusy(true);
+    const isCurrent = startNavigationTask();
     try {
       await task();
-      await load();
+      if (refresh) await load();
     } catch (e) {
-      showError({ message: e.message || 'Couldn’t update your plan. Try again.' });
+      if (!isCurrent()) return;
+      if (creating && e.code === 'PLAN_NAME_TAKEN' && e.projectId) {
+        Keyboard.dismiss();
+        setConflict(e.projectId);
+      } else {
+        showError({ message: e.message || 'Couldn’t update your plan. Try again.' });
+      }
     } finally {
       mutating.current = false;
       setBusy(false);
     }
   };
+  // Explicit saves and implicit saves when linking an exchange must include
+  // the same draft, even if the last item is still in the input.
+  const draftItems = () => [
+    ...data.items.map(({ label, owned }) => ({ label, owned: !!owned })),
+    ...(custom.trim() ? [{ label: custom.trim(), owned: false }] : []),
+  ];
   const save = () => {
-    const items = data.items.map(({ label, owned }) => ({ label, owned: !!owned }));
-    const pending = custom.trim();
-    if (pending) {
-      if (items.length >= 20) return showError({ message: 'A plan can have up to 20 items.' });
-      if (items.some((i) => i.label.toLowerCase() === pending.toLowerCase()))
-        return showError({ message: 'That item is already on your list.' });
-      items.push({ label: pending, owned: false });
-    }
+    const items = draftItems();
+    if (items.length > 20) return showError({ message: 'A plan can have up to 20 items.' });
+    if (new Set(items.map(i => i.label.toLowerCase())).size !== items.length)
+      return showError({ message: 'That item is already on your list.' });
     const isCurrent = startNavigationTask();
     return mutate(async () => {
       const project = await api.createProject({
@@ -162,8 +200,8 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
         ...(newCustom ? { name: planName.trim() } : {}),
         items,
       });
-      if (isCurrent()) navigation.replace('Projects', { id: project.id });
-    });
+      if (isCurrent()) setSaved({ id: project.id, isCurrent });
+    }, { refresh: false });
   };
   const setOwned = (item, owned) =>
     id
@@ -182,7 +220,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
           projectDraft: {
             templateId: newCustom ? 'custom' : templateId,
             ...(newCustom ? { name: planName.trim() } : {}),
-            items: data.items.map(({ label, owned }) => ({ label, owned: !!owned })),
+            items: draftItems(),
             label: item.label,
           },
         };
@@ -264,23 +302,44 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
         })),
         finish());
   };
+  const horizontal = { paddingLeft: Math.max(insets.left, 20), paddingRight: Math.max(insets.right, 20) };
+  const header = !embedded && (
+    <View style={[styles.navigation, horizontal, { paddingTop: Math.max(reservedBottom, insets.top) }]}>
+      <HapticPressable
+        pressedBackgroundColor={COLORS.cardHover}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+        style={styles.back}
+        onPress={() =>
+          navigation.canGoBack?.() !== false
+            ? navigation.goBack()
+            : navigation.navigate('Main', { screen: 'Ideas' })
+        }
+      >
+        <Icon name="chevron-back" size={24} />
+      </HapticPressable>
+      {!isPlan && <NewPlanButton navigation={navigation} />}
+    </View>
+  );
   if (!data)
     return (
-      <View style={styles.center}>
-        {error ? (
-          <>
-            <Text style={styles.body}>Couldn’t load your plans.</Text>
-            <ActionButton label="Try again" onPress={load} />
-          </>
-        ) : (
-          <ActivityIndicator color={COLORS.spinner} />
-        )}
+      <View style={styles.page}>
+        {header}
+        <View style={styles.center}>
+          {error ? (
+            <>
+              <Text style={styles.body}>Couldn’t load your plans.</Text>
+              <ActionButton label="Try again" onPress={load} />
+            </>
+          ) : (
+            <ActivityIndicator color={COLORS.spinner} />
+          )}
+        </View>
       </View>
     );
   const progress = isPlan ? projectProgress(data.items) : null;
   const compact = width < 360 || fontScale > 1.2;
   const gridColumns = width >= 700 && fontScale < 1.5 ? (width >= 1200 ? 3 : 2) : 1;
-  const horizontal = { paddingLeft: Math.max(insets.left, 20), paddingRight: Math.max(insets.right, 20) };
   const gridCellWidth =
     gridColumns === 1
       ? '100%'
@@ -309,24 +368,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
           load();
         }}
       >
-        {!embedded && (
-          <View style={[styles.navigation, horizontal, { paddingTop: Math.max(reservedBottom, insets.top) }]}>
-            <HapticPressable
-              pressedBackgroundColor={COLORS.cardHover}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              style={styles.back}
-              onPress={() =>
-                navigation.canGoBack?.() !== false
-                  ? navigation.goBack()
-                  : navigation.navigate('Main', { screen: 'Ideas' })
-              }
-            >
-              <Icon name="chevron-back" size={24} />
-            </HapticPressable>
-            {!isPlan && <NewPlanButton navigation={navigation} />}
-          </View>
-        )}
+        {header}
         <View testID="Projects.content" style={[styles.content, horizontal, creating && styles.readableContent]}>
           {error && error !== 'ideas' && <ActionButton label="Couldn’t refresh. Try again" onPress={load} />}
           {!embedded && (
@@ -358,7 +400,9 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
                       Plan name
                     </Text>
                     <TextInput
+                      ref={nameInput}
                       accessibilityLabel="Plan name"
+                      editable={!busy}
                       value={planName}
                       onChangeText={setPlanName}
                       maxLength={80}
@@ -392,6 +436,8 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
                   </View>
                   {!data.items.length ? (
                     <Text style={styles.body}>Add what you need for this plan.</Text>
+                  ) : creating ? (
+                    !editing && <Text style={styles.hint}>Check off what you already have.</Text>
                   ) : (
                     <>
                       <Text style={styles.body}>{progressLabel(progress)}</Text>
@@ -467,6 +513,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
                                 onRemove={() => requestRemoveItem(item)}
                                 onOwned={() => setOwned(item, !item.owned)}
                                 onFind={() => openMatches(item)}
+                                onRequest={() => navigation.navigate('RequestDetail', { id: item.wantedRequestId })}
                                 onExchange={() =>
                                   navigation.navigate('TransactionDetail', { id: item.transactionId })
                                 }
@@ -495,6 +542,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
                     )}
                     <TextInput
                       accessibilityLabel="Add a checklist item"
+                      editable={!busy}
                       placeholder="e.g. Folding chairs"
                       placeholderTextColor={COLORS.textMuted}
                       value={custom}
@@ -549,6 +597,26 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
           )}
         </View>
       </BorrowhoodRefreshScrollView>
+      {!!conflict && (
+        <ActionSheet
+          variant="confirmation"
+          isVisible
+          title="You already have a plan with this name"
+          message="Rename this one to keep both. If you open the saved plan, tap Back to return to this draft."
+          onClose={() => setConflict(null)}
+          actions={[
+            {
+              label: 'Rename new plan',
+              primary: true,
+              onPress: () => nameInput.current?.focus(),
+            },
+            {
+              label: 'Open existing',
+              onPress: () => navigation.push('Projects', { id: conflict }),
+            },
+          ]}
+        />
+      )}
       <ActionSheet
         key={sheet?.type || 'closed'}
         variant={sheet?.type === 'item' ? 'item' : 'menu'}

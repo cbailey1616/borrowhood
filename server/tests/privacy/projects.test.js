@@ -4,15 +4,21 @@ import express from 'express';
 import request from 'supertest';
 const state=vi.hoisted(()=>({db:null,user:'10000000-0000-4000-8000-000000000001'}));
 vi.mock('../../src/utils/db.js',()=>({query:(...args)=>state.db.query(...args),withTransaction:fn=>state.db.transaction(fn)}));
-vi.mock('../../src/middleware/auth.js',()=>({authenticate:(req,res,next)=>{req.user={id:state.user};next();}}));
+vi.mock('../../src/middleware/auth.js',()=>({authenticate:(req,res,next)=>{req.user={id:state.user};next();},requireVerified:(_req,_res,next)=>next(),ENABLE_PAID_TIERS:false}));
+vi.mock('../../src/services/notifications.js',()=>({sendNotification:vi.fn(),sendBulkNotification:vi.fn()}));
+import requests from '../../src/routes/requests.js';
+import {ensurePublicationSchema} from '../../src/services/publicationReceipts.js';
 import projects from '../../src/routes/projects.js';
 import {ensureProjectSchema,lockProjectItem} from '../../src/services/projects.js';
 import {matchesProjectItem, seasonalProjects} from '../../src/data/projects.js';
 const me='10000000-0000-4000-8000-000000000001',owner='10000000-0000-4000-8000-000000000002';
-const app=express();app.use(express.json());app.use('/projects',projects);app.use((e,req,res,next)=>res.status(e.status||500).json({error:e.message}));
+const app=express();app.use(express.json());app.use('/projects',projects);app.use('/requests',requests);app.use((e,req,res,next)=>res.status(e.status||500).json({error:e.message}));
 const create=async()=>{const r=await request(app).post('/projects').send({templateId:'party'});expect(r.status).toBe(201);return (await request(app).get(`/projects/${r.body.id}`)).body;};
 beforeAll(async()=> {
  state.db=new PGlite();await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY,city TEXT DEFAULT 'Upton',state TEXT DEFAULT 'MA',is_verified BOOLEAN DEFAULT true,status TEXT DEFAULT 'active');
+ ALTER TABLE users ADD COLUMN first_name TEXT, ADD COLUMN display_name TEXT;
+ CREATE TABLE item_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID REFERENCES users(id),title TEXT,description TEXT,community_id UUID,
+   category_id UUID,needed_from DATE,needed_until DATE,visibility TEXT,status TEXT,expires_at TIMESTAMPTZ,type TEXT,time_zone TEXT);
  CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),owner_id UUID,title TEXT,visibility TEXT DEFAULT 'town',community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true,is_free BOOLEAN DEFAULT true,price_per_day NUMERIC DEFAULT 0,deposit_amount NUMERIC DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE listing_photos(listing_id UUID,url TEXT,sort_order INT);
  CREATE TABLE friendships(user_id UUID,friend_id UUID,status TEXT);
@@ -21,6 +27,8 @@ beforeAll(async()=> {
  CREATE TABLE user_blocks(user_id UUID,blocked_id UUID);
  CREATE TABLE borrow_transactions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),listing_id UUID,borrower_id UUID,status TEXT,requested_end_date DATE);`);
  await ensureProjectSchema((...args)=>state.db.query(...args));
+ await ensureProjectSchema();
+ await ensurePublicationSchema();
 },20000);
 beforeEach(async()=>{state.user=me;await state.db.exec(`TRUNCATE users,listings,borrow_transactions,borrow_projects,borrow_project_items,user_blocks CASCADE;INSERT INTO users(id) VALUES('${me}'),('${owner}');`);});
 afterAll(async()=>state.db.close());
@@ -195,4 +203,47 @@ it('returns private progress in one list, counting pending separately from ready
   expect(response.body.find(p=>p.id===draft.body.id).progress).toEqual({covered:0,waiting:0,total:0});
   state.user=owner;
   expect((await request(app).get('/projects')).body).toEqual([]);
+});
+
+it('replays an identical custom plan but leaves a different checklist with the same name unsaved', async () => {
+  const draft = { templateId: 'custom', name: 'Cookout', items: [{ label: 'Chairs', owned: false }] };
+  const createDraft = body => request(app).post('/projects').send(body);
+  const saved = await createDraft(draft).expect(201);
+  expect((await createDraft(draft).expect(201)).body).toEqual(saved.body);
+  for (const items of [[{ label: 'Cooler', owned: false }], [{ label: 'Chairs', owned: true }], []]) {
+    const conflict = await createDraft({ ...draft, name: ' cookout ', items }).expect(409);
+    expect(conflict.body).toMatchObject({ code: 'PLAN_NAME_TAKEN', projectId: saved.body.id });
+  }
+  expect((await request(app).get('/projects')).body).toHaveLength(1);
+  expect((await request(app).get('/projects/' + saved.body.id)).body.items).toMatchObject(draft.items);
+  state.user = owner;
+  expect((await createDraft(draft).expect(201)).body.id).not.toBe(saved.body.id);
+});
+
+it('attaches Wanted once to the owner’s checklist, returns the next missing item and retires stale links', async () => {
+  const plan = await create();
+  const itemId = plan.items[0].id;
+  const body = { title: 'Folding tables', projectItemId: itemId, clientRequestId: '10000000-0000-4000-8000-000000000077' };
+  const publish = data => request(app).post('/requests').send(data);
+  const firstItem = async () => (await request(app).get('/projects/' + plan.id).expect(200)).body.items[0];
+  const summary = async () => (await request(app).get('/projects').expect(200)).body[0];
+  state.user = owner;
+  await publish(body).expect(404);
+  state.user = me;
+  await publish({ ...body, projectItemId: 'preview-party-0' }).expect(400);
+  const saved = await publish(body).expect(201);
+  expect((await publish(body).expect(201)).body).toEqual(saved.body);
+  await publish({ ...body, clientRequestId: undefined }).expect(409);
+  expect((await state.db.query('SELECT id FROM item_requests')).rows).toEqual([saved.body]);
+  expect(await firstItem()).toMatchObject({ wantedRequestId: saved.body.id });
+  expect(await summary()).toMatchObject({ nextItem: plan.items[1].label, progress: { covered: 0, waiting: 1 } });
+  await state.db.query("UPDATE item_requests SET expires_at=NOW()-INTERVAL '1 hour'");
+  expect((await firstItem()).wantedRequestId).toBeNull();
+  expect(await summary()).toMatchObject({ nextItem: plan.items[0].label, progress: { waiting: 0 } });
+  const second = await publish({ ...body, clientRequestId: undefined }).expect(201);
+  expect((await firstItem()).wantedRequestId).toBe(second.body.id);
+  await request(app).patch('/projects/' + plan.id + '/items/' + itemId).send({ label: 'Tent' }).expect(200);
+  expect((await firstItem()).wantedRequestId).toBeNull();
+  await request(app).delete('/projects/' + plan.id).expect(200);
+  expect((await state.db.query('SELECT id FROM item_requests')).rows).toHaveLength(2);
 });

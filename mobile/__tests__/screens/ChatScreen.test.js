@@ -91,7 +91,7 @@ describe('ChatScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Of course!');
     const bubbles = screen.UNSAFE_getAllByType(Bubble);
-    expect(bubbles.map(b => [b.props.quiet, b.props.startsGroup, b.props.own])).toEqual([[true, true, false], [true, false, false], [true, true, true]]);
+    expect(bubbles.map(b => [b.props.quiet, b.props.startsGroup, b.props.own])).toEqual([[true, true, false], [true, true, false], [true, true, true]]);
     expect(screen.UNSAFE_getByType(Composer).props.softSend).toBe(true);
     expect(screen.queryByLabelText('Add reaction')).toBeNull();
     expect(screen.queryByLabelText('Message options')).toBeNull();
@@ -576,6 +576,71 @@ describe('private message threads', () => {
       ? { conversation, thread: root, messages: [child], hasMore: false }
       : { conversation, messages: [root], hasMore: false });
   });
+  it('leaves an uncertain reply, restores its check and avoids a duplicate on confirmation', async () => {
+    const storage = new Map();
+    SecureStore.getItemAsync.mockImplementation(async key => storage.get(key) || null);
+    SecureStore.setItemAsync.mockImplementation(async (key, value) => storage.set(key, value));
+    SecureStore.deleteItemAsync.mockImplementation(async key => storage.delete(key));
+    api.getMessageCapabilities.mockResolvedValue({ idempotentMessages: true, threadedMessages: true, deliveryLookup: true });
+    api.sendMessage.mockRejectedValueOnce(new Error('lost response'));
+    api.getMessageDelivery.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ delivered: true, conversationId: conversation.id });
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id, threadId: root.id } }} />);
+    await screen.findByText(child.content);
+    fireEvent.changeText(screen.getByLabelText('Thread reply'), 'See you there');
+    await waitFor(() => expect(screen.getByLabelText('Send reply')).not.toBeDisabled());
+    fireEvent.press(screen.getByLabelText('Send reply'));
+    await screen.findByText('Check delivery');
+    expect(screen.queryByText('Retry send')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Back to conversation'));
+    const reopen = await screen.findByLabelText('View 2 replies to message');
+    const { pendingReplies } = require('../../src/utils/pendingReplies');
+    expect(await pendingReplies(mockUser.id)).toMatchObject([{ conversationId: conversation.id, threadId: root.id }]);
+    await waitFor(() => expect(reopen).not.toBeDisabled());
+    fireEvent.press(reopen);
+    await waitFor(() => expect(api.getMessageDelivery).toHaveBeenCalledTimes(2));
+    expect(api.getMessageDelivery).toHaveBeenCalledWith(api.sendMessage.mock.calls[0][0].clientRequestId);
+    await waitFor(() => expect(screen.getByLabelText('Thread reply').props.value).toBe(''));
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(await pendingReplies(mockUser.id)).toEqual([]);
+  });
+  it('offers a retry only after checking the original request and reuses its key', async () => {
+    api.getMessageCapabilities.mockResolvedValue({ idempotentMessages: true, threadedMessages: true, deliveryLookup: true });
+    api.sendMessage.mockRejectedValueOnce(new Error('offline'));
+    let confirm;
+    api.getMessageDelivery.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id, threadId: root.id } }} />);
+    await screen.findByText(child.content);
+    fireEvent.changeText(screen.getByLabelText('Thread reply'), 'Testing pickup');
+    await waitFor(() => expect(screen.getByLabelText('Send reply')).not.toBeDisabled());
+    fireEvent.press(screen.getByLabelText('Send reply'));
+    await screen.findByLabelText('Checking delivery');
+    expect(screen.queryByText('Retry send')).toBeNull();
+    await act(async () => confirm({ delivered: false }));
+    fireEvent.press(await screen.findByText('Retry send'));
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(2));
+    expect(api.sendMessage.mock.calls[0][0]).toEqual(api.sendMessage.mock.calls[1][0]);
+  });
+  it('reacts from a long press without a second menu and confirms removal', async () => {
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const alert = jest.spyOn(require('../../src/components/ThemedAlert').ThemedAlert, 'alert').mockImplementation(() => {});
+    api.reactToMessage = jest.fn().mockResolvedValue({});
+    api.deleteMessage = jest.fn().mockResolvedValue({});
+    try {
+      api.getConversation.mockResolvedValue({ conversation, messages: [{ ...root, isOwnMessage: true }] });
+      const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />);
+      fireEvent(await screen.findByText(root.content), 'longPress');
+      fireEvent.press(screen.getByLabelText('React: Love'));
+      await waitFor(() => expect(api.reactToMessage).toHaveBeenCalledWith(root.id, '❤️'));
+      fireEvent(screen.getByText(root.content), 'longPress');
+      fireEvent.press(screen.getByText('Delete message'));
+      await waitFor(() => expect(alert).toHaveBeenCalled());
+      expect(api.deleteMessage).not.toHaveBeenCalled();
+      await act(async () => alert.mock.calls[0][2].find(action => action.style === 'destructive').onPress());
+      expect(api.deleteMessage).toHaveBeenCalledWith(root.id);
+    } finally { alert.mockRestore(); }
+  });
   it('shows a first Reply at the end of a group and keeps older threads easy to open', async () => {
     const messages = [
       { ...root, id: 'older', content: 'Earlier question', replyCount: 1 },
@@ -658,6 +723,17 @@ describe('private message threads', () => {
     await screen.findByText(child.content);
     expect(api.getConversation).toHaveBeenLastCalledWith(conversation.id, expect.objectContaining({ threadId: root.id }));
     expect(screen.queryByLabelText('Refresh replies')).toBeNull();
+  });
+  it('opens a thread on the first tap even while the conversation draft is loading', async () => {
+    let finish;
+    SecureStore.getItemAsync.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />);
+    fireEvent.press(await screen.findByLabelText('View 2 replies to message'));
+    await screen.findByText(child.content);
+    await act(async () => { finish(null); });
+    expect(screen.getByText(child.content)).toBeTruthy();
+    expect(api.sendMessage).not.toHaveBeenCalled();
   });
   it('opens replies with their original message and sends inside the thread', async () => {
     const Screen = require('../../src/screens/ChatScreen').default;

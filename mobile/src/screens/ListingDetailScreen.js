@@ -4,7 +4,8 @@ import { listingIcon } from '../utils/listingPresentation';
 import { listingAvailability } from '../utils/listingAvailability';
 import TownIdentityPrompt from '../components/TownIdentityPrompt';
 import useNavigationTask from '../hooks/useNavigationTask';
-import { refreshSavedListings } from '../hooks/useSavedListings';
+import ActionButton from '../components/ActionButton';
+import { refreshSavedListings, showSavedLocation } from '../hooks/useSavedListings';
 import ListingOffer from '../components/ListingOffer';
 import ListingPhotoViewer from '../components/ListingPhotoViewer';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -52,6 +53,7 @@ export default function ListingDetailScreen({ route, navigation }) {
   const { user } = useAuth();
   const { showToast, showError } = useError();
   const [listing, setListing] = useState(null);
+  const [canRetry, setCanRetry] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPhoto, setCurrentPhoto] = useState(0);
   const [viewer, setViewer] = useState(null);
@@ -151,7 +153,7 @@ export default function ListingDetailScreen({ route, navigation }) {
     return () => { saveRequest.current += 1; };
   }, [checkIfSaved, user?.id]);
 
-  const changeSaved = async next => {
+  const changeSaved = async (next, undo = false) => {
     if (saving.current) return;
     saving.current = true;
     dismissUndo.current?.();
@@ -170,11 +172,12 @@ export default function ListingDetailScreen({ route, navigation }) {
       if (saveRequest.current !== request) return;
       saving.current = false;
       setSave({ saved: next, busy: false });
+      if (next && !undo) dismissUndo.current = showSavedLocation(user?.id, navigation, showToast, isCurrent);
       if (!next && isCurrent()) {
         dismissUndo.current = showToast('Removed from Saved', 'success', null, {
           label: 'Undo',
           onPress: () => {
-            if (saveRequest.current === request && isCurrent()) changeSaved(true);
+            if (saveRequest.current === request && isCurrent()) changeSaved(true, true);
           },
         });
       }
@@ -211,9 +214,17 @@ export default function ListingDetailScreen({ route, navigation }) {
     const read = ++listingRead.current;
     try {
       const data = await api.getListing(id);
-      if (read === listingRead.current) setListing(data);
+      if (read !== listingRead.current) return;
+      setListing(data);
+      setCanRetry(false);
     } catch (error) {
-      console.error('Failed to fetch listing:', error);
+      if (read !== listingRead.current) return;
+      // Preserve a confirmed owner change through a transient follow-up failure.
+      if (listing?.isOwner && listing.id === id && ![401, 403, 404, 410].includes(error?.status)) return;
+      setViewer(null);
+      setDeleteSheetVisible(false);
+      setListing(null);
+      setCanRetry(![403, 404, 410].includes(error?.status));
     } finally {
       if (read === listingRead.current) setIsLoading(false);
     }
@@ -271,7 +282,9 @@ export default function ListingDetailScreen({ route, navigation }) {
   if (!listing) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>Listing not found</Text>
+        <Text accessibilityRole="alert" style={styles.errorText}>{canRetry
+          ? 'Couldn’t load this listing.' : 'This listing is no longer available.'}</Text>
+        {canRetry && <ActionButton label="Try again" onPress={() => { setIsLoading(true); fetchListing(); }} />}
       </View>
     );
   }
@@ -352,9 +365,10 @@ export default function ListingDetailScreen({ route, navigation }) {
                   />
                 </Animated.View>
               </HapticPressable>
-              <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleShare} accessibilityRole="button" accessibilityLabel="Share listing" haptic={null} style={styles.actionBtn}>
+              {String(listing.visibility || '').split(',').includes('town') && !listing.sharingReviewRequired &&
+                <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleShare} accessibilityRole="button" accessibilityLabel="Share listing" haptic={null} style={styles.actionBtn}>
                 <Ionicons name="arrow-redo-outline" size={20} color={COLORS.primary} />
-              </HapticPressable>
+              </HapticPressable>}
             </View>
           )}
         </View>
@@ -612,7 +626,7 @@ const styles = StyleSheet.create({
   loadingContainer: { flex: 1, backgroundColor: COLORS.background },
   skeletonPadding: { padding: SPACING.lg, paddingTop: 100 },
   errorContainer: {
-    flex: 1,
+    flex: 1, padding: SPACING.lg, gap: SPACING.md,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: COLORS.background,

@@ -326,7 +326,7 @@ describe('focused comment threads', () => {
     expect(screen.getAllByText('I can help')).toHaveLength(1);
     expect(api.createDiscussionPost).toHaveBeenCalledWith('listing-1', { content: 'I can help', parentId: alice.id, clientRequestId: expect.any(String), });
     nativeBack();
-    expect(screen.getByText('View 3 replies')).toBeTruthy();
+    expect(screen.getByText('3 replies')).toBeTruthy();
     expect(screen.queryByText('I can help')).toBeNull();
     expect(screen.getByText('Dan’s comment')).toBeTruthy();
   });

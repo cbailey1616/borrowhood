@@ -4,6 +4,7 @@ import { authenticate } from '../middleware/auth.js';
 import { listingAccessSql } from '../utils/sharingPolicy.js';
 import { PROJECTS, matchesProjectItem, seasonalProjects } from '../data/projects.js';
 import { reconcileProjectExchanges } from '../services/projects.js';
+import { requestActiveSql } from '../utils/requestState.js';
 const router = Router();
 router.use(authenticate);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -41,11 +42,15 @@ router.get('/', wrap(async(req,res)=> {
         'total', COUNT(i.id),
         'covered', COUNT(i.id) FILTER (WHERE (i.owned AND i.transaction_id IS NULL)
           OR t.status IN ('approved', 'paid', 'picked_up')),
-        'waiting', COUNT(i.id) FILTER (WHERE t.status = 'pending')
-      ) AS progress
+        'waiting', COUNT(i.id) FILTER (WHERE t.status = 'pending'
+          OR (r.id IS NOT NULL AND NOT i.owned AND i.transaction_id IS NULL))
+      ) AS progress,
+      (array_agg(i.label ORDER BY i.sort_order,i.id)
+        FILTER (WHERE NOT i.owned AND i.transaction_id IS NULL AND r.id IS NULL))[1] AS "nextItem"
     FROM borrow_projects p
     LEFT JOIN borrow_project_items i ON i.project_id = p.id
     LEFT JOIN borrow_transactions t ON t.id = i.transaction_id AND t.borrower_id = p.user_id
+    LEFT JOIN item_requests r ON r.id=i.wanted_request_id AND r.user_id=p.user_id AND ${requestActiveSql('r')}
     WHERE p.user_id = $1
     GROUP BY p.id
     ORDER BY p.created_at DESC, p.id
@@ -65,18 +70,35 @@ router.post('/', wrap(async(req,res)=> {
     if(req.body.items.some(i=>!i||typeof i.label!=='string'||!i.label.trim()||i.label.trim().length>60||typeof i.owned!=='boolean')||new Set(req.body.items.map(i=>i.label.trim().toLowerCase())).size!==req.body.items.length) return res.status(400).json({error:'Use distinct item names between 1 and 60 characters.'});
     items=req.body.items.map(i=>{const known=choices.find(t=>t.label.toLowerCase()===i.label.trim().toLowerCase());return {...known,label:i.label.trim(),owned:i.owned,icon:known?.icon||'basket',terms:known?.terms||[i.label.trim().toLowerCase()]};});
   }
-  const id=await withTransaction(async client=> {
+  const result=await withTransaction(async client=> {
     await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.user.id]);
     const templateId=template?.id||'custom';
     const {rows:[existing]}=await client.query("SELECT id FROM borrow_projects WHERE user_id=$1 AND template_id=$2 AND ($2!='custom' OR LOWER(name)=LOWER($3)) ORDER BY created_at DESC LIMIT 1",[req.user.id,templateId,name]);
-    if(existing)return existing.id;
+    if (existing) {
+      if (custom) {
+        // Retries after a lost response are safe. Another checklist with the
+        // same name must never look like a successful save of these edits.
+        const {rows:saved} = await client.query(
+          'SELECT label,owned FROM borrow_project_items WHERE project_id=$1 ORDER BY sort_order,id FOR UPDATE',
+          [existing.id]
+        );
+        const same = saved.length === items.length && saved.every((item,index) =>
+          item.label === items[index].label && item.owned === items[index].owned);
+        if (!same) return { conflict: existing.id };
+      }
+      return existing;
+    }
     const {rows:[count]}=await client.query('SELECT count(*)::integer AS count FROM borrow_projects WHERE user_id=$1',[req.user.id]);
     if(count.count>=50) throw Object.assign(new Error('Remove an old project before starting another.'),{status:409});
     const {rows:[project]}=await client.query('INSERT INTO borrow_projects(user_id,template_id,name) VALUES($1,$2,$3) RETURNING id',[req.user.id,templateId,name]);
     for(const [order,item] of items.entries()) await client.query('INSERT INTO borrow_project_items(project_id,label,icon,terms,sort_order,owned) VALUES($1,$2,$3,$4,$5,$6)',[project.id,item.label,item.icon,JSON.stringify(item.terms),order,!!item.owned]);
-    return project.id;
+    return project;
   });
-  res.status(201).json({id});
+  if (result.conflict) return res.status(409).json({
+    code:'PLAN_NAME_TAKEN', projectId:result.conflict,
+    error:'You have another plan with this name. Give your new plan a different name.'
+  });
+  res.status(201).json({id:result.id});
 }));
 router.param('id',(req,res,next,id)=>UUID.test(id)?next():res.status(400).json({error:'Invalid project'}));
 router.get('/:id', wrap(async(req,res)=> {
@@ -84,8 +106,9 @@ router.get('/:id', wrap(async(req,res)=> {
   if(!project) return res.status(404).json({error:'Project not found'});
   await withTransaction(client => reconcileProjectExchanges(client, project.id, req.user.id));
   const {rows:items}=await query(`SELECT i.id,i.label,i.icon,i.terms,i.owned,i.optional,i.transaction_id AS "transactionId",
-    t.status AS "transactionStatus",t.requested_end_date AS "endDate",l.title AS "listingTitle"
+    t.status AS "transactionStatus",t.requested_end_date AS "endDate",l.title AS "listingTitle",r.id AS "wantedRequestId"
     FROM borrow_project_items i LEFT JOIN borrow_transactions t ON t.id=i.transaction_id AND t.borrower_id=$2
+    LEFT JOIN item_requests r ON r.id=i.wanted_request_id AND r.user_id=$2 AND ${requestActiveSql('r')}
     LEFT JOIN listings l ON l.id=t.listing_id WHERE i.project_id=$1 ORDER BY i.sort_order,i.id`,[project.id,req.user.id]);
   const inventory=await candidates(req.user.id,items.flatMap(i=>i.terms));
   res.json({...project,items:items.map(i=>nearbyMatches(i, inventory))});
@@ -115,7 +138,9 @@ router.patch('/:id/items/:itemId', wrap(async(req,res)=> {
       if(item.transaction_id)throw Object.assign(new Error('This item has an exchange. Add a new checklist item instead.'),{status:409});
       const {rows:[duplicate]}=await client.query('SELECT id FROM borrow_project_items WHERE project_id=$1 AND id!=$2 AND LOWER(label)=LOWER($3)',[project.id,item.id,label]);
       if(duplicate)throw Object.assign(new Error('That item is already on your list.'),{status:409});
-      await client.query('UPDATE borrow_project_items SET label=$2,icon=$3,terms=$4 WHERE id=$1',[item.id,label,known?.icon||'basket',JSON.stringify(known?.terms||[label.toLowerCase()])]);
+      await client.query(`UPDATE borrow_project_items SET label=$2::text,icon=$3,terms=$4,
+        wanted_request_id=CASE WHEN LOWER(label)=LOWER($2) THEN wanted_request_id END WHERE id=$1`,
+        [item.id,label,known?.icon||'basket',JSON.stringify(known?.terms||[label.toLowerCase()])]);
     });
     return res.json({success:true});
   }

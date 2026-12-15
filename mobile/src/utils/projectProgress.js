@@ -23,10 +23,11 @@ export function projectItemState(item) {
     };
   const count = item.nearbyCount ?? item.matches?.length ?? 0;
   const more = item.nearbyHasMore ?? (item.nearbyCount == null && count >= 12);
+  const asked = !item.owned && !!item.wantedRequestId;
   return {
-    label: item.owned ? 'Already have it' : count ? `${count}${more ? '+' : ''} nearby` : 'No nearby items yet',
+    label: item.owned ? 'Already have it' : count ? `${count}${more ? '+' : ''} nearby` : asked ? 'Asked · View request' : 'No nearby items yet',
     covered: !!item.owned,
-    waiting: false,
+    waiting: asked,
   };
 }
 export function projectProgress(items = []) {
