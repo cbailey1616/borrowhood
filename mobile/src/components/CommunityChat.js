@@ -22,6 +22,7 @@ import ActionSheet from './ActionSheet';
 import { ThemedAlert as Alert } from './ThemedAlert';
 import { Ionicons } from './Icon';
 import useReduceMotion from '../hooks/useReduceMotion';
+import useChatArrival from '../hooks/useChatArrival';
 
 // The neighborhood page and Inbox both mount this same channel by community ID.
 export default function CommunityChat({ community, navigation }) {
@@ -39,6 +40,7 @@ export default function CommunityChat({ community, navigation }) {
   const pickingPhoto = useRef(false);
   const [thread, setThread] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [accessLost, setAccessLost] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [nextBefore, setNextBefore] = useState(null);
@@ -56,6 +58,7 @@ export default function CommunityChat({ community, navigation }) {
   const nearBottom = useRef(true);
   const channelOffset = useRef(0);
   const resumeOffset = useRef(null);
+  const channelSnapshot = useRef(null);
   const focusReply = useRef(false);
   const isFocused = useIsFocused();
   const requestNumber = useRef(0);
@@ -63,6 +66,7 @@ export default function CommunityChat({ community, navigation }) {
   const id = community.id;
   // The server state stays newest-first; the visible chat reads top-to-bottom.
   const chronologicalMessages = [...messages].reverse();
+  const arrival = useChatArrival(thread?.id || 'main', chronologicalMessages, !loading && !error);
   const groupName = group.name || community.name;
 
   useFocusEffect(useCallback(() => {
@@ -71,43 +75,62 @@ export default function CommunityChat({ community, navigation }) {
       try { const details = await api.getCommunity(id); if (active && details) setGroup(details); }
       catch { /* Keep the route identity available while chat retries normally. */ }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      // Permissions and blocks may change while visiting another screen.
+      channelSnapshot.current = null;
+      resumeOffset.current = null;
+      channelOffset.current = null;
+    };
   }, [id, user?.id]));
 
-  const refresh = useCallback(async (before) => {
+  const refresh = useCallback(async (before, restored) => {
     const token = generation.current;
     const request = ++requestNumber.current;
     try {
       const result = await api.getCommunityChat(id, { ...(thread ? { parentId: thread.id } : {}), ...(before ? { before } : {}) });
       if (!alive.current || token !== generation.current || request !== requestNumber.current) return;
       if (thread && result.parent) setThread(previous => previous?.id === result.parent.id ? { ...previous, ...result.parent } : previous);
+      // On Back, reconcile the newest page without throwing away already
+      // loaded history above it. Never restore a disconnected or empty page.
+      const pageIds = new Set(result.messages.map(message => message.id));
+      const keepHistory = restored && result.nextBefore && restored.messages.some(old => pageIds.has(old.id));
+      const earlier = keepHistory ? restored.messages.filter(m => Number(m.sequence) < Number(result.nextBefore)) : [];
       setMessages(old => {
-        const merged = new Map((before ? old : []).map(m => [m.id, m]));
+        const merged = new Map((before ? old : earlier).map(m => [m.id, m]));
         result.messages.filter(m => !thread || m.id !== thread.id).forEach(m => merged.set(m.id, m));
         return [...merged.values()].sort((a, b) => Number(b.sequence) - Number(a.sequence));
       });
-      setNextBefore(result.nextBefore); setMuted(result.muted); setRole(result.role); setError('');
+      setNextBefore(earlier.length ? restored.nextBefore : result.nextBefore);
+      setAccessLost(false); setMuted(result.muted); setRole(result.role); setError('');
       if (!before && nearBottom.current) await api.markCommunityChatRead(id, result.readSequence);
     } catch (err) {
-      if (alive.current && token === generation.current) {
+      if (alive.current && token === generation.current && request === requestNumber.current) {
         setError(err.message || 'Could not load chat. Tap to retry.');
-        if (err.status === 403) setMessages([]);
+        if ([401, 403, 404].includes(err.status)) {
+          channelSnapshot.current = null;
+          resumeOffset.current = null;
+          setAccessLost(true); setMenu(null); setReactionTarget(null); setFullscreenPhoto(null);
+          setMessages([]); setNextBefore(null);
+        }
       }
-    } finally { if (alive.current && token === generation.current) setLoading(false); }
+    } finally { if (alive.current && token === generation.current && request === requestNumber.current) setLoading(false); }
   }, [id, thread?.id]);
 
   useFocusEffect(useCallback(() => {
     alive.current = true; generation.current += 1;
-    setMessages([]); setLoading(true); setNextBefore(null); nearBottom.current = resumeOffset.current === null;
-    refresh();
+    const restored = !thread ? channelSnapshot.current : null;
+    if (!thread) channelSnapshot.current = null;
+    if (!restored) { setMessages([]); setLoading(true); setNextBefore(null); nearBottom.current = true; }
+    refresh(undefined, restored);
     const timer = setInterval(() => {
       if (AppState.currentState === 'active' && nearBottom.current) refresh();
     }, 8000);
     return () => { alive.current = false; generation.current += 1; clearInterval(timer); };
   }, [refresh, user?.id]));
 
-  const changeThread = next => {
-    if (sendLock.current || pickingPhoto.current) return;
+  const changeThread = (next, compose = false) => {
+    if (sendLock.current || pickingPhoto.current || (next && (thread || loading))) return;
     const key = thread?.id || 'main';
     if (text || attachment) draft.current.set(key, { text, attachment, retry: retry.current });
     else draft.current.delete(key);
@@ -115,22 +138,33 @@ export default function CommunityChat({ community, navigation }) {
     setText(saved?.text || ''); setAttachment(saved?.attachment || null);
     retry.current = saved?.retry || null;
     if (next) {
+      channelSnapshot.current = { messages, nextBefore };
       channelOffset.current = nearBottom.current ? null : channelOffset.current;
-      focusReply.current = !next.replyCount;
+      focusReply.current = (compose || !next.replyCount) && !next.deleted;
+      setMessages([]); setNextBefore(null); setLoading(true);
     } else {
-      resumeOffset.current = channelOffset.current;
+      const snapshot = channelSnapshot.current;
+      if (snapshot) {
+        // The thread can have newer reactions or a removed parent.
+        snapshot.messages = snapshot.messages.map(m => m.id === thread?.id ? { ...m, ...thread } : m);
+        setMessages(snapshot.messages); setNextBefore(snapshot.nextBefore); setLoading(false);
+      } else {
+        setMessages([]); setNextBefore(null); setLoading(true);
+      }
+      resumeOffset.current = snapshot ? channelOffset.current : null;
       focusReply.current = false;
     }
+    nearBottom.current = resumeOffset.current === null;
     if (!focusReply.current) input.current?.blur();
     setError(''); setThread(next);
   };
   usePreventRemove(isFocused && !!thread, () => changeThread(null));
   React.useEffect(() => {
-    if (thread && focusReply.current && !loading && !error && !thread.replyCount) {
+    if (thread && focusReply.current && !error && !thread.deleted) {
       focusReply.current = false;
       input.current?.focus();
     }
-  }, [thread, loading, error]);
+  }, [thread, error]);
 
   const restorePosition = () => {
     if (!thread && resumeOffset.current !== null) {
@@ -139,7 +173,7 @@ export default function CommunityChat({ community, navigation }) {
     } else if (nearBottom.current) list.current?.scrollToEnd({ animated: false });
   };
   const pickPhoto = async (camera = false) => {
-    if (pickingPhoto.current || sending || loading) return;
+    if (pickingPhoto.current || sending || loading || accessLost) return;
     pickingPhoto.current = true; setPhotoPreparing(true); setError('');
     const token = generation.current;
     try {
@@ -156,7 +190,7 @@ export default function CommunityChat({ community, navigation }) {
     finally { pickingPhoto.current = false; if (alive.current) setPhotoPreparing(false); }
   };
   const send = async () => {
-    if ((!text.trim() && !attachment) || sendLock.current || photoPreparing) return;
+    if ((!text.trim() && !attachment) || sendLock.current || photoPreparing || loading || accessLost) return;
     sendLock.current = true; setSending(true);
     const caption = text.trim();
     const selected = attachment;
@@ -235,6 +269,7 @@ export default function CommunityChat({ community, navigation }) {
     return <View>
       {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} />}
       <MessageBubble testID={`CommunityChat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet neighborhood
+        reduceMotion={reduceMotion} animateArrival={!isRoot && item.id === arrival}
         senderName={item.sender.name} avatarUrl={item.sender.photoUrl}
         onProfile={() => navigation.navigate('UserProfile', { id: item.sender.id })}
         profileAccessibilityLabel={`View ${item.sender.name}'s profile`}
@@ -244,7 +279,8 @@ export default function CommunityChat({ community, navigation }) {
         onLongPress={() => setMenu(item)}
         reactions={item.reactions} userId={user.id} onToggleReaction={emoji => react(item, emoji)}
         onReply={!thread && ((!item.deleted && !continues) || item.replyCount > 0) ? () => changeThread(item) : undefined}
-        replyDisabled={sending || photoPreparing}
+        onSwipeReply={!thread && !item.deleted ? () => changeThread(item, true) : undefined}
+        replyDisabled={sending || photoPreparing || !!menu || !!reactionTarget || !!safetyTarget}
         replyLabel={item.replyCount ? `${item.replyCount} ${item.replyCount === 1 ? 'reply' : 'replies'}` : 'Reply'}
         replyAccessibilityLabel={`Reply to ${item.sender.name}`}>
         {!!content.photoUrl && <HapticPressable haptic={null} scaleDown={1} onPress={() => setFullscreenPhoto(content.photoUrl)} onLongPress={() => setMenu(item)} longPressHaptic="selection" accessibilityLabel="View chat photo">
@@ -257,29 +293,31 @@ export default function CommunityChat({ community, navigation }) {
 
   return <ComposerKeyboardView style={styles.container} testID="CommunityChat.keyboardLayout" onKeyboardVisibilityChange={setKeyboardVisible}>
     <NeighborhoodChatHeader name={groupName} memberCount={group.memberCount} muted={muted} thread={!!thread}
-      threadTitle={thread && (thread.sender.id === user?.id ? 'Replies to you' : `Replies to ${thread.sender.name}`)}
+      threadTitle={thread && !accessLost && (thread.sender.id === user?.id ? 'Replies to you' : `Replies to ${thread.sender.name}`)}
       onBack={() => thread ? changeThread(null) : navigation.canGoBack?.() ? navigation.goBack() : navigation.navigate('Main', { screen: 'Inbox' })}
       onOptions={() => setMenu('channel')} />
     {!!error && <HapticPressable haptic={null} scaleDown={1} onPress={() => refresh()} style={styles.error}><Text style={styles.errorText}>{error}</Text></HapticPressable>}
-    {loading ? <ActivityIndicator style={styles.conversation} color={COLORS.spinner} /> : <FlatList
-      ref={list} style={styles.conversation} data={chronologicalMessages} keyExtractor={item => item.id}
+    {loading && !thread ? <ActivityIndicator style={styles.conversation} color={COLORS.spinner} /> : <FlatList
+      key={thread?.id || 'main'} ref={list} style={styles.conversation} data={chronologicalMessages} keyExtractor={item => item.id}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={[styles.messages, !thread && !chronologicalMessages.length && styles.emptyMessages, { paddingLeft: SPACING.lg, paddingRight: SPACING.lg }]}
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
       onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-        if (!thread && resumeOffset.current === null) channelOffset.current = Math.max(0, contentOffset.y);
+        if (!thread && resumeOffset.current !== null) return;
+        if (!thread) channelOffset.current = Math.max(0, contentOffset.y);
         nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80;
       }} scrollEventThrottle={100}
       onContentSizeChange={restorePosition}
       onLayout={() => { if (nearBottom.current) list.current?.scrollToEnd({ animated: false }); }}
       ListHeaderComponent={<>
         {nextBefore && <HapticPressable haptic={null} scaleDown={1} onPress={() => { nearBottom.current = false; refresh(nextBefore); }} style={styles.more}><Text maxFontSizeMultiplier={1.4} style={styles.link}>Earlier messages</Text></HapticPressable>}
-        {thread && <View style={styles.threadParent}>
+        {thread && !accessLost && <View style={styles.threadParent}>
           {renderMessage({ item: thread, index: 0, isRoot: true })}
           <View style={styles.replyDivider}><Text maxFontSizeMultiplier={1.4} style={styles.replyDividerText}>Replies</Text><View style={styles.replyDividerLine} /></View>
         </View>}
       </>}
-      ListEmptyComponent={!error && <Text style={styles.empty}>{thread ? 'No replies yet.' : 'No messages yet.'}</Text>}
+      ListEmptyComponent={!error && (loading ? <ActivityIndicator color={COLORS.spinner} accessibilityLabel="Loading replies" />
+        : <Text style={styles.empty}>{thread ? 'No replies yet.' : 'No messages yet.'}</Text>)}
       renderItem={renderMessage}
     />}
     <View testID="CommunityChat.composerDock" style={[styles.dock, { paddingBottom: keyboardVisible ? SPACING.sm : Math.max(insets.bottom, SPACING.lg), paddingLeft: SPACING.lg, paddingRight: SPACING.lg }]}>
@@ -294,13 +332,18 @@ export default function CommunityChat({ community, navigation }) {
         inputAccessibilityLabel={thread ? 'Thread reply' : 'Message'}
         sendAccessibilityLabel={thread ? 'Send reply' : 'Send message'} value={text} onChangeText={setText} onSend={send} softSend
         maxLength={attachment ? PHOTO_CAPTION_LIMIT : 2000}
-        leadingAction={<HapticPressable haptic={null} scaleDown={1} onPress={() => setMenu('attachments')} disabled={sending || loading || photoPreparing}
+        leadingAction={<HapticPressable haptic={null} scaleDown={1} onPress={() => setMenu('attachments')} disabled={sending || loading || photoPreparing || accessLost}
           style={styles.attachmentRemove} accessibilityLabel="Add attachment"><Ionicons name="add" size={24} color={COLORS.primary} illustrated={false} /></HapticPressable>}
         placeholder={attachment ? 'Caption…' : thread ? 'Reply in thread…' : 'Message group…'}
-        disabled={(!text.trim() && !attachment) || loading || photoPreparing} editable={!sending} loading={sending} />
+        disabled={(!text.trim() && !attachment) || loading || photoPreparing || accessLost} editable={!sending && !accessLost} loading={sending} />
     </View>
     {!!safetyTarget && <ContentSafetyActions key={safetyTarget} type="community_message" id={safetyTarget} open
-      onClose={() => setSafetyTarget(null)} onBlocked={() => { setMessages([]); changeThread(null); refresh(); }} />}
+      onClose={() => setSafetyTarget(null)} onBlocked={() => {
+        channelSnapshot.current = null;
+        setMessages([]);
+        if (thread) changeThread(null);
+        else refresh();
+      }} />}
     <MessageReactionMenu visible={!!reactionTarget} position={reactionTarget?.position} onClose={() => setReactionTarget(null)}
       onSelect={emoji => react(reactionTarget.message,emoji)} onMore={() => {setMenu(reactionTarget.message);setReactionTarget(null);}} />
     <ActionSheet variant="item" title={menu === 'channel' ? 'Chat options' : menu === 'attachments' ? 'Add to chat' : 'Message'} isVisible={!!menu} onClose={() => setMenu(null)} actions={options} />

@@ -1,5 +1,6 @@
 import React from 'react';
-import { AppState, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { AppState, DeviceEventEmitter, FlatList, StyleSheet, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import { UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
 import api from '../../src/services/api';
@@ -694,6 +695,57 @@ describe('private message threads', () => {
     await waitFor(() => expect(screen.getByTestId('Chat.input.message').props.value).toBe('Main conversation draft'));
     fireEvent.press(screen.getByLabelText('View 2 replies to message'));
     await waitFor(() => expect(screen.getByLabelText('Thread reply').props.value).toBe('Thread draft'));
+  });
+  it('swipes a grouped DM into its own thread and restores the main draft, page and scroll before a refresh', async () => {
+    const middle = { ...root, id: 'middle', createdAt: '2026-10-12T10:00:00Z', content: 'Can I pick it up?', replyCount: 0 };
+    const last = { ...root, id: 'last', createdAt: '2026-10-12T10:01:00Z', content: 'Maybe at 3?', replyCount: 0 };
+    const first = { ...middle, id: 'old', createdAt: '2026-10-12T09:00:00Z', content: 'Earlier' };
+    const refresh = new Promise(() => {});
+    api.getConversation
+      .mockResolvedValueOnce({ conversation, messages: [middle, last], hasMore: true })
+      .mockResolvedValueOnce({ conversation, messages: [first], hasMore: true })
+      .mockResolvedValueOnce({ conversation, messages: [], thread: middle })
+      .mockReturnValueOnce(refresh)
+      .mockResolvedValue({ conversation, messages: [] });
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />);
+    fireEvent.press(await screen.findByLabelText('Load earlier messages'));
+    await screen.findByText(first.content);
+    fireEvent.changeText(screen.getByTestId('Chat.input.message'), 'Bring the box too');
+    await waitFor(() => expect(screen.getByLabelText('Send message')).not.toBeDisabled());
+    fireEvent.scroll(screen.getByTestId('Chat.messages'), {
+      nativeEvent: { contentSize: { height: 1200 }, layoutMeasurement: { height: 480 }, contentOffset: { y: 160 } },
+    });
+    const swipe = screen.UNSAFE_getAllByType(GestureDetector)[1].props.gesture;
+    await act(async () => swipe.handlers.onEnd({ translationX: 60, translationY: 0 }, true));
+    await screen.findByText('No replies yet.');
+    expect(api.getConversation).toHaveBeenLastCalledWith(conversation.id, expect.objectContaining({ threadId: middle.id }));
+    expect(screen.UNSAFE_queryByType(GestureDetector)).toBeNull();
+    expect(screen.getByLabelText('Thread reply').props.value).toBe('');
+    fireEvent.press(screen.getByLabelText('Back to conversation'));
+    expect(screen.getByLabelText('Message').props.value).toBe('Bring the box too');
+    expect(screen.getByText(first.content)).toBeTruthy();
+    expect(screen.getByLabelText('Load earlier messages')).toBeTruthy();
+    const list = screen.UNSAFE_getByType(FlatList);
+    const restore = jest.spyOn(list.instance, 'scrollToOffset');
+    act(() => list.props.onContentSizeChange(390, 1200));
+    expect(restore).toHaveBeenCalledWith({ offset: 160, animated: false });
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+  it('does not expose replies on a blocked conversation or retain cached text across accounts', async () => {
+    api.getUserSafety.mockResolvedValue({ blocked: true });
+    const Screen = require('../../src/screens/ChatScreen').default;
+    const room = () => <Screen navigation={mockNavigation} route={{ params: { conversationId: conversation.id } }} />;
+    const screen = render(room());
+    await screen.findByText('Messaging is blocked.');
+    expect(screen.UNSAFE_queryByType(GestureDetector)).toBeNull();
+    try {
+      mockUser.id = 'other-user';
+      api.getConversation.mockReturnValueOnce(new Promise(() => {}));
+      screen.rerender(room());
+      expect(screen.queryByText(root.content)).toBeNull();
+      expect(screen.getByLabelText('Loading messages')).toBeTruthy();
+    } finally { mockUser.id = 'user-1'; }
   });
   it('updates reactions on thread replies without waiting for a refresh', async () => {
     api.removeReaction = jest.fn().mockResolvedValue({});

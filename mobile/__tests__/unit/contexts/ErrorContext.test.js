@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderHook, act, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, renderHook, act, waitFor } from '@testing-library/react-native';
 import { haptics } from '../../../src/utils/haptics';
 
 jest.unmock('../../../src/context/ErrorContext');
@@ -85,5 +85,45 @@ describe('ErrorContext', () => {
     });
     // Error classification does not introduce automatic feedback.
     expect(haptics.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('Undo in a toast', () => {
+  let notify;
+  function Sender() {
+    notify = useError().showToast;
+    return null;
+  }
+
+  it('expires replaced callbacks, invokes an action once and cancels its timer', () => {
+    const view = render(<ErrorProvider><Sender /></ErrorProvider>);
+    const old = { label: 'Undo', onPress: jest.fn(), onDismiss: jest.fn() };
+    const undo = { label: 'Undo', onPress: jest.fn(), onDismiss: jest.fn() };
+    act(() => {
+      notify('First', 'success', null, old);
+      notify('Second', 'success', null, undo);
+      jest.advanceTimersByTime(3500);
+    });
+    expect(old.onDismiss).toHaveBeenCalledTimes(1);
+    expect(view.queryByText('First')).toBeNull();
+    const action = view.getByLabelText('Undo');
+    fireEvent.press(action);
+    expect(undo.onPress).toHaveBeenCalledTimes(1);
+    expect(view.queryByLabelText('Undo')).toBeNull();
+    act(() => jest.advanceTimersByTime(6500));
+    expect(undo.onDismiss).not.toHaveBeenCalled();
+    expect(old.onPress).not.toHaveBeenCalled();
+  });
+
+  it('dismisses automatically after six seconds without acting on the listing', () => {
+    const view = render(<ErrorProvider><Sender /></ErrorProvider>);
+    const undo = { label: 'Undo', onPress: jest.fn(), onDismiss: jest.fn() };
+    act(() => notify('Removed', 'success', null, undo));
+    act(() => jest.advanceTimersByTime(5999));
+    expect(view.getByLabelText('Undo')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1));
+    expect(undo.onDismiss).toHaveBeenCalledTimes(1);
+    expect(undo.onPress).not.toHaveBeenCalled();
+    expect(view.queryByLabelText('Undo')).toBeNull();
   });
 });

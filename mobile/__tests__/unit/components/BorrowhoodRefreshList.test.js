@@ -65,7 +65,7 @@ it('stretches the existing hat with the pull, caps it, and hides when released o
   expect(startAnimation).not.toHaveBeenCalled();
 });
 
-it('keeps a fast native refresh visible for the rebound and spin without resetting scroll', async () => {
+it('keeps a fast native refresh visible for the rebound without resetting scroll', async () => {
   const onRefresh = jest.fn();
   const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset').mockImplementation(() => {});
   const props = { ...listProps, onRefresh, progressViewOffset: 210 };
@@ -209,7 +209,7 @@ it('reveals the Feed hat below its pinned ribbon and above its first tile', asyn
   expect(value(style(screen, 'BorrowhoodRefresh.indicator').opacity)).toBe(0);
 });
 
-it('gives Ideas the same stretch and full-turn hold while retaining its keyboard scroll view', async () => {
+it('gives Ideas the same stretch and short hold while retaining its keyboard scroll view', async () => {
   const onRefresh = jest.fn();
   const screen = render(<BorrowhoodRefreshScrollView testID="Refresh.list" refreshing={false} onRefresh={onRefresh}
     extraScrollHeight={32} keyboardShouldPersistTaps="handled"><Text>Existing plan</Text></BorrowhoodRefreshScrollView>);
@@ -230,16 +230,54 @@ it('gives Ideas the same stretch and full-turn hold while retaining its keyboard
   expect(screen.getByText('Existing plan')).toBeTruthy();
 });
 
-it('allows a complete 360 degree spin after the rebound on fast responses', async () => {
+it('keeps the spin for slow requests without forcing a full turn on fast responses', async () => {
   const timing = jest.spyOn(Animated, 'timing');
   const screen = render(<BorrowhoodRefreshList {...listProps} refreshing onRefresh={jest.fn()} />);
   await ready();
   expect(timing.mock.calls.some(([, config]) => config.duration === REBOUND_MS)).toBe(true);
   expect(timing.mock.calls.some(([, config]) => config.duration === SPIN_MS && config.toValue === 1)).toBe(true);
-  expect(MIN_REFRESH_MS).toBeGreaterThan(REBOUND_MS + SPIN_MS);
+  expect(MIN_REFRESH_MS).toBe(400);
+  expect(MIN_REFRESH_MS).toBeGreaterThan(REBOUND_MS);
+  act(() => jest.advanceTimersByTime(SPIN_MS * 3));
+  expect(screen.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(true);
+  screen.rerender(<BorrowhoodRefreshList {...listProps} refreshing={false} onRefresh={jest.fn()} />);
+  act(() => jest.advanceTimersByTime(0));
+  expect(screen.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
   expect(style(screen, 'BorrowhoodRefresh.logo').width).toBe(56);
   scroll(screen, -80);
   const indicator = style(screen, 'BorrowhoodRefresh.indicator');
   expect(indicator.top + value(indicator.transform[0].translateY)).toBeGreaterThanOrEqual(0);
   expect(indicator.top + value(indicator.transform[0].translateY) + indicator.height).toBeLessThanOrEqual(80);
+});
+
+it('remembers settled segments and restores once after loading, without moving during later refreshes', () => {
+  const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset').mockImplementation(() => {});
+  const savedOffsetRef = { current: 220 };
+  const props = { ...listProps, savedOffsetRef, refreshing: false, onRefresh: jest.fn() };
+  const screen = render(<BorrowhoodRefreshList {...props} restoreReady={false} />);
+  const list = () => screen.UNSAFE_getByType(FlatList);
+  act(() => list().props.onContentSizeChange(390, 1800));
+  expect(scrollToOffset).not.toHaveBeenCalled();
+  screen.rerender(<BorrowhoodRefreshList {...props} restoreReady />);
+  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 220, animated: false });
+  act(() => {
+    list().props.onScrollEndDrag({ nativeEvent: { contentOffset: { y: 118 } } });
+    list().props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 355 } } });
+    list().props.onContentSizeChange(390, 2000);
+  });
+  expect(savedOffsetRef.current).toBe(355);
+  expect(scrollToOffset).toHaveBeenCalledTimes(1);
+  act(() => list().props.onScrollEndDrag({ nativeEvent: { contentOffset: { y: -80 } } }));
+  expect(savedOffsetRef.current).toBe(0);
+});
+
+it('does not replay an old offset if a filter clears it before results arrive', () => {
+  const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset').mockImplementation(() => {});
+  const savedOffsetRef = { current: 320 };
+  const props = { ...listProps, savedOffsetRef, refreshing: false, onRefresh: jest.fn() };
+  const screen = render(<BorrowhoodRefreshList {...props} data={[]} />);
+  act(() => screen.UNSAFE_getByType(FlatList).props.onContentSizeChange(390, 1600));
+  savedOffsetRef.current = 0;
+  screen.rerender(<BorrowhoodRefreshList {...props} />);
+  expect(scrollToOffset).not.toHaveBeenCalled();
 });

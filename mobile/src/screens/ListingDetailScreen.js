@@ -4,8 +4,9 @@ import { listingIcon } from '../utils/listingPresentation';
 import { listingAvailability } from '../utils/listingAvailability';
 import TownIdentityPrompt from '../components/TownIdentityPrompt';
 import useNavigationTask from '../hooks/useNavigationTask';
+import { refreshSavedListings } from '../hooks/useSavedListings';
 import ListingOffer from '../components/ListingOffer';
-import PopupLayer from '../components/PopupLayer';
+import ListingPhotoViewer from '../components/ListingPhotoViewer';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { directFeeLabel, isSaleListing, isTransferListing } from '../utils/directFee';
 import {
@@ -13,6 +14,7 @@ import {
   Text,
   StyleSheet,
   ScrollView,
+  Pressable,
   Image,
   Share,
   useWindowDimensions, } from 'react-native';
@@ -41,7 +43,7 @@ export default function ListingDetailScreen({ route, navigation }) {
   const reduceMotion = useReduceMotion();
   const startNavigationTask = useNavigationTask(navigation, route.params.id);
   const insets = useSafeAreaInsets();
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const wide = windowWidth >= 768 && fontScale < 1.5;
   const pageWidth = Math.min(windowWidth, 1200);
   const galleryWidth = wide ? (pageWidth - 72) * 0.52 : windowWidth;
@@ -52,11 +54,47 @@ export default function ListingDetailScreen({ route, navigation }) {
   const [listing, setListing] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPhoto, setCurrentPhoto] = useState(0);
-  const [fullPhoto, setFullPhoto] = useState(null);
-  const closePhoto = () => setFullPhoto(null);
-  useEffect(() => { setCurrentPhoto(0); }, [galleryWidth, id]);
-  useEffect(() => { setFullPhoto(null); }, [id]);
-  const [isSaved, setIsSaved] = useState(false);
+  const [viewer, setViewer] = useState(null);
+  const viewerVisible = viewer && listing?.photos?.[viewer.index] === viewer.uri;
+  const gallery = useRef(null);
+  const photoSource = useRef(null);
+  const inlinePager = useRef(null);
+  const selectedButton = useRef(null);
+  const restorePage = useRef(false);
+  const showPage = useCallback(index => {
+    setCurrentPhoto(index);
+    inlinePager.current?.scrollTo({ x: galleryWidth * index, animated: false });
+  }, [galleryWidth]);
+  const closePhoto = useCallback(() => {
+    restorePage.current = true;
+    setViewer(null);
+  }, []);
+  useEffect(() => {
+    if (viewer || !restorePage.current) return;
+    restorePage.current = false;
+    // Modal focus restoration can scroll back to the original trigger. Focus
+    // the newly selected photo after dismissal, then align its page exactly.
+    selectedButton.current?.focus?.();
+    showPage(currentPhoto);
+  }, [viewer, currentPhoto, showPage]);
+  // Measure on touch down. A quick tap or an accessibility action should never
+  // wait for a layout callback before displaying the selected image.
+  const measureGallery = () => {
+    photoSource.current = null;
+    if (reduceMotion) return;
+    gallery.current?.measureInWindow?.((x, y, width, height) => {
+      if (width > 0 && height > 0) photoSource.current = { x, y, width, height, windowWidth, windowHeight, radius: wide ? RADIUS.xl : 0 };
+    });
+  };
+  const openPhoto = index => {
+    showPage(index);
+    setViewer({ index, uri: listing.photos[index], source: photoSource.current });
+    photoSource.current = null;
+  };
+  const [save, setSave] = useState({ saved: false, busy: true });
+  const saveRequest = useRef(0);
+  const dismissUndo = useRef(null);
+  const saving = useRef(false);
   const [deleteSheetVisible, setDeleteSheetVisible] = useState(false);
   const [messageLoading, setMessageLoading] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
@@ -73,10 +111,11 @@ export default function ListingDetailScreen({ route, navigation }) {
   useEffect(() => {
     setIsLoading(true);
     setListing(null);
+    setCurrentPhoto(0);
+    setViewer(null);
     setChangingStatus(false);
     setDeleteSheetVisible(false);
     fetchListing();
-    checkIfSaved();
     hasMounted.current = true;
     return () => {
       listingRead.current += 1;
@@ -94,33 +133,63 @@ export default function ListingDetailScreen({ route, navigation }) {
     return unsubscribe;
   }, [navigation, id]);
 
-  const checkIfSaved = async () => {
+  const checkIfSaved = useCallback(async (previous = false) => {
+    const request = ++saveRequest.current;
+    setSave({ saved: previous, busy: true });
     try {
       const result = await api.checkSaved(id);
-      setIsSaved(result.saved);
-    } catch (error) {
-      console.error('Failed to check saved status:', error);
+      if (saveRequest.current !== request) return;
+      setSave({ saved: result.saved ?? result.isSaved, busy: false });
+    } catch {
+      if (saveRequest.current === request) setSave({ saved: previous, busy: false, retry: true });
     }
-  };
+  }, [id]);
 
-  const toggleSave = useCallback(async () => {
+  useEffect(() => {
+    saving.current = false;
+    checkIfSaved();
+    return () => { saveRequest.current += 1; };
+  }, [checkIfSaved, user?.id]);
+
+  const changeSaved = async next => {
+    if (saving.current) return;
+    saving.current = true;
+    dismissUndo.current?.();
+    dismissUndo.current = null;
+    const request = ++saveRequest.current;
+    const isCurrent = startNavigationTask();
+    setSave({ saved: next, busy: true });
     haptics.selection();
     heartScale.value = reduceMotion ? 1 : withSequence(
-      withSpring(1.3, ANIMATION.spring.bouncy),
-      withSpring(1, ANIMATION.spring.default)
+      withSpring(1.12, ANIMATION.spring.stiff),
+      withSpring(1, ANIMATION.spring.stiff)
     );
     try {
-      if (isSaved) {
-        await api.unsaveListing(id);
-        setIsSaved(false);
-      } else {
-        await api.saveListing(id);
-        setIsSaved(true);
+      if (next) await api.saveListing(id);
+      else await api.unsaveListing(id);
+      if (saveRequest.current !== request) return;
+      saving.current = false;
+      setSave({ saved: next, busy: false });
+      if (!next && isCurrent()) {
+        dismissUndo.current = showToast('Removed from Saved', 'success', null, {
+          label: 'Undo',
+          onPress: () => {
+            if (saveRequest.current === request && isCurrent()) changeSaved(true);
+          },
+        });
       }
-    } catch (error) {
-      console.error('Failed to toggle save:', error);
+    } catch {
+      if (saveRequest.current !== request) return;
+      saving.current = false;
+      // A lost response can follow a successful write. Roll back immediately
+      // and confirm with the server before accepting another tap.
+      checkIfSaved(!next);
+      if (isCurrent()) showError({ message: 'Couldn’t confirm the change to Saved. Please check and try again.' });
+    } finally {
+      // A fast swipe back may have refreshed the feed before this write finished.
+      refreshSavedListings(user?.id);
     }
-  }, [isSaved, id, reduceMotion]);
+  };
 
   const handleShare = async () => {
     try {
@@ -219,28 +288,34 @@ export default function ListingDetailScreen({ route, navigation }) {
     <View style={styles.container}>
       <ScrollView style={styles.scrollContent} contentContainerStyle={[{ paddingBottom: SPACING.lg }, wide && { flexDirection: 'row', alignItems: 'flex-start', padding: 24, gap: 24, width: '100%', maxWidth: 1200, alignSelf: 'center' }]}>
         {/* Photo Gallery */}
-        <View style={[styles.gallery, wide && { width: galleryWidth, borderRadius: RADIUS.xl, overflow: 'hidden' }]}>
+        <View ref={gallery} collapsable={false} onTouchStart={measureGallery}
+          style={[styles.gallery, wide && { width: galleryWidth, borderRadius: RADIUS.xl, overflow: 'hidden' }]}>
           <ScrollView
+            ref={inlinePager}
+            testID="ListingDetail.gallery"
             key={galleryWidth}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
+            onLayout={() => showPage(Math.max(0, Math.min(listing.photos.length - 1, currentPhoto)))}
             onScroll={(e) => {
               const page = Math.round(e.nativeEvent.contentOffset.x / galleryWidth);
-              setCurrentPhoto(page);
+              if (!viewerVisible && page >= 0 && page < listing.photos.length && page !== currentPhoto) setCurrentPhoto(page);
             }}
             scrollEventThrottle={16}
           >
             {listing.photos.length > 0 ? (
               listing.photos.map((photo, index) => (
-                <HapticPressable key={index} accessibilityLabel={`View full photo ${index + 1} of ${listing.photos.length}`}
-                  onPress={() => setFullPhoto(photo)} style={photoStyle}>
+                <Pressable key={index} ref={currentPhoto === index ? selectedButton : null}
+                  accessibilityRole="button" accessibilityLabel={`View full photo ${index + 1} of ${listing.photos.length}`}
+                  accessibilityState={{ selected: currentPhoto === index }}
+                  onPress={() => openPhoto(index)} style={photoStyle}>
                   <ShimmerImage
                     source={{ uri: photo }} placeholderIcon={listingIcon(listing)} category={listing.category} title={listing.title}
                     style={[styles.photo, photoStyle]}
                     sharedTransitionTag={!reduceMotion && index === 0 ? `listing-photo-${id}` : undefined}
                   />
-                </HapticPressable>
+                </Pressable>
               ))
             ) : (
               <ItemPhotoPlaceholder category={listing.category} title={listing.title} style={[styles.photo, photoStyle]} />
@@ -263,12 +338,16 @@ export default function ListingDetailScreen({ route, navigation }) {
 
           {!listing.ownerMasked && (
             <View style={styles.photoActions}>
-              <HapticPressable pressedBackgroundColor={COLORS.cardHover} testID="ListingDetail.button.save" accessibilityLabel={isSaved ? 'Unsave listing' : 'Save listing'} accessibilityState={{ selected: isSaved }} accessibilityRole="button" onPress={toggleSave} haptic={null} style={styles.actionBtn}>
+              <HapticPressable pressedBackgroundColor={COLORS.cardHover} testID="ListingDetail.button.save"
+                accessibilityLabel={save.retry ? 'Retry saved status' : save.saved ? 'Unsave listing' : 'Save listing'}
+                accessibilityState={{ selected: save.saved, busy: save.busy, disabled: save.busy }} disabled={save.busy}
+                accessibilityRole="button" onPress={() => save.retry ? checkIfSaved(save.saved) : changeSaved(!save.saved)}
+                haptic={null} style={styles.actionBtn}>
                 <Animated.View style={heartAnimStyle}>
                   <Ionicons
-                    name={isSaved ? 'heart' : 'heart-outline'}
+                    name={save.retry ? 'refresh' : save.saved ? 'heart' : 'heart-outline'}
                     size={24}
-                    color={isSaved ? COLORS.saved : COLORS.primary}
+                    color={save.saved && !save.retry ? COLORS.saved : COLORS.primary}
                     illustrated={false}
                   />
                 </Animated.View>
@@ -506,16 +585,10 @@ export default function ListingDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      <PopupLayer visible={!!fullPhoto && listing.photos.includes(fullPhoto)} onRequestClose={closePhoto}>
-        <View style={[styles.photoViewer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
-          onAccessibilityEscape={closePhoto}>
-          <HapticPressable style={styles.photoClose} onPress={closePhoto} accessibilityLabel="Close photo">
-            <Ionicons name="close" size={26} color={COLORS.white} />
-          </HapticPressable>
-          {fullPhoto && <ShimmerImage source={{ uri: fullPhoto }} contentFit="contain" contentPosition="center"
-            accessibilityLabel="Full listing photo" style={styles.fullPhoto} />}
-        </View>
-      </PopupLayer>
+      {viewerVisible && (
+        <ListingPhotoViewer photos={listing.photos} initialIndex={viewer.index} source={viewer.source}
+          onPageChange={showPage} onClose={closePhoto} reduceMotion={reduceMotion} />
+      )}
       <ActionSheet
         isVisible={deleteSheetVisible}
         onClose={() => setDeleteSheetVisible(false)}
@@ -615,9 +688,6 @@ const styles = StyleSheet.create({
   queueButton: { minHeight: 48, padding: SPACING.md, marginBottom: SPACING.sm, borderWidth: 1, borderColor: COLORS.primary,
     borderRadius: RADIUS.md, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
   queueLabel: { ...TYPOGRAPHY.button, color: COLORS.primary },
-  photoViewer: { flex: 1, backgroundColor: COLORS.primaryDark },
-  photoClose: { minHeight: 48, width: 48, alignSelf: 'flex-end', alignItems: 'center', justifyContent: 'center', margin: SPACING.sm },
-  fullPhoto: { flex: 1, width: '100%' },
   detailsGroup: { marginBottom: SPACING.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
   detailRow: {
     minHeight: 76,

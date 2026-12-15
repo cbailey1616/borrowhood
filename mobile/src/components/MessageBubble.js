@@ -1,23 +1,24 @@
 import React, { forwardRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import HapticPressable from './HapticPressable';
 import ShimmerImage from './ShimmerImage';
 import MessageReactions from './MessageReactions';
 import { Ionicons } from './Icon';
-import useReduceMotion from '../hooks/useReduceMotion';
+import SwipeToReply from './SwipeToReply';
 import { CARD_SURFACE, COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 // Neighborhood posts keep the same interactions as direct messages.
 // Content, attachments, and all network actions remain owned by their screen.
+const arrival = FadeIn.duration(130);
 const MessageBubble = forwardRef(function MessageBubble({
   children, own = false, startsGroup = true, senderName, showSender = false,
   avatarUrl, onProfile, profileAccessibilityLabel, avatarTestID, time, hideTime = false,
   deleted = false, onLongPress, reactions = [], userId, onToggleReaction,
   onAddReaction, onReply, replyLabel, replyAccessibilityLabel, replyDisabled,
+  onSwipeReply, animateArrival = false, reduceMotion = true,
   unreadReplyCount, onOptions, testID, quiet = false, neighborhood = false, accessibilityLabel,
 }, ref) {
-  const reduceMotion = useReduceMotion();
   const post = neighborhood && !own;
   const byline = post && startsGroup;
   const showTime = !byline && !hideTime;
@@ -26,8 +27,27 @@ const MessageBubble = forwardRef(function MessageBubble({
   const initials = (senderName || 'Neighbor').trim().split(/\s+/)
     .slice(0, 2).map(part => part[0]).join('').toUpperCase();
 
+  const canSwipe = !!onSwipeReply && !deleted && !replyDisabled;
+  const body = <HapticPressable haptic={null} scaleDown={1} longPressHaptic="selection" accessible={quiet}
+    accessibilityLabel={accessibilityLabel}
+    accessibilityHint={quiet && !deleted ? 'Touch and hold for reactions, replies, and message options' : undefined}
+    accessibilityActions={quiet && !deleted ? [
+      { name: 'longpress', label: 'Message options' },
+      ...(canSwipe ? [{ name: 'reply', label: 'Reply in thread' }] : []),
+    ] : undefined}
+    onAccessibilityAction={quiet && !deleted ? event => {
+      if (event.nativeEvent.actionName === 'longpress') onLongPress?.();
+      if (event.nativeEvent.actionName === 'reply' && canSwipe) onSwipeReply();
+    } : undefined}
+    onAccessibilityTap={quiet && !deleted ? onLongPress : undefined}
+    onLongPress={deleted ? undefined : onLongPress}
+    style={post ? styles.postBody : [styles.bubble, own ? styles.ownBubble : styles.otherBubble, deleted && styles.deletedBubble,
+      quiet && styles.quietBubble, quiet && reactions.length > 0 && !deleted && styles.quietReactedBubble]}>
+    {children}
+  </HapticPressable>;
+
   return <Animated.View ref={ref} testID={testID} collapsable={false}
-    entering={reduceMotion ? undefined : FadeInUp.duration(160)}
+    entering={animateArrival && !reduceMotion ? arrival : undefined}
     style={[styles.row, own ? styles.outgoing : styles.incoming, startsGroup && styles.groupStart,
       quiet && styles.quietRow, quiet && (startsGroup ? neighborhood ? styles.quietGroupStart : styles.dmGroupStart : styles.quietContinuation)]}>
     {!own && <View style={[styles.avatarSlot, quiet && styles.quietAvatarSlot]}>
@@ -42,17 +62,9 @@ const MessageBubble = forwardRef(function MessageBubble({
         <Text maxFontSizeMultiplier={1.4} style={styles.postName}>{senderName}</Text>
         <Text maxFontSizeMultiplier={1.4} style={styles.postTime}>{time}</Text>
       </View> : showSender && startsGroup && !own && <Text maxFontSizeMultiplier={1.4} style={styles.sender}>{senderName}</Text>}
-      <HapticPressable haptic={null} scaleDown={1} longPressHaptic="selection" accessible={quiet}
-        accessibilityLabel={accessibilityLabel}
-        accessibilityHint={quiet && !deleted ? 'Touch and hold for reactions, replies, and message options' : undefined}
-        accessibilityActions={quiet && !deleted ? [{ name: 'longpress', label: 'Message options' }] : undefined}
-        onAccessibilityAction={quiet && !deleted ? event => { if (event.nativeEvent.actionName === 'longpress') onLongPress?.(); } : undefined}
-        onAccessibilityTap={quiet && !deleted ? onLongPress : undefined}
-        onLongPress={deleted ? undefined : onLongPress}
-        style={post ? styles.postBody : [styles.bubble, own ? styles.ownBubble : styles.otherBubble, deleted && styles.deletedBubble,
-          quiet && styles.quietBubble, quiet && reactions.length > 0 && !deleted && styles.quietReactedBubble]}>
-        {children}
-      </HapticPressable>
+      {onSwipeReply && !deleted
+        ? <SwipeToReply onReply={onSwipeReply} disabled={replyDisabled} reduceMotion={reduceMotion} stretch={post}>{body}</SwipeToReply>
+        : body}
       {!!reactions.length && !deleted && <View style={[styles.reactions, quiet && !post && styles.quietReactions]}>
         <MessageReactions reactions={reactions} userId={userId} onToggle={onToggleReaction} inline compact touchTarget={quiet} />
       </View>}

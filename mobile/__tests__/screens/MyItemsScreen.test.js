@@ -1,6 +1,6 @@
 import * as idleTasks from '../../src/utils/runWhenIdle';
 import React from 'react';
-import { RefreshControl } from 'react-native';
+import { FlatList, RefreshControl } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Image } from 'expo-image';
 import api from '../../src/services/api';
@@ -51,8 +51,10 @@ const mockNavigation = {
 jest.mock('../../src/context/AuthContext', () => ({
   useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }),
 }));
+const mockShowError = jest.fn();
+const mockShowToast = jest.fn();
 jest.mock('../../src/context/ErrorContext', () => ({
-  useError: () => ({ showError: jest.fn(), showToast: jest.fn() }),
+  useError: () => ({ showError: mockShowError, showToast: mockShowToast }),
 }));
 
 beforeEach(() => {
@@ -221,6 +223,141 @@ describe('MyItemsScreen', () => {
       fireEvent.press(segment);
     });
   };
+
+  const post = { id: 'chair', title: 'Camp chair', status: 'active', visibility: 'close_friends', isAvailable: true };
+
+  it('edits the complete owner listing, preserving private offers and all photos', async () => {
+    const summary = { ...post, visibility: 'private' };
+    const listing = { ...summary, isOwner: true, description: 'Folds flat', photos: ['photo1', 'photo2'] };
+    api.getMyListings.mockResolvedValue([summary]);
+    api.getListing.mockResolvedValueOnce(listing);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Camp chair');
+    fireEvent(screen.getByTestId('post-swipe'), 'swipe');
+    expect(api.getListing).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Edit Camp chair'));
+    await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith('EditListing', { listing }));
+    expect(api.updateListing).not.toHaveBeenCalled();
+    expect(api.deleteListing).not.toHaveBeenCalled();
+  });
+
+  it('does not open a delayed edit after switching to another segment', async () => {
+    let finish;
+    api.getMyListings.mockResolvedValue([post]);
+    api.getListing.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByLabelText('Edit Camp chair'));
+    await selectTab(screen, 1);
+    await act(async () => finish({ ...post, isOwner: true }));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('MyItems.segment.1').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('keeps swipe status changes away from private posts, outdated sharing and active exchanges', async () => {
+    api.getMyListings.mockResolvedValue([
+      { ...post, id: 'hidden', visibility: 'private' },
+      { ...post, id: 'review', sharingReviewRequired: true },
+      { ...post, id: 'group', visibility: 'circle' },
+      { ...post, id: 'reserved', availabilityStatus: 'reserved' },
+      { ...post, id: 'borrowed', availabilityStatus: 'borrowed' },
+      { ...post, id: 'paused', status: 'paused', isAvailable: false },
+    ]);
+    api.getTransactions.mockResolvedValue([{ id: 'loan', listing: { id: 'paused' }, status: 'picked_up', isBorrower: false, borrower: { firstName: 'Chris' } }]);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('With Chris');
+    expect(screen.queryByText('Pause')).toBeNull();
+    expect(screen.queryByText('Resume')).toBeNull();
+    expect(screen.getAllByText('Edit')).toHaveLength(6);
+  });
+
+  it('requires a tap to pause and confirms the actual audience before resuming', async () => {
+    let finish;
+    const active = { ...post, visibility: ['close_friends', 'neighborhood'] };
+    api.getMyListings.mockResolvedValue([active]);
+    api.getListing.mockResolvedValue({ ...active, status: 'paused', isOwner: true });
+    api.updateListing.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ success: true });
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const pause = await screen.findByLabelText('Pause Camp chair');
+    fireEvent(screen.getByTestId('post-swipe'), 'swipe');
+    expect(api.updateListing).not.toHaveBeenCalled();
+    fireEvent.press(pause);
+    fireEvent.press(pause);
+    expect(api.updateListing).toHaveBeenCalledTimes(1);
+    expect(api.updateListing).toHaveBeenLastCalledWith('chair', { status: 'paused' });
+    await act(async () => finish({ success: true }));
+    expect(screen.getByText('Paused')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Resume Camp chair'));
+    expect(await screen.findByText('“Camp chair” will be visible again to Friends and Neighborhood.')).toBeTruthy();
+    fireEvent.press(screen.getByText('Keep paused'));
+    await waitFor(() => expect(screen.queryByText('Resume this listing?')).toBeNull());
+    expect(api.updateListing).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByLabelText('Resume Camp chair'));
+    fireEvent.press(await screen.findByText('Resume listing'));
+    await screen.findByLabelText('Pause Camp chair');
+    expect(api.updateListing).toHaveBeenLastCalledWith('chair', { status: 'active' });
+    expect(api.updateListing).toHaveBeenCalledTimes(2);
+    expect(api.deleteListing).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale resume if a post became private', async () => {
+    const paused = { ...post, status: 'paused' };
+    api.getMyListings.mockResolvedValue([paused]);
+    api.getListing.mockResolvedValueOnce({ ...paused, visibility: 'private', isOwner: true });
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByLabelText('Resume Camp chair'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalled());
+    expect(screen.queryByText('Resume listing')).toBeNull();
+    expect(api.updateListing).not.toHaveBeenCalled();
+  });
+
+  it('leaves failed pauses retryable and ignores older refreshes after a successful pause', async () => {
+    let refresh;
+    api.getMyListings.mockResolvedValueOnce([post]).mockImplementationOnce(() => new Promise(resolve => { refresh = resolve; }));
+    api.updateListing.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ success: true });
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByLabelText('Pause Camp chair'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith({ message: 'Offline' }));
+    act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    fireEvent.press(screen.getByLabelText('Pause Camp chair'));
+    await screen.findByText('Paused');
+    await act(async () => refresh([post]));
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.getByLabelText('Resume Camp chair')).toBeTruthy();
+  });
+
+  it('keeps a scroll position per segment and resets just the active one on a second tab press', async () => {
+    const List = require('../../src/components/BorrowhoodRefreshList').default;
+    const navigation = { ...mockNavigation, isFocused: jest.fn(() => false) };
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={navigation} />);
+    const positions = [];
+    for (const tab of [0, 1, 2, 3]) {
+      await selectTab(screen, tab);
+      const list = screen.UNSAFE_getByType(List);
+      positions.push(list.props.savedOffsetRef);
+      act(() => screen.UNSAFE_getByType(FlatList).props.onScrollEndDrag({
+        nativeEvent: { contentOffset: { y: 120 + tab } },
+      }));
+    }
+    await selectTab(screen, 1);
+    expect(positions.map(ref => ref.current)).toEqual([120, 121, 122, 123]);
+    expect(screen.UNSAFE_getByType(List).props.savedOffsetRef).toBe(positions[1]);
+    const scroll = jest.spyOn(screen.UNSAFE_getByType(FlatList).instance, 'scrollToOffset').mockImplementation(() => {});
+    const [, press] = navigation.addListener.mock.calls.find(([name]) => name === 'tabPress');
+    act(() => press());
+    expect(scroll).not.toHaveBeenCalled();
+    navigation.isFocused.mockReturnValue(true);
+    act(() => press());
+    expect(scroll).toHaveBeenCalledWith({ offset: 0, animated: expect.any(Boolean) });
+    expect(positions.map(ref => ref.current)).toEqual([120, 0, 122, 123]);
+  });
 
   it('opens own inventory without requiring a tab switch', async () => {
     const MyItemsScreen = require('../../src/screens/MyItemsScreen').default;

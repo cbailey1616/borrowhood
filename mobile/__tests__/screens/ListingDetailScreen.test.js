@@ -1,11 +1,23 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import api from '../../src/services/api';
 
 const mockUser = { id: 'user-1', firstName: 'Test', lastName: 'User', subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null, onboardingCompleted: true, rating: 4.5, ratingCount: 10, totalTransactions: 5 };
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()), getParent: () => ({ setOptions: jest.fn() }), dispatch: jest.fn(), canGoBack: () => true };
 const mockShowError = jest.fn();
 const mockShowToast = jest.fn();
+
+function drag(view, first, end = first, success = true) {
+  const { handlers } = view.UNSAFE_getByType(GestureDetector).props.gesture;
+  const event = { translationX: 0, translationY: 0, velocityX: 0, velocityY: 0 };
+  act(() => {
+    handlers.onStart(event);
+    handlers.onUpdate({ ...event, ...first });
+    handlers.onEnd({ ...event, ...end }, success);
+    handlers.onFinalize({ ...event, ...end }, success);
+  });
+}
 
 jest.mock('../../src/context/AuthContext', () => ({ useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }) }));
 jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showError: mockShowError, showToast: mockShowToast }) }));
@@ -61,6 +73,53 @@ describe('ListingDetailScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Camping Tent');
     expect(screen.queryByLabelText(/View full photo/)).toBeNull();
+  });
+
+  it('locks a photo swipe to one axis, follows a quick flick, and returns to the last viewed photo', async () => {
+    api.getListing.mockResolvedValue({ ...mockListing, photos: ['front', 'side', 'back'] });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await view.findByLabelText('View full photo 2 of 3'));
+    expect(view.getByText('2 of 3')).toBeTruthy();
+    drag(view, { translationX: -30 });
+    expect(view.getByText('2 of 3')).toBeTruthy();
+    drag(view, { translationX: -20 }, { translationX: -34, velocityX: -800, translationY: 130 });
+    expect(view.getByText('3 of 3')).toBeTruthy();
+    drag(view, { translationX: -140 });
+    expect(view.getByText('3 of 3')).toBeTruthy();
+    drag(view, { translationY: 135 }, { translationY: 150 }, false);
+    drag(view, { translationY: 24 });
+    expect(view.getByText('3 of 3')).toBeTruthy();
+    drag(view, { translationY: 34, velocityY: 1050 });
+    expect(view.queryByLabelText('Close photo')).toBeNull();
+    expect(view.getByLabelText('View full photo 3 of 3').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('has button alternatives for paging, bounds the index, and dismisses on accessibility escape', async () => {
+    api.getListing.mockResolvedValue({ ...mockListing, photos: ['front', 'back'] });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await view.findByLabelText('View full photo 1 of 2'));
+    expect(view.getByLabelText('Previous photo')).toBeDisabled();
+    fireEvent.press(view.getByLabelText('Next photo'));
+    expect(view.getByText('2 of 2')).toBeTruthy();
+    expect(view.getByLabelText('Next photo')).toBeDisabled();
+    fireEvent.press(view.getByLabelText('Previous photo'));
+    expect(view.getByText('1 of 2')).toBeTruthy();
+    fireEvent(view.getByLabelText('Close photo'), 'accessibilityEscape');
+    expect(view.queryByLabelText('Close photo')).toBeNull();
+  });
+
+  it('supports pull down on a single photo without adding paging controls', async () => {
+    api.getListing.mockResolvedValue({ ...mockListing, photos: ['only'] });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await view.findByLabelText('View full photo 1 of 1'));
+    expect(view.queryByLabelText('Next photo')).toBeNull();
+    drag(view, { translationY: -155 });
+    expect(view.getByLabelText('Close photo')).toBeTruthy();
+    drag(view, { translationY: 125 });
+    expect(view.queryByLabelText('Close photo')).toBeNull();
   });
   it('displays title and description', async () => {
     const ListingDetailScreen = require('../../src/screens/ListingDetailScreen').default;
@@ -155,6 +214,55 @@ describe('ListingDetailScreen', () => {
     const saveBtn = await findByTestId('ListingDetail.button.save');
     await act(async () => { fireEvent.press(saveBtn); });
     expect(api.saveListing).toHaveBeenCalledWith('listing-1');
+  });
+
+  it('fills a heart immediately, guards double taps and restores it on a failed save', async () => {
+    let reject;
+    api.saveListing.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await view.findByLabelText('Save listing'));
+    const saving = view.getByLabelText('Unsave listing');
+    expect(saving.props.accessibilityState).toMatchObject({ busy: true, selected: true });
+    fireEvent.press(saving);
+    expect(api.unsaveListing).not.toHaveBeenCalled();
+    await act(async () => { reject(new Error('No connection')); });
+    expect(view.getByLabelText('Save listing').props.accessibilityState).toMatchObject({ busy: false, selected: false });
+    expect(api.checkSaved).toHaveBeenCalledTimes(2);
+    expect(mockShowError).toHaveBeenCalled();
+  });
+
+  it('removes the heart while unsaving and lets Undo restore it only once', async () => {
+    let complete;
+    api.checkSaved.mockResolvedValueOnce({ saved: true });
+    api.unsaveListing.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    api.saveListing.mockResolvedValueOnce({ saved: true });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await view.findByLabelText('Unsave listing'));
+    expect(view.getByLabelText('Save listing').props.accessibilityState).toMatchObject({ busy: true, selected: false });
+    expect(mockShowToast).not.toHaveBeenCalled();
+    await act(async () => { complete({ saved: false }); });
+    const undo = mockShowToast.mock.calls[0][3];
+    expect(undo.label).toBe('Undo');
+    await act(async () => { undo.onPress(); undo.onPress(); });
+    expect(api.saveListing).toHaveBeenCalledTimes(1);
+    expect(view.getByLabelText('Unsave listing').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('prevents an old Undo from modifying a previously viewed listing', async () => {
+    api.checkSaved.mockResolvedValueOnce({ saved: true });
+    api.unsaveListing.mockResolvedValueOnce({ saved: false });
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const view = render(<Screen navigation={mockNavigation} route={route} />);
+    await view.findByLabelText('Unsave listing');
+    await act(async () => { fireEvent.press(view.getByLabelText('Unsave listing')); });
+    const undo = mockShowToast.mock.calls[0][3];
+    api.getListing.mockResolvedValueOnce({ ...mockListing, id: 'listing-2' });
+    view.rerender(<Screen navigation={mockNavigation} route={{ params: { id: 'listing-2' } }} />);
+    await view.findByLabelText('Save listing');
+    await act(async () => { undo.onPress(); });
+    expect(api.saveListing).not.toHaveBeenCalled();
   });
 
   it('owner sees edit/delete actions instead of borrow', async () => {

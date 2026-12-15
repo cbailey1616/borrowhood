@@ -1,5 +1,6 @@
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../../src/services/api';
 import Screen from '../../src/screens/CommunityChatScreen';
@@ -133,6 +134,55 @@ it('keeps separate drafts when moving between a quiet channel and replies',async
  await screen.findByText('No replies yet.');
  expect(composer().props.value).toBe('I can drop mine off.');
  expect(api.sendCommunityMessage).not.toHaveBeenCalled();
+});
+
+it('swipes a post into replies and restores paged history, scroll and draft immediately on Back',async()=>{
+ const root={id:'root',sequence:'3',content:'Anyone have a table?',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-09-18',replyCount:1};
+ const older={...root,id:'older',sequence:'2',content:'Old post'};
+ const reply={...root,id:'reply',sequence:'4',content:'I have one!',parentId:root.id,replyCount:0};
+ const page={messages:[root],readSequence:'3',nextBefore:'3',role:'member'};
+ let finish;
+ api.getCommunityChat.mockResolvedValueOnce(page)
+  .mockResolvedValueOnce({...page,messages:[older],nextBefore:'2'})
+  .mockResolvedValueOnce({...page,messages:[reply],parent:root,nextBefore:null})
+  .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const screen=render(<Screen navigation={navigation} route={route}/>);
+ fireEvent.press(await screen.findByText('Earlier messages'));
+ await screen.findByText(older.content);
+ fireEvent.changeText(screen.getByLabelText('Message'),'Main draft');
+ const flatList=()=>screen.UNSAFE_getByType(FlatList);
+ act(()=>flatList().props.onScroll({nativeEvent:{contentOffset:{y:104},layoutMeasurement:{height:600},contentSize:{height:1200}}}));
+ const swipe=screen.UNSAFE_getAllByType(GestureDetector)[1].props.gesture;
+ await act(async()=>swipe.handlers.onEnd({translationX:30,translationY:2,velocityX:900},true));
+ await screen.findByText(reply.content);
+ expect(screen.UNSAFE_queryByType(GestureDetector)).toBeNull();
+ expect(screen.getByLabelText('Thread reply').props.value).toBe('');
+ fireEvent.press(screen.getByLabelText('Back to neighborhood chat'));
+ expect(screen.getByText(older.content)).toBeTruthy();
+ expect(screen.getByLabelText('Message').props.value).toBe('Main draft');
+ expect(screen.queryByText(reply.content)).toBeNull();
+ const restore=jest.spyOn(flatList().instance,'scrollToOffset');
+ act(()=>flatList().props.onContentSizeChange(390,1200));
+ expect(restore).toHaveBeenCalledWith({offset:104,animated:false});
+ await act(async()=>finish(page));
+ expect(screen.getByText(older.content)).toBeTruthy();
+ fireEvent.press(screen.getByText('Earlier messages'));
+ expect(api.getCommunityChat).toHaveBeenLastCalledWith('hood',{before:'2'});
+ expect(api.sendCommunityMessage).not.toHaveBeenCalled();
+});
+
+it('clears channel history after a thread access failure instead of showing the old messages on Back',async()=>{
+ const root={id:'root',sequence:'1',content:'Anyone have a table?',sender:{id:'neighbor',name:'Sam'},createdAt:'2026-09-18'};
+ api.getCommunityChat.mockResolvedValueOnce({messages:[root],readSequence:'1',role:'member'})
+  .mockRejectedValueOnce(Object.assign(new Error('Access denied'),{status:403}))
+  .mockReturnValueOnce(new Promise(()=>{}));
+ const screen=render(<Screen navigation={navigation} route={route}/>);
+ fireEvent.press(await screen.findByLabelText('Reply to Sam'));
+ await screen.findByText('Access denied');
+ expect(screen.queryByText(root.content)).toBeNull();
+ expect(screen.getByLabelText('Add attachment')).toBeDisabled();
+ fireEvent.press(screen.getByLabelText('Back to neighborhood chat'));
+ expect(screen.queryByText(root.content)).toBeNull();
 });
 
 it('uploads a photo once and keeps its caption and request ID through a send retry',async()=>{

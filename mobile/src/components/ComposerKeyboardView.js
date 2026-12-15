@@ -42,30 +42,35 @@ export default function ComposerKeyboardView({ children, style, onKeyboardVisibi
   useEffect(() => {
     mounted.current = true;
     measureViewport();
-    const update = event => {
+    const initial = Keyboard.metrics?.();
+    let previous = isDocked(initial) ? initial : null;
+    // iOS can announce the same target frame in four events. Follow the
+    // keyboard once, and only correct a changed final position on "did".
+    const update = (event, animate = false, hide = false) => {
       const frame = event?.endCoordinates;
-      const visible = isDocked(frame);
-      if (Platform.OS === 'ios' && !reduceMotionRef.current) Keyboard.scheduleLayoutAnimation(event);
-      setKeyboardFrame(visible ? frame : null);
-      onKeyboardVisibilityChange?.(visible);
-      measureViewport();
+      const next = !hide && isDocked(frame) ? frame : null;
+      if (!!previous === !!next && previous?.screenY === next?.screenY && previous?.height === next?.height) return;
+      if (animate && !reduceMotionRef.current) Keyboard.scheduleLayoutAnimation(event);
+      if (!!previous !== !!next) onKeyboardVisibilityChange?.(!!next);
+      previous = next;
+      setKeyboardFrame(next);
+      if (next) measureViewport();
     };
-    const hide = event => {
-      if (Platform.OS === 'ios' && !reduceMotionRef.current) Keyboard.scheduleLayoutAnimation(event);
-      setKeyboardFrame(null);
-      onKeyboardVisibilityChange?.(false);
-    };
+    const willMove = event => update(event, true);
+    const didMove = event => update(event);
+    const didHide = event => update(event, false, true);
     const subscriptions = Platform.OS === 'ios'
       ? [
-        Keyboard.addListener('keyboardWillShow', update),
-        Keyboard.addListener('keyboardWillChangeFrame', update),
-        Keyboard.addListener('keyboardDidShow', update),
-        Keyboard.addListener('keyboardDidChangeFrame', update),
-        Keyboard.addListener('keyboardWillHide', hide),
-        Keyboard.addListener('keyboardDidHide', hide),
+        Keyboard.addListener('keyboardWillShow', willMove),
+        Keyboard.addListener('keyboardWillChangeFrame', willMove),
+        Keyboard.addListener('keyboardDidShow', didMove),
+        Keyboard.addListener('keyboardDidChangeFrame', didMove),
+        Keyboard.addListener('keyboardWillHide', event => update(event, true, true)),
+        Keyboard.addListener('keyboardDidHide', didHide),
       ]
-      : [Keyboard.addListener('keyboardDidShow', update), Keyboard.addListener('keyboardDidHide', hide)];
-    onKeyboardVisibilityChange?.(isDocked(Keyboard.metrics?.()));
+      : [Keyboard.addListener('keyboardDidShow', didMove), Keyboard.addListener('keyboardDidHide', didHide)];
+    setKeyboardFrame(previous);
+    onKeyboardVisibilityChange?.(!!previous);
     return () => {
       mounted.current = false;
       measurement.current += 1;

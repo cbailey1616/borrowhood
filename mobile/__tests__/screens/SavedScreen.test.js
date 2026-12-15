@@ -2,6 +2,17 @@ import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return React.forwardRef(({ children, renderRightActions }, ref) => {
+    React.useImperativeHandle(ref, () => ({ close: jest.fn() }));
+    return <View>{children}{renderRightActions?.({ value: 1 }, { value: -85 })}</View>;
+  });
+});
+
+const mockShowToast = jest.fn();
+const mockShowError = jest.fn();
 const mockUser = {
   id: 'user-1', firstName: 'Test', lastName: 'User', email: 'test@test.com',
   subscriptionTier: 'plus', isVerified: true, profilePhotoUrl: null,
@@ -18,7 +29,7 @@ jest.mock('../../src/context/AuthContext', () => ({
   useAuth: () => ({ user: mockUser, isLoading: false, isAuthenticated: true }),
 }));
 jest.mock('../../src/context/ErrorContext', () => ({
-  useError: () => ({ showError: jest.fn(), showToast: jest.fn() }),
+  useError: () => ({ showError: mockShowError, showToast: mockShowToast }),
 }));
 
 beforeEach(() => {
@@ -102,4 +113,57 @@ describe('SavedScreen', () => {
     expect(getByText('Sold')).toBeTruthy();
     expect(queryByText('Borrowed')).toBeNull();
   });
+});
+
+it('removes a card through the revealed swipe action, then restores it on Undo', async () => {
+  const drill = { id: 'drill', title: 'Drill', isFree: true };
+  api.getSavedListings.mockResolvedValue([drill]);
+  let resolveRemoval;
+  api.unsaveListing.mockImplementationOnce(() => new Promise(resolve => { resolveRemoval = resolve; }));
+  api.saveListing.mockResolvedValue({ saved: true });
+  const SavedScreen = require('../../src/screens/SavedScreen').default;
+  const screen = render(<SavedScreen navigation={mockNavigation} embedded />);
+  const action = await screen.findByLabelText('Remove Drill from Saved');
+  expect(api.unsaveListing).not.toHaveBeenCalled();
+  fireEvent.press(action);
+  expect(screen.queryByText('Drill')).toBeNull();
+  expect(api.unsaveListing).toHaveBeenCalledWith('drill');
+  expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  await act(async () => resolveRemoval({ saved: false }));
+  const undo = mockShowToast.mock.calls[0][3];
+  await act(async () => undo.onPress());
+  expect(api.saveListing).toHaveBeenCalledWith('drill');
+  expect(screen.getByText('Drill')).toBeTruthy();
+});
+
+it('restores a card on failed removal and retries a failed refresh instead of showing an empty list', async () => {
+  const drill = { id: 'drill', title: 'Drill' };
+  api.getSavedListings.mockRejectedValueOnce(new Error('Try later')).mockResolvedValue([drill]);
+  api.unsaveListing.mockRejectedValueOnce(new Error('Offline'));
+  const SavedScreen = require('../../src/screens/SavedScreen').default;
+  const screen = render(<SavedScreen navigation={mockNavigation} />);
+  fireEvent.press(await screen.findByText('Try again'));
+  const heart = await screen.findByLabelText('Unsave Drill');
+  await act(async () => { fireEvent.press(heart); });
+  expect(screen.getByText('Drill')).toBeTruthy();
+  expect(mockShowError).toHaveBeenCalled();
+  expect(mockShowToast).not.toHaveBeenCalled();
+});
+
+it('clears the stored offset on tab reselect only when Saved is focused', async () => {
+  const callbacks = {};
+  const navigation = {
+    ...mockNavigation,
+    isFocused: jest.fn(() => false),
+    addListener: (event, cb) => { callbacks[event] = cb; return jest.fn(); },
+  };
+  const ref = { current: 160 };
+  const SavedScreen = require('../../src/screens/SavedScreen').default;
+  const screen = render(<SavedScreen navigation={navigation} embedded savedOffsetRef={ref} />);
+  await screen.findByText('Browse Items');
+  act(() => callbacks.tabPress());
+  expect(ref.current).toBe(160);
+  navigation.isFocused.mockReturnValue(true);
+  act(() => callbacks.tabPress());
+  expect(ref.current).toBe(0);
 });

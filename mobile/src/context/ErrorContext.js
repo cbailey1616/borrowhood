@@ -6,23 +6,14 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-  withTiming,
-  FadeInUp,
-  FadeOutUp,
-  SlideInUp,
-  SlideOutUp,
-  runOnJS,
-} from 'react-native-reanimated';
+import Animated, { FadeInUp, FadeOutUp, FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PopupLayer from '../components/PopupLayer';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '../components/Icon';
 import HapticPressable from '../components/HapticPressable';
 import { haptics } from '../utils/haptics';
-import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ANIMATION, CARD_SURFACE } from '../utils/config';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY, CARD_SURFACE } from '../utils/config';
 import useReduceMotion from '../hooks/useReduceMotion';
 
 const ErrorContext = createContext(null);
@@ -128,8 +119,8 @@ function Toast({ toast, onRemove }) {
   const reduceMotion = useReduceMotion();
   return (
     <Animated.View
-      entering={reduceMotion ? undefined : SlideInUp.duration(300)}
-      exiting={reduceMotion ? undefined : FadeOutUp.duration(200)}
+      entering={reduceMotion ? undefined : (toast.actionLabel ? FadeInDown : FadeInUp).duration(150)}
+      exiting={reduceMotion ? undefined : (toast.actionLabel ? FadeOutDown : FadeOutUp).duration(120)}
       style={[
         styles.toast,
         toast.type === 'success' && styles.toastSuccess,
@@ -140,8 +131,14 @@ function Toast({ toast, onRemove }) {
         size={20}
         color={toast.type === 'success' ? COLORS.secondary : COLORS.danger}
       />
-      <Text maxFontSizeMultiplier={1.4} style={styles.toastText}>{toast.message}</Text>
-      <HapticPressable onPress={() => onRemove(toast.id)} haptic={null} style={styles.toastDismiss}>
+      <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.4} style={styles.toastText}>{toast.message}</Text>
+      {toast.actionLabel && (
+        <HapticPressable accessibilityLabel={toast.actionLabel} scaleDown={0.96}
+          onPress={() => onRemove(toast.id, true)} style={styles.toastAction}>
+          <Text maxFontSizeMultiplier={1.4} style={styles.actionLabel}>{toast.actionLabel}</Text>
+        </HapticPressable>
+      )}
+      <HapticPressable accessibilityLabel="Dismiss notification" onPress={() => onRemove(toast.id)} haptic={null} style={styles.toastDismiss}>
         <Ionicons name="close" size={16} color={COLORS.textMuted} />
       </HapticPressable>
     </Animated.View>
@@ -150,20 +147,12 @@ function Toast({ toast, onRemove }) {
 
 export function ErrorProvider({ children, navigationRef }) {
   const reduceMotion = useReduceMotion();
+  const { top, bottom } = useSafeAreaInsets();
   const [error, setError] = useState(null);
   const pendingAction = useRef(null);
   const [toasts, setToasts] = useState([]);
-
-  // Auto-dismiss error modal on navigation change (e.g. swipe back)
-  // so it never blocks touches on the underlying screen
-  useEffect(() => {
-    const nav = navigationRef?.current;
-    if (!nav) return;
-    const unsubscribe = nav.addListener('state', () => {
-      setError(null);
-    });
-    return unsubscribe;
-  }, [navigationRef]);
+  const toastSequence = useRef(0);
+  const liveToasts = useRef(new Map());
 
   const showError = useCallback(({
     type,
@@ -195,21 +184,54 @@ export function ErrorProvider({ children, navigationRef }) {
     });
   }, []);
 
-  const removeToast = useCallback((id) => {
+  const removeToast = useCallback((id, invoke = false) => {
+    const entry = liveToasts.current.get(id);
+    if (!entry) return;
+    // Retire the callback before an asynchronous action can be tapped again.
+    liveToasts.current.delete(id);
+    clearTimeout(entry.timer);
     setToasts(prev => prev.filter(t => t.id !== id));
+    if (invoke) entry.action?.onPress();
+    else entry.action?.onDismiss?.();
   }, []);
 
-  const showToast = useCallback((message, type = 'error', haptic = null) => {
-    const id = Date.now();
+  useEffect(() => {
+    const live = liveToasts.current;
+    return () => {
+      for (const { timer, action } of live.values()) {
+        clearTimeout(timer);
+        action?.onDismiss?.();
+      }
+      live.clear();
+    };
+  }, []);
 
+  // Auto-dismiss error modal on navigation change (e.g. swipe back)
+  // so it never blocks touches on the underlying screen
+  useEffect(() => {
+    const nav = navigationRef?.current;
+    if (!nav) return;
+    const unsubscribe = nav.addListener('state', () => {
+      setError(null);
+      // An Undo belongs to its source screen/account.
+      for (const [id, entry] of liveToasts.current) {
+        if (entry.action) removeToast(id);
+      }
+    });
+    return unsubscribe;
+  }, [navigationRef, removeToast]);
+
+  const showToast = useCallback((message, type = 'error', haptic = null, action = null) => {
+    const id = ++toastSequence.current;
     if (haptic && haptics[haptic]) haptics[haptic]();
-
-    setToasts(prev => [...prev, { id, message, type }]);
-
-    // Auto dismiss after 3 seconds
-    setTimeout(() => {
-      removeToast(id);
-    }, 3000);
+    // Keep only one undo and one informational message on screen.
+    for (const [previous, entry] of liveToasts.current) {
+      if (Boolean(action) === Boolean(entry.action)) removeToast(previous);
+    }
+    const timer = setTimeout(() => removeToast(id), action ? 6000 : 3000);
+    liveToasts.current.set(id, { timer, action });
+    setToasts(prev => [...prev, { id, message, type, actionLabel: action?.label }]);
+    return () => removeToast(id);
   }, [removeToast]);
 
   const finishDismiss = useCallback(() => {
@@ -300,11 +322,12 @@ export function ErrorProvider({ children, navigationRef }) {
       </PopupLayer>
 
       {/* Toast Messages with Reanimated Entering/Exiting */}
-      <View style={styles.toastContainer} pointerEvents="box-none">
-        {toasts.map((toast) => (
-          <Toast key={toast.id} toast={toast} onRemove={removeToast} />
-        ))}
-      </View>
+      {toasts.map(toast => (
+        <View key={toast.id} pointerEvents="box-none" style={[styles.toastContainer,
+          toast.actionLabel ? { bottom: Math.max(bottom, 16) + 88 } : { top: Math.max(top, 16) + 4 }]}>
+          <Toast toast={toast} onRemove={removeToast} />
+        </View>
+      ))}
     </ErrorContext.Provider>
   );
 }
@@ -399,7 +422,6 @@ const styles = StyleSheet.create({
   },
   toastContainer: {
     position: 'absolute',
-    top: 60,
     left: SPACING.lg,
     right: SPACING.lg,
     alignItems: 'center',
@@ -409,13 +431,14 @@ const styles = StyleSheet.create({
     ...CARD_SURFACE,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: SPACING.md,
+    paddingVertical: SPACING.xs,
     paddingHorizontal: SPACING.lg,
     borderRadius: RADIUS.lg,
-    gap: SPACING.md,
+    gap: SPACING.sm,
     borderWidth: 1,
     borderColor: COLORS.tints.danger40,
     width: '100%',
+    maxWidth: 440,
   },
   toastSuccess: {
     borderColor: COLORS.tints.secondary40,
@@ -425,7 +448,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.footnote,
     flex: 1,
   },
-  toastDismiss: {
-    padding: 2,
-  },
+  toastAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primaryDark },
+  toastDismiss: { width: 44, height: 44, marginRight: -SPACING.sm, alignItems: 'center', justifyContent: 'center' },
 });

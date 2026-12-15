@@ -1,6 +1,8 @@
 import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
 import { runWhenIdle } from '../utils/runWhenIdle';
-import useReduceMotion from '../hooks/useReduceMotion';
+import useNavigationTask from '../hooks/useNavigationTask';
+import useTabReselect from '../hooks/useTabReselect';
+import { audienceNames } from '../utils/sharingAudiences';
 import { listingIcon } from '../utils/listingPresentation';
 import ListingTypeIcon from '../components/ListingTypeIcon';
 import RequestTypeIcon from '../components/RequestTypeIcon';
@@ -19,13 +21,13 @@ import {
   Text,
   StyleSheet,
   ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 import ShimmerImage from '../components/ShimmerImage';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import LayeredCard from '../components/LayeredCard';
 import ListingOffer from '../components/ListingOffer';
-import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Reanimated, { useAnimatedStyle, interpolate, Extrapolation } from 'react-native-reanimated';
+import SwipeActionsRow from '../components/SwipeActionsRow';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
@@ -36,7 +38,6 @@ import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import ActionSheet from '../components/ActionSheet';
 import { useError } from '../context/ErrorContext';
 import { useAuth } from '../context/AuthContext';
-import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
@@ -49,32 +50,38 @@ const requestTiming = item => {
   return [shortDate(item.startDate), shortDate(item.endDate)].filter(Boolean).join(' – ');
 };
 
-function SwipeDeleteAction({ translation, onDelete, reduceMotion }) {
-  const reveal = useAnimatedStyle(() => ({
-    opacity: interpolate(translation.value, [-12, 0], [1, 0], Extrapolation.CLAMP),
-  }));
-  const animation = useAnimatedStyle(() => ({
-    transform: [{ scale: reduceMotion ? 1 : interpolate(translation.value, [-100, 0], [1, 0.5], Extrapolation.CLAMP) }],
-  }));
-  return <Reanimated.View style={[styles.deleteAction, reveal]}><HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.deleteActionButton}
-    accessibilityRole="button" accessibilityLabel="Delete" onPress={onDelete} haptic={null}>
-    <Reanimated.View style={animation}>
-      <Ionicons name="trash-outline" size={24} color={COLORS.white} />
-      <Text maxFontSizeMultiplier={1.4} style={styles.deleteActionText}>Delete</Text>
-    </Reanimated.View>
-  </HapticPressable></Reanimated.View>;
+// Private offers and legacy sharing settings need review in Edit. Keep quick
+// status changes off a row whose availability depends on a current handoff.
+function quickAudience(item) {
+  if (item.isOwner === false || item.sharingReviewRequired || item.activeExchange || item.detailsUnavailable ||
+      item.isBorrowed || (item.activeTransaction && item.activeTransaction.status !== 'pending')) return '';
+  const scopes = Array.isArray(item.visibility) ? item.visibility : (item.visibility || '').split(',');
+  if (!scopes.every(scope => ['close_friends', 'neighborhood', 'town'].includes(scope))) return '';
+  const state = listingAvailability(item).state;
+  if (state !== (item.status === 'active' ? 'available' : 'paused')) return '';
+  return audienceNames(scopes);
+}
+
+function rowAccessibility(actions) {
+  return {
+    accessibilityActions: actions.map(({ label, accessibilityLabel }) => ({ name: label, label: accessibilityLabel })),
+    onAccessibilityAction: ({ nativeEvent }) => actions.find(action => action.label === nativeEvent.actionName)?.onPress(),
+  };
 }
 
 export default function MyItemsScreen({ navigation }) {
-  const reduceMotion = useReduceMotion();
+  const { user } = useAuth();
+  return <Inventory key={user?.id} navigation={navigation} user={user} />;
+}
+
+function Inventory({ navigation, user }) {
   const tabBarHeight = useContext(BottomTabBarHeightContext) || 0;
   const { width, fontScale } = useWindowDimensions();
   const availableWidth = width;
   const columns = availableWidth >= 700 && fontScale < 1.5 ? (availableWidth >= 1200 ? 3 : 2) : 1;
   const gridWidth = availableWidth;
   const cellWidth = (gridWidth - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
-  const { showError } = useError();
-  const { user } = useAuth();
+  const { showError, showToast } = useError();
   const [activeTab, setActiveTab] = useState(0);
   const [listings, setListings] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -82,17 +89,38 @@ export default function MyItemsScreen({ navigation }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState(null);
-  const swipeableRefs = useRef({});
+  const [confirmation, setConfirmation] = useState(null);
+  const [busyIds, setBusyIds] = useState(() => new Set());
+  const pendingRows = useRef(new Set());
+  const startTask = useNavigationTask(navigation, activeTab);
+  const listRef = useRef(null);
+  const itemOffset = useRef(0);
+  const wantedOffset = useRef(0);
+  const sentOffset = useRef(0);
+  const savedOffset = useRef(0);
+  const offset = [itemOffset, wantedOffset, sentOffset, savedOffset][activeTab];
+  useTabReselect(navigation, animated => {
+    if (activeTab === 3) return; // Embedded Saved handles its own list.
+    offset.current = 0;
+    listRef.current?.scrollToOffset({ offset: 0, animated });
+  });
+
+  // An earlier refresh must not undo a confirmed edit to the displayed inventory.
+  const inventoryVersion = useRef({ listing: 0, request: 0 });
   const fetchId = useRef(0);
   const exchangeRequest = useRef(null);
   const [exchangeSummary, setExchangeSummary] = useState(null);
 
-
   const fetchData = useCallback(async (refreshExchanges = true) => {
     const currentFetch = ++fetchId.current;
+    const collection = activeTab === 0 ? 'listing' : 'request';
+    const version = inventoryVersion.current[collection];
     setLoadError(false);
-    if(activeTab===3){setIsLoading(false);setIsRefreshing(false);return;}
+    if (activeTab === 3) {
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
     // All three tabs use the same account-wide exchanges. Reuse the request
     // across tab switches, and renew it on focus, pull-to-refresh, or retry.
     if (refreshExchanges || !exchangeRequest.current || exchangeRequest.current.userId !== user?.id) {
@@ -119,14 +147,14 @@ export default function MyItemsScreen({ navigation }) {
         // Completed transfers remain in History.
         const inventory = data.filter((listing) => ['active', 'paused'].includes(listing.status));
         const exchanges = inventory.some(item => !listingAvailability(item).available) ? await exchangeData : [];
-        if (currentFetch !== fetchId.current) return;
+        if (currentFetch !== fetchId.current || version !== inventoryVersion.current[collection]) return;
         setListings(inventory.map(item => ({ ...item,
           activeExchange: activeLendingExchange(item, exchanges || [], user?.id),
-          detailsUnavailable: !exchanges && ['borrowed', 'reserved'].includes(listingAvailability(item).state),
+          detailsUnavailable: !exchanges && ['borrowed', 'reserved', 'paused'].includes(listingAvailability(item).state),
         })));
       } else if (activeTab === 1) {
         const data = await api.getMyRequests();
-        if (currentFetch !== fetchId.current) return;
+        if (currentFetch !== fetchId.current || version !== inventoryVersion.current[collection]) return;
         setRequests(data);
       } else {
         const data = await exchangeData;
@@ -168,50 +196,97 @@ export default function MyItemsScreen({ navigation }) {
     fetchData();
   };
 
-  const handleSwipeDelete = async (item, type) => {
+  const deleteAction = (item, type) => ({
+    label: 'Delete', icon: 'trash', tone: 'danger', accessibilityLabel: `Delete ${item.title}`,
+    onPress: () => setConfirmation({ item, type }),
+  });
+
+  const runPostAction = async (item, action, type = 'listing') => {
+    const key = `${type}:${item.id}`;
+    if (pendingRows.current.has(key)) return;
+    const isCurrent = startTask();
+    pendingRows.current.add(key);
+    setBusyIds(new Set(pendingRows.current));
     try {
-      if (type === 'listing') {
-        await api.deleteListing(item.id);
-        setListings(prev => prev.filter(l => l.id !== item.id));
-      } else {
-        await api.deleteRequest(item.id);
-        setRequests(prev => prev.filter(r => r.id !== item.id));
+      if (action === 'delete') {
+        if (type === 'listing') {
+          await api.deleteListing(item.id);
+          setListings(rows => rows.filter(row => row.id !== item.id));
+        } else {
+          await api.deleteRequest(item.id);
+          setRequests(rows => rows.filter(row => row.id !== item.id));
+        }
+        inventoryVersion.current[type] += 1;
+        return;
+      }
+
+      if (action === 'edit' || action === 'review') {
+        // /mine returns a summary without the description or full photo list.
+        // Read the current audience before offering to resume a paused post.
+        const listing = await api.getListing(item.id);
+        if (!isCurrent()) return;
+        if (!listing?.isOwner || listing.id !== item.id || !['active', 'paused'].includes(listing.status)) {
+          throw new Error('This listing is no longer available. Refresh your items.');
+        }
+        if (action === 'edit') {
+          navigation.navigate('EditListing', { listing });
+        } else {
+          const audience = quickAudience(listing);
+          if (listing.status !== 'paused' || !audience || audience !== quickAudience(item) ||
+              listing.communityId !== item.communityId) {
+            throw new Error('This listing changed. Open the item to review it before resuming.');
+          }
+          setConfirmation({ item: listing, type: 'resume', audience });
+        }
+        return;
+      }
+
+      // Only status changes. Never rewrite an audience, fees or exchange data.
+      if (action !== 'resume' && action !== 'pause') return;
+      const resuming = action === 'resume';
+      const status = resuming ? 'active' : 'paused';
+      await api.updateListing(item.id, { status });
+      inventoryVersion.current.listing += 1;
+      setListings(rows => rows.map(row => row.id === item.id
+        ? { ...row, status, availabilityStatus: resuming ? undefined : 'paused' } : row));
+      if (isCurrent()) {
+        showToast(resuming ? 'Listing resumed' : 'Listing paused', 'success', 'light');
+        // Only the server can release an old reservation after a return.
+        if (resuming && item.isAvailable === false) fetchData();
       }
     } catch (error) {
-      swipeableRefs.current[item.id]?.close();
-      showError({
-        message: error.message || 'Couldn\'t delete this item right now. Please check your connection and try again.',
-        type: 'network',
-      });
+      if (isCurrent()) showError({ message: error.message || 'Couldn’t update this post. Please try again.' });
+    } finally {
+      pendingRows.current.delete(key);
+      setBusyIds(new Set(pendingRows.current));
     }
   };
-
-  const requestDelete = (item, type) => {
-    swipeableRefs.current[item.id]?.close();
-    setPendingDelete({ item, type });
-  };
-
-  const renderRightActions = (_progress, translation, onDelete) => (
-    <SwipeDeleteAction translation={translation} onDelete={onDelete} reduceMotion={reduceMotion} />
-  );
 
   const renderListingItem = ({ item }) => {
     const availability = listingAvailability(item);
     const sharing = listingSharingDetails(item);
     const exchange = lendingDetails(item.activeExchange);
+    const busy = busyIds.has(`listing:${item.id}`);
+    const paused = item.status === 'paused';
+    const actions = [{
+      label: 'Edit', icon: 'pencil', tone: 'primary', accessibilityLabel: `Edit ${item.title}`,
+      onPress: () => runPostAction(item, 'edit'),
+    }];
+    if (quickAudience(item)) actions.push({
+      label: paused ? 'Resume' : 'Pause', icon: paused ? 'play' : 'pause', tone: 'muted',
+      accessibilityLabel: `${paused ? 'Resume' : 'Pause'} ${item.title}`,
+      onPress: () => runPostAction(item, paused ? 'review' : 'pause'),
+    });
+    actions.push(deleteAction(item, 'listing'));
     return (
     <View style={styles.swipeRow}>
-      <Swipeable
-        containerStyle={styles.swipeContainer}
-        overshootRight={!reduceMotion}
-        ref={ref => { swipeableRefs.current[item.id] = ref; }}
-        renderRightActions={(progress, dragX) =>
-          renderRightActions(progress, dragX, () => requestDelete(item, 'listing'))
-        }
-      >
+      <SwipeActionsRow style={styles.swipeContainer} actions={actions} disabled={busy}>
         <LayeredCard>
           <HapticPressable pressedBackgroundColor={COLORS.cardHover}
             style={styles.card}
+            {...rowAccessibility(busy ? [] : actions)}
+            accessibilityState={{ busy, disabled: busy }}
+            disabled={busy}
             scaleDown={item.photoUrl ? 0.97 : 1}
             onPress={() => navigation.navigate('ListingDetail', { id: item.id })}
             haptic={null}
@@ -243,7 +318,8 @@ export default function MyItemsScreen({ navigation }) {
                 {item.activeOffers > 0 && <Text style={styles.summaryMeta}>{item.activeOffers} private {item.activeOffers === 1 ? 'offer' : 'offers'}</Text>}
               </View>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={COLORS.textMuted} style={{ alignSelf: 'center', marginRight: 12 }} />
+            {busy ? <ActivityIndicator size="small" color={COLORS.spinner} style={styles.cardIndicator} />
+              : <Ionicons name="chevron-forward" size={20} color={COLORS.textMuted} style={styles.cardIndicator} />}
           </HapticPressable>
           {exchange && <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.exchangeSummary} accessibilityRole="button"
             accessibilityLabel={`View exchange for ${item.title}: ${exchange.person}${exchange.timing ? `, ${exchange.timing}` : ''}`}
@@ -266,7 +342,7 @@ export default function MyItemsScreen({ navigation }) {
             </HapticPressable>
           )}
         </LayeredCard>
-      </Swipeable>
+      </SwipeActionsRow>
     </View>
     );
   };
@@ -283,18 +359,17 @@ export default function MyItemsScreen({ navigation }) {
     }
   };
 
-  const renderRequestItem = ({ item, index }) => (
+  const renderRequestItem = ({ item }) => {
+    const busy = busyIds.has(`request:${item.id}`);
+    const actions = [deleteAction(item, 'request')];
+    return (
     <View style={styles.swipeRow}>
-      <Swipeable
-        containerStyle={styles.swipeContainer}
-        overshootRight={!reduceMotion}
-        ref={ref => { swipeableRefs.current[item.id] = ref; }}
-        renderRightActions={(progress, dragX) =>
-          renderRightActions(progress, dragX, () => requestDelete(item, 'request'))
-        }
-      >
+      <SwipeActionsRow style={styles.swipeContainer} actions={actions} disabled={busy}>
         <LayeredCard>
           <HapticPressable pressedBackgroundColor={COLORS.cardHover}
+            {...rowAccessibility(busy ? [] : actions)}
+            accessibilityState={{ busy, disabled: busy }}
+            disabled={busy}
             style={[styles.requestCard, item.isExpired && styles.requestCardExpired]}
             onPress={() => navigation.navigate('RequestDetail', { id: item.id })}
             haptic={null}
@@ -355,7 +430,7 @@ export default function MyItemsScreen({ navigation }) {
                     <Text maxFontSizeMultiplier={1.4} style={styles.requestDate}>Flexible</Text>
                   </>}
                 </View>
-                {item.isExpired && item.status === 'open' && (
+                {busy ? <ActivityIndicator size="small" color={COLORS.spinner} /> : item.isExpired && item.status === 'open' && (
                   <HapticPressable pressedBackgroundColor={COLORS.cardHover}
                     style={styles.renewButton}
                     accessibilityRole="button"
@@ -374,9 +449,10 @@ export default function MyItemsScreen({ navigation }) {
             </View>
           </HapticPressable>
         </LayeredCard>
-      </Swipeable>
+      </SwipeActionsRow>
     </View>
-  );
+    );
+  };
 
   const renderSentRequest = row => {
     if (row.type === 'section') return (
@@ -463,10 +539,13 @@ export default function MyItemsScreen({ navigation }) {
         </ScrollView>
       </WoodlandHeader>
 
-      {activeTab===3?<SavedScreen navigation={navigation} embedded/>:<>
+      {activeTab === 3 ? <SavedScreen navigation={navigation} embedded savedOffsetRef={savedOffset} /> : <>
       {!!loadError && <View style={{ padding: 16, backgroundColor: COLORS.primaryMuted }}><Text accessibilityRole="alert" style={{ color: COLORS.text }}>{loadError}</Text><HapticPressable pressedBackgroundColor={COLORS.cardHover} accessibilityRole="button" onPress={fetchData} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...TYPOGRAPHY.button, color: COLORS.primary }}>Try again</Text></HapticPressable></View>}
 
       <BorrowhoodRefreshList
+        ref={listRef}
+        savedOffsetRef={offset}
+        restoreReady={!isLoading || visibleItems.length > 0}
         testID="MyItems.list"
         key={`posts-${activeTab}-${columns}`}
         numColumns={columns}
@@ -485,17 +564,22 @@ export default function MyItemsScreen({ navigation }) {
       />
       </>}
       <ActionSheet
-        isVisible={!!pendingDelete}
-        onClose={() => setPendingDelete(null)}
+        isVisible={!!confirmation}
+        onClose={() => setConfirmation(null)}
         variant="confirmation"
-        title="Delete this post?"
-        message={pendingDelete ? `“${pendingDelete.item.title}” will be removed. This can’t be undone.` : ''}
-        actions={[
-          { label: 'Keep post', onPress: () => setPendingDelete(null) },
+        title={confirmation?.type === 'resume' ? 'Resume this listing?' : 'Delete this post?'}
+        message={confirmation?.type === 'resume'
+          ? `“${confirmation.item.title}” will be visible again to ${confirmation.audience}.`
+          : confirmation ? `“${confirmation.item.title}” will be removed. This can’t be undone.` : ''}
+        actions={confirmation?.type === 'resume' ? [
+          { label: 'Keep paused', onPress: () => setConfirmation(null) },
+          { label: 'Resume listing', primary: true, onPress: () => runPostAction(confirmation.item, 'resume') },
+        ] : [
+          { label: 'Keep post', onPress: () => setConfirmation(null) },
           {
             label: 'Delete post',
             destructive: true,
-            onPress: () => pendingDelete && handleSwipeDelete(pendingDelete.item, pendingDelete.type),
+            onPress: () => confirmation && runPostAction(confirmation.item, 'delete', confirmation.type),
           },
         ]}
       />
@@ -538,6 +622,7 @@ const styles = StyleSheet.create({
   },
   swipeRow: { marginBottom: SPACING.xl },
   swipeContainer: { borderRadius: RADIUS.lg, overflow: 'hidden' },
+  cardIndicator: { alignSelf: 'center', marginRight: SPACING.md },
   cardImageWide: { width: 104, height: 104 },
   sharingRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, alignSelf: 'stretch' },
   summaryMeta: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, flexShrink: 1 },
@@ -788,17 +873,4 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   sentRequestStatusText: { ...TYPOGRAPHY.bodySmall, color: COLORS.primary },
-  deleteAction: {
-    backgroundColor: COLORS.danger,
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: 80,
-    borderRadius: RADIUS.lg,
-  },
-  deleteActionButton: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
-  deleteActionText: {
-    color: COLORS.white,
-    ...TYPOGRAPHY.caption1,
-    marginTop: SPACING.xs,
-  },
 });

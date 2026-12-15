@@ -44,6 +44,26 @@ it('keeps content above the keyboard as the suggestion bar changes height', asyn
   expect(padding(screen)).toBe(0);
 });
 
+it('animates a target keyboard frame just once while honoring the final native measurement', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const schedule = jest.spyOn(Keyboard, 'scheduleLayoutAnimation');
+  const visibility = jest.fn();
+  const screen = render(viewport({ onKeyboardVisibilityChange: visibility }));
+  await act(async () => {});
+  for (const name of ['keyboardWillChangeFrame', 'keyboardWillShow', 'keyboardDidChangeFrame', 'keyboardDidShow']) {
+    await emit(name, keyboardEvent(520));
+  }
+  expect(schedule).toHaveBeenCalledTimes(1);
+  expect(visibility.mock.calls.map(([shown]) => shown)).toEqual([false, true]);
+  await emit('keyboardDidChangeFrame', keyboardEvent(524));
+  expect(contentBottom(screen)).toBe(524);
+  expect(schedule).toHaveBeenCalledTimes(1);
+  await emit('keyboardWillHide', keyboardEvent(844, 0));
+  await emit('keyboardDidHide', keyboardEvent(844, 0));
+  expect(schedule).toHaveBeenCalledTimes(2);
+  expect(visibility.mock.calls.map(([shown]) => shown)).toEqual([false, true, false]);
+});
+
 it('uses native measurement when navigation underestimates the header and the bottom has an inset', async () => {
   // Native content ends above a 20-point bottom inset. Neither the estimated
   // header nor the entire window height represents this available viewport.

@@ -2,6 +2,7 @@ import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { View, Text, StyleSheet, ActivityIndicator, Keyboard, Platform, useWindowDimensions } from 'react-native';
+import useTabReselect from '../hooks/useTabReselect';
 import BorrowhoodRefreshScrollView from '../components/BorrowhoodRefreshScrollView';
 import TextInput from '../components/AppTextInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +25,12 @@ import { resolveProjectSlot } from '../utils/projectRequest';
 import { COLORS, TYPOGRAPHY } from '../utils/config';
 
 export default function ProjectsScreen({ route, navigation, embedded = false }) {
+  const scrollRef = useRef(null);
+  useTabReselect(embedded ? navigation : null, animated => {
+    const view = scrollRef.current;
+    if (view?.scrollToPosition) view.scrollToPosition(0, 0, animated);
+    else view?.scrollTo?.({ y: 0, animated });
+  });
   const [promotedId, setPromotedId] = useState(null);
   const id = route.params?.id || promotedId;
   const templateId = route.params?.templateId;
@@ -288,6 +295,7 @@ export default function ProjectsScreen({ route, navigation, embedded = false }) 
   return (
     <>
       <BorrowhoodRefreshScrollView
+        ref={scrollRef}
         testID="Projects.scroll"
         style={styles.page}
         contentContainerStyle={{ paddingBottom: Math.max(embedded ? tabBarHeight : 0, insets.bottom) + 24 }}

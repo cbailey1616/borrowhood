@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import { COLORS } from '../utils/config';
 import { haptics } from '../utils/haptics';
@@ -6,7 +6,9 @@ import { haptics } from '../utils/haptics';
 const LOGO_SIZE = 56;
 export const REBOUND_MS = 200;
 export const SPIN_MS = 1000;
-export const MIN_REFRESH_MS = 1800;
+// Give fast reads just enough time for the hat to settle. A slower request
+// owns the indicator for its full lifetime.
+export const MIN_REFRESH_MS = 400;
 
 export function BorrowhoodRefreshIndicator({ scrollY, refreshing, top = 0 }) {
   const bounce = useRef(new Animated.Value(0)).current;
@@ -40,6 +42,7 @@ export function BorrowhoodRefreshIndicator({ scrollY, refreshing, top = 0 }) {
     const options = { useNativeDriver: true, isInteraction: false };
     const animation = Animated.sequence([
       Animated.timing(bounce, { ...options, toValue: 0, duration: REBOUND_MS, easing: Easing.out(Easing.quad) }),
+      Animated.delay(MIN_REFRESH_MS - REBOUND_MS),
       Animated.loop(Animated.timing(spin, { ...options, toValue: 1, duration: SPIN_MS, easing: Easing.linear })),
     ]);
     animation.start();
@@ -101,18 +104,7 @@ export function useBorrowhoodRefresh({ refreshing, onRefresh, suppliedScrollY, n
   const [holding, setHolding] = useState(refreshing);
   const [cycle, setCycle] = useState(0);
   const started = useRef(refreshing ? Date.now() : null);
-  const armed = useRef(false);
   const active = useRef(refreshing);
-  useEffect(() => {
-    if (!branded) return;
-    const listener = scrollY.addListener(({ value }) => {
-      if (value <= -72 && !armed.current && !active.current) {
-        armed.current = true;
-      }
-      if (value >= -12 && !active.current) armed.current = false;
-    });
-    return () => scrollY.removeListener(listener);
-  }, [branded, scrollY]);
   useEffect(() => {
     if (refreshing) {
       active.current = true;
@@ -125,7 +117,6 @@ export function useBorrowhoodRefresh({ refreshing, onRefresh, suppliedScrollY, n
     const timer = setTimeout(() => {
       started.current = null;
       active.current = false;
-      armed.current = false;
       setHolding(false);
     }, remaining);
     return () => clearTimeout(timer);
@@ -160,15 +151,46 @@ const BorrowhoodRefreshList = forwardRef(function BorrowhoodRefreshList({
   scrollY: suppliedScrollY,
   onScroll,
   scrollEventThrottle = 16,
+  savedOffsetRef,
+  restoreReady = true,
+  onContentSizeChange,
+  onScrollEndDrag,
+  onMomentumScrollEnd,
   ...props
 }, ref) {
   const { scrollY, branded, visibleRefreshing, handleRefresh, scrollHandler } = useBorrowhoodRefresh({ refreshing, onRefresh, suppliedScrollY });
+  const listRef = useRef(null);
+  useImperativeHandle(ref, () => listRef.current, []);
+  // Segments mount with their own key. Store only completed scrolls to keep
+  // native scroll events off JS, and only restore once, after data arrives.
+  const pending = useRef(!!savedOffsetRef?.current);
+  const contentHeight = useRef(0);
+  const restore = () => {
+    if (!pending.current || !savedOffsetRef?.current || !restoreReady || !contentHeight.current || !props.data?.length) return;
+    listRef.current?.scrollToOffset({ offset: savedOffsetRef.current, animated: false });
+    pending.current = false;
+  };
+  useEffect(restore, [restoreReady, props.data?.length]);
+  const remember = event => {
+    if (!savedOffsetRef || !restoreReady) return;
+    pending.current = false;
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const max = contentSize && layoutMeasurement ? contentSize.height - layoutMeasurement.height : Infinity;
+    savedOffsetRef.current = Math.max(0, Math.min(contentOffset.y, max));
+  };
   return (
     <View style={styles.viewport}>
       {branded && <BorrowhoodRefreshIndicator scrollY={scrollY} refreshing={visibleRefreshing} top={indicatorTop} />}
       <Animated.FlatList
         {...props}
-        ref={ref}
+        ref={listRef}
+        onContentSizeChange={savedOffsetRef ? (width, height) => {
+          contentHeight.current = height;
+          restore();
+          onContentSizeChange?.(width, height);
+        } : onContentSizeChange}
+        onScrollEndDrag={savedOffsetRef ? event => { remember(event); onScrollEndDrag?.(event); } : onScrollEndDrag}
+        onMomentumScrollEnd={savedOffsetRef ? event => { remember(event); onMomentumScrollEnd?.(event); } : onMomentumScrollEnd}
         onScroll={onScroll ?? scrollHandler}
         scrollEventThrottle={scrollEventThrottle}
         refreshControl={

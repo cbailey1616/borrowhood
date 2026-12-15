@@ -42,6 +42,7 @@ jest.mock('react-native-reanimated', () => {
     },
     useSharedValue: (init) => ({ value: init }),
     useAnimatedStyle: () => ({}),
+    useAnimatedReaction: () => {},
     useAnimatedScrollHandler: () => () => {},
     useDerivedValue: (fn) => ({ value: fn() }),
     withSpring: (val) => val,
@@ -254,7 +255,20 @@ jest.mock('@expo/vector-icons', () => {
 // ============================================
 jest.mock('react-native-gesture-handler', () => {
   const View = require('react-native').View;
+  // Expose native gesture callbacks so tests can drive a drag, release or cancellation.
+  const Pan = () => {
+    const pan = { config: {}, handlers: {} };
+    for (const name of ['enabled', 'hitSlop', 'minDistance', 'maxPointers', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY']) {
+      pan[name] = value => { pan.config[name] = value; return pan; };
+    }
+    for (const name of ['onTouchesDown', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+      pan[name] = callback => { pan.handlers[name] = callback; return pan; };
+    }
+    return pan;
+  };
   return {
+    Gesture: { Pan },
+    GestureDetector: ({ children }) => children,
     DrawerLayout: View,
     State: {},
     ScrollView: require('react-native').ScrollView,

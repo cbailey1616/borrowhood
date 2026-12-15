@@ -1,6 +1,7 @@
 import ShimmerImage from '../components/ShimmerImage';
 import BiometricIcon from '../components/BiometricIcon';
-import { useState, useEffect, useContext } from 'react';
+import useTabReselect from '../hooks/useTabReselect';
+import { useState, useEffect, useContext, useRef } from 'react';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import {
   View,
@@ -28,6 +29,8 @@ import api from '../services/api';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
 
 export default function ProfileScreen({ navigation, route }) {
+  const scrollRef = useRef(null);
+  useTabReselect(navigation, animated => scrollRef.current?.scrollTo({ y: 0, animated }));
   const { user, logout, refreshUser } = useAuth();
   const { width, fontScale } = useContentDimensions();
   const wide = width >= 700 && fontScale < 1.5;
@@ -159,6 +162,7 @@ export default function ProfileScreen({ navigation, route }) {
       <WoodlandHeader title="Profile" backgroundColor={COLORS.surface} />
 
       <ScrollView
+        ref={scrollRef}
         testID="Profile.scroll"
         style={styles.scrollView}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarHeight + SPACING.lg }]}

@@ -29,6 +29,8 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
+import SwipeActionsRow from '../components/SwipeActionsRow';
+import useTabReselect from '../hooks/useTabReselect';
 import SegmentedControl from '../components/SegmentedControl';
 import WoodlandHeader from '../components/WoodlandHeader';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
@@ -62,6 +64,41 @@ function conversationTime(value) {
   return day === 'Today' ? formatChatTime(value) : day;
 }
 
+// A group or conversation can receive another update during the acknowledgement.
+// Only remove the unread dot from the exact records that were on screen.
+function readNotice(notice, ids) {
+  return ids && (notice.notificationIds || [notice.id]).every(id => ids.has(id))
+    ? { ...notice, isRead: true } : notice;
+}
+
+function readConversation(row, snapshot) {
+  return snapshot && row.id === snapshot.id && row.lastMessageAt === snapshot.lastMessageAt &&
+    row.lastMessage === snapshot.lastMessage && row.unreadCount === snapshot.unreadCount
+    ? { ...row, unreadCount: 0 } : row;
+}
+
+function InboxRow({ children, accessibilityLabel, onPress, onRead }) {
+  const row = (
+    <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.row}
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}
+      accessibilityActions={onRead ? [{ name: 'markRead', label: 'Mark as read' }] : undefined}
+      onAccessibilityAction={onRead ? event => {
+        if (event.nativeEvent.actionName === 'markRead') onRead();
+      } : undefined}>
+      {children}
+    </HapticPressable>
+  );
+  if (!onRead) return row;
+  return (
+    <SwipeActionsRow actions={[{
+      label: 'Mark as read', accessibilityLabel: `Mark as read. ${accessibilityLabel}`,
+      icon: 'messages-read', tone: 'primary', onPress: onRead,
+    }]}>
+      {row}
+    </SwipeActionsRow>
+  );
+}
+
 export default function InboxScreen({ navigation, route, onRead }) {
   const { width, fontScale } = useContentDimensions();
   const tabBarHeight = useContext(BottomTabBarHeightContext) || 0;
@@ -71,8 +108,18 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const { user } = useAuth();
   const { showToast } = useError();
   const [activeTab, setActiveTab] = useState(route?.params?.tab === 'messages' ? 0 : 1);
-  const [notifications, setNotifications] = useState([]);
-  const [conversations, setConversations] = useState([]);
+  const [loadedNotifications, setNotifications] = useState([]);
+  const [loadedConversations, setConversations] = useState([]);
+  const rowReads = useRef(new Map());
+  const [pendingReads, setPendingReads] = useState(new Map());
+  const listRef = useRef(null);
+  const activityOffset = useRef(0);
+  const messagesOffset = useRef(0);
+  useTabReselect(navigation, animated => {
+    const offset = activeTab === 1 ? activityOffset : messagesOffset;
+    offset.current = 0;
+    listRef.current?.scrollToOffset({ offset: 0, animated });
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState({});
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -107,6 +154,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
     pageCount.current = 1;
     unreadFilter.current = false;
     readingRef.current = false;
+    activityOffset.current = messagesOffset.current = 0;
+    setPendingReads(new Map());
     setNotifications([]);
     setConversations([]);
     setUnseenActivityUnread(0);
@@ -115,6 +164,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     setHasMore(false);
     setOptionsVisible(false);
     setIsLoading(true);
+    return () => { rowReads.current = new Map(); };
   }, [user?.id]);
 
   useEffect(() => {
@@ -137,7 +187,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     if (!foreground.current || accountId.current !== user?.id) return;
     // A slow refresh already covers the next tick. Coalesce explicit changes
     // behind it, keeping only the latest filter, page or foreground refresh.
-    if (poll && (inboxRequest.current || readingRef.current)) return;
+    if (poll && (inboxRequest.current || readingRef.current || rowReads.current.size)) return;
     const version = ++requestVersion.current;
     if (inboxRequest.current) await inboxRequest.current;
     if (version !== requestVersion.current || accountId.current !== user?.id) return;
@@ -234,6 +284,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
     if (value === unreadFilter.current) return;
     unreadFilter.current = value;
     pageCount.current = 1;
+    activityOffset.current = messagesOffset.current = 0;
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     setUnreadOnly(unreadFilter.current);
     setHasMore(false);
     setIsRefreshing(true);
@@ -246,11 +298,17 @@ export default function InboxScreen({ navigation, route, onRead }) {
     fetchData({ more: true });
   };
 
+  // Keep the server data intact until the read succeeds. A failed swipe can
+  // restore the row in Unread only without reloading or undoing another read.
+  const notifications = pendingReads.size ? loadedNotifications.map(item =>
+    readNotice(item, pendingReads.get(`activity:${item.id}`))) : loadedNotifications;
+  const conversations = pendingReads.size ? loadedConversations.map(item =>
+    readConversation(item, pendingReads.get(`message:${item.id}`))) : loadedConversations;
   const unreadCount = unseenActivityUnread + notifications.filter(n => !n.isRead).length;
   const unreadMessages = conversations.filter(conversation => conversation.unreadCount > 0).length;
 
   const handleMarkAllRead = async () => {
-    if (readingRef.current) return;
+    if (readingRef.current || rowReads.current.size) return;
     const readerId = accountId.current;
     readingRef.current = true;
     setReading(true);
@@ -304,35 +362,52 @@ export default function InboxScreen({ navigation, route, onRead }) {
   // Navigate to parent stack for detail screens
   const nav = navigation.getParent() || navigation;
 
-  const handleNotificationPress = async (item) => {
-    const readerId = accountId.current;
+  const markRowRead = async (item, { message = false, silent = false } = {}) => {
+    const reads = rowReads.current;
+    const key = `${message ? 'message' : 'activity'}:${item.id}`;
+    if (readingRef.current || reads.has(key) || user?.id !== accountId.current) return;
+    const snapshot = message ? item : new Set(item.notificationIds || [item.id]);
+    reads.set(key, snapshot);
+    setPendingReads(new Map(reads));
+    try {
+      if (message) await api.markConversationRead(item.id);
+      else await readActivity(api, { ...item, id: item.readId || item.id });
+      if (reads !== rowReads.current) return;
+      onRead?.();
 
-    const destination = item.destination || notificationDestination(item);
-    if (destination) nav.navigate(destination.name, destination.params);
-
-    if (!item.isRead) {
-      try {
-        await readActivity(api, { ...item, id: item.readId || item.id });
-        if (readerId !== accountId.current) return;
-        requestVersion.current += 1;
-        setIsRefreshing(false);
-        setIsLoadingMore(false);
-        const readIds = new Set(item.notificationIds || [item.id]);
-        activityRecords.current = activityRecords.current.map(record =>
-          (record.notificationIds || [record.id]).every(id => readIds.has(id)) ? { ...record, isRead: true } : record);
-        setNotifications(prev => prev.map(n => n.id === item.id && (n.notificationIds || [n.id]).every(id => readIds.has(id)) ? { ...n, isRead: true } : n));
-        onRead?.();
-      } catch (_) {}
+      // Apply after any earlier poll or pull so its stale response cannot
+      // resurrect the badge. Keep unrelated paging and filter requests intact.
+      if (inboxRequest.current) await inboxRequest.current;
+      if (reads !== rowReads.current) return;
+      if (message) {
+        setConversations(rows => rows.map(row => readConversation(row, snapshot)));
+      } else {
+        activityRecords.current = activityRecords.current.map(record => readNotice(record, snapshot));
+        setNotifications(rows => rows.map(row => readNotice(row, snapshot)));
+      }
+    } catch {
+      if (!silent && reads === rowReads.current) {
+        showToast('Couldn’t mark as read. Please try again.', 'error');
+      }
+    } finally {
+      if (reads === rowReads.current) {
+        reads.delete(key);
+        setPendingReads(new Map(reads));
+      }
     }
   };
 
+  const handleNotificationPress = (item) => {
+    const destination = item.destination || notificationDestination(item);
+    if (destination) nav.navigate(destination.name, destination.params);
+    if (!item.isRead) markRowRead(item, { silent: true });
+  };
+
   const renderNotification = ({ item }) => (
-    <HapticPressable pressedBackgroundColor={COLORS.cardHover}
-      style={styles.row}
+    <InboxRow
       onPress={() => handleNotificationPress(item)}
-      accessibilityRole="button"
+      onRead={!item.isRead && !reading && !pendingReads.has(`activity:${item.id}`) ? () => markRowRead(item) : undefined}
       accessibilityLabel={item.exchange ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
-      haptic={null}
     >
       <View style={styles.iconContainer}>
         {item.exchange ? (
@@ -361,7 +436,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
         {!!publicReplyRoute(item) && <Text style={styles.listingText}>Comment on a post</Text>}
       </View>
       <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-    </HapticPressable>
+    </InboxRow>
   );
 
   const renderConversation = ({ item }) => {
@@ -373,8 +448,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
     const preview = conversationPreview(item);
     const time = conversationTime(item.lastMessageAt);
     return (
-      <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.row}
-        accessibilityRole="button"
+      <InboxRow
+        onRead={unread && !reading && !pendingReads.has(`message:${item.id}`) ? () => markRowRead(item, { message: true }) : undefined}
         accessibilityLabel={[unread && 'Unread', name, verified && 'Verified identity', preview, time].filter(Boolean).join('. ')}
         onPress={() => community
           ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name })
@@ -399,7 +474,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
             {preview}
           </Text>
         </View>
-      </HapticPressable>
+      </InboxRow>
     );
   };
 
@@ -452,6 +527,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
         </View>
       ) : activeTab === 1 ? (
         <BorrowhoodRefreshList
+          ref={listRef}
+          savedOffsetRef={activityOffset}
           data={unreadOnly ? notifications.filter(item => !item.isRead) : notifications}
           testID="Inbox.list"
           key={`activity-${columns}`}
@@ -499,6 +576,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
         />
       ) : (
         <BorrowhoodRefreshList
+          ref={listRef}
+          savedOffsetRef={messagesOffset}
           data={unreadOnly ? conversations.filter(item => item.unreadCount > 0) : conversations}
           testID="Inbox.list"
           key={`messages-${columns}`}
@@ -529,7 +608,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
             setOptionsVisible(false);
             selectUnreadOnly(!unreadOnly);
           } },
-          { label: 'Mark all as read', icon: <Ionicons name="messages-read" size={24} color={COLORS.primary} />, onPress: () => {
+          { label: 'Mark all as read', disabled: pendingReads.size > 0, icon: <Ionicons name="messages-read" size={24} color={COLORS.primary} />, onPress: () => {
             setOptionsVisible(false);
             handleMarkAllRead();
           } },

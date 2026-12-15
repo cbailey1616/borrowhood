@@ -1,4 +1,5 @@
 import useReduceMotion from '../hooks/useReduceMotion';
+import useChatArrival from '../hooks/useChatArrival';
 import { StatusBar } from 'expo-status-bar';
 import ContentSafetyActions from '../components/ContentSafetyActions';
 import ListingTypeIcon from '../components/ListingTypeIcon';
@@ -52,6 +53,8 @@ function messageSummary(message) {
 }
 
 export default function ChatScreen(props) {
+  const { user } = useAuth();
+  const { recipientId, conversationId } = props.route.params || {};
   const { width, fontScale } = useWindowDimensions();
   const wide = width >= 820 && fontScale < 1.5;
   return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: COLORS.background }}>
@@ -60,7 +63,7 @@ export default function ChatScreen(props) {
       <ConversationsScreen navigation={props.navigation} selectedId={props.route.params?.conversationId}
         onSelect={id => { if (id !== props.route.params?.conversationId) props.navigation.replace('Chat', { conversationId: id }); }} />
     </View>}
-    <ChatConversation {...props} />
+    <ChatConversation key={`${user?.id}:${recipientId || conversationId || ''}`} {...props} />
   </View>;
 }
 
@@ -94,6 +97,7 @@ function ChatConversation({ route, navigation }) {
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadPage, setThreadPage] = useState(1);
   const pageRef = useRef(1);
+  const conversationPage = useRef({ page: 1, hasEarlier: false });
   const [hasEarlier, setHasEarlier] = useState(false);
   const [safeThreads, setSafeThreads] = useState(null);
   const scope = `${user?.id || ''}:${conversationId || ''}:${activeThreadId || ''}`;
@@ -116,7 +120,15 @@ function ChatConversation({ route, navigation }) {
   useEffect(() => { setUsedContextKey(null); }, [threadContext, listingId, passedListing]);
   const draftTarget = recipientId || conversation?.otherUser?.id;
   const draftScope = user?.id && draftTarget ? `${user.id}.chat.${draftTarget}${contextId ? `.${threadContext?.type || 'listing'}.${contextId}` : ''}${activeThreadId ? `.thread.${activeThreadId}` : ''}` : null;
-  const [composer, setComposer, draft] = useFormDraft(draftScope, { text: '', pending: null });
+  // Show the correct unsent text immediately on Back, even when SecureStore is
+  // still reading. Sending always waits for the scoped recovery record.
+  const draftPreviews = useRef(new Map());
+  const initial = { text: draftPreviews.current.get(draftScope) || '', pending: null };
+  const [storedComposer, setComposer, draft] = useFormDraft(draftScope, initial);
+  const [loadedScope, setLoadedScope] = useState(draftScope);
+  useEffect(() => { setLoadedScope(draftScope); }, [draftScope]);
+  const composer = loadedScope === draftScope ? storedComposer : initial;
+  const draftReady = loadedScope === draftScope && draft.ready;
   const newMessage = composer.text;
   const setNewMessage = text => setComposer(current => ({ ...current, text }));
   const [safeRetries, setSafeRetries] = useState(false);
@@ -126,6 +138,7 @@ function ChatConversation({ route, navigation }) {
     return () => { active = false; };
   }, []);
   const [isLoading, setIsLoading] = useState(true);
+  const arrival = useChatArrival(scope, visibleMessages, !isLoading && !threadLoading && !refreshFailed);
   const [isSending, setIsSending] = useState(false);
   const [actionSheetVisible, setActionSheetVisible] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState(null);
@@ -265,8 +278,13 @@ function ChatConversation({ route, navigation }) {
     }
   };
 
-  const switchThread = (id, root = null) => {
-    focusReply.current = !!root && !root.replyCount && !root.isDeleted;
+  const switchThread = (id, root = null, compose = false) => {
+    if (draftReady && !composer.pending) {
+      if (composer.text) draftPreviews.current.set(draftScope, composer.text);
+      else draftPreviews.current.delete(draftScope);
+    }
+    if (id && !activeThreadId) conversationPage.current = { page: pageRef.current, hasEarlier };
+    focusReply.current = !!root && (compose || !root.replyCount) && !root.isDeleted && !messagesBlocked;
     if (!focusReply.current) Keyboard.dismiss();
     setEmojiPickerMessage(null);
     setChatError('');
@@ -276,17 +294,17 @@ function ChatConversation({ route, navigation }) {
     rootHeight.current = 0;
     setRootOffscreen(false);
     setThreadMessages([]);
-    pageRef.current = 1;
-    setThreadPage(1);
-    setHasEarlier(false);
+    pageRef.current = id ? 1 : conversationPage.current.page;
+    setThreadPage(pageRef.current);
+    setHasEarlier(id ? false : conversationPage.current.hasEarlier);
     setActiveThreadId(id);
     setShowNewMessages(false);
     restoreOffset.current = id ? null : conversationOffset.current;
     nearBottom.current = restoreOffset.current == null;
   };
-  const openThread = message => {
-    if (!safeThreads || sending.current || composer.pending || isUploading || !draft.ready) return;
-    switchThread(message.id, message);
+  const openThread = (message, compose = false) => {
+    if (!safeThreads || activeThreadId || sending.current || preparingPhoto.current || composer.pending || isUploading || !draftReady) return;
+    switchThread(message.id, message, compose);
   };
   const closeThread = () => {
     if (sending.current || (safeThreads && composer.pending) || isUploading) return false;
@@ -307,14 +325,14 @@ function ChatConversation({ route, navigation }) {
   }, [activeThreadId, deferredAction, navigation]);
 
   useEffect(() => {
-    if (focusReply.current && activeThreadId && threadRoot && !threadLoading && draft.ready && !messagesBlocked) {
+    if (focusReply.current && activeThreadId && threadRoot && !threadRoot.isDeleted && draftReady && !messagesBlocked) {
       focusReply.current = false;
       messageInput.current?.focus?.();
     }
-  }, [activeThreadId, threadRoot, threadLoading, draft.ready, messagesBlocked]);
+  }, [activeThreadId, threadRoot, draftReady, messagesBlocked]);
 
   const deliver = async pending => {
-    if (sending.current || !draft.ready || messagesBlocked) return;
+    if (sending.current || !draftReady || messagesBlocked) return;
     sending.current = true;
     setChatError('');
     setIsSending(true);
@@ -375,7 +393,7 @@ function ChatConversation({ route, navigation }) {
 
   const handleSend = async () => {
     if (activeThreadId && (!safeThreads || threadRoot?.id !== activeThreadId)) return;
-    if ((!newMessage.trim() && !attachment) || sending.current || preparingPhoto.current || isUploading || composer.pending || !draft.ready || messagesBlocked) return;
+    if ((!newMessage.trim() && !attachment) || sending.current || preparingPhoto.current || isUploading || composer.pending || !draftReady || messagesBlocked) return;
     const recipient = recipientId || conversation?.otherUser?.id;
     if (!recipient) return setChatError('Couldn’t identify the recipient. Reopen this conversation.');
     const text = newMessage.trim();
@@ -453,7 +471,7 @@ function ChatConversation({ route, navigation }) {
   }, []);
 
   const handlePickImage = async (camera = false) => {
-    if (preparingPhoto.current || sending.current || composer.pending || !draft.ready) return;
+    if (preparingPhoto.current || sending.current || composer.pending || !draftReady) return;
     preparingPhoto.current = true;
     setChatError('');
     try {
@@ -569,7 +587,7 @@ function ChatConversation({ route, navigation }) {
       });
     }
     return actions;
-  }, [handleCopyMessage, handleDeleteMessage, profileId, navigation, safeThreads, activeThreadId, composer.pending, draft.ready, isUploading]);
+  }, [handleCopyMessage, handleDeleteMessage, profileId, navigation, safeThreads, activeThreadId, composer, draftReady, isUploading, hasEarlier, draftScope, messagesBlocked]);
 
   const renderMessage = ({ item, index, isRoot = false }) => {
     const previous = isRoot ? null : visibleMessages[index - 1] || threadRoot;
@@ -583,7 +601,8 @@ function ChatConversation({ route, navigation }) {
     const { text, context } = messagePresentation(item.content);
     return <View>
       {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} />}
-      <MessageBubble ref={ref => { if (ref) messageRefs.current[item.id] = ref; }}
+      <MessageBubble ref={ref => { if (ref) messageRefs.current[item.id] = ref; else delete messageRefs.current[item.id]; }}
+        reduceMotion={reduceMotion} animateArrival={!isRoot && item.id === arrival}
         testID={`Chat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet hideTime={!endsGroup}
         senderName={own ? user?.firstName || 'You' : profileName}
         avatarUrl={otherUser?.profilePhotoUrl} onProfile={!own && profileId ? openProfile : undefined}
@@ -595,9 +614,12 @@ function ChatConversation({ route, navigation }) {
         onAddReaction={() => handleMessageLongPress(item)}
         onOptions={() => { setSelectedMessage(item); setActionSheetVisible(true); }}
         onReply={offerReply ? () => openThread(item) : undefined}
+        onSwipeReply={safeThreads && !activeThreadId && !item.isDeleted && !messagesBlocked
+          ? () => openThread(item, true) : undefined}
         replyLabel={replyLabel}
         replyAccessibilityLabel={hasReplies ? `View ${replyLabel} to message` : own ? 'Reply to your message' : `Reply to ${profileName}`}
-        replyDisabled={isSending || isUploading || !!composer.pending || !draft.ready} unreadReplyCount={item.unreadReplyCount}>
+        replyDisabled={isSending || isUploading || !!composer.pending || !draftReady || actionSheetVisible || !!emojiPickerMessage || !!safetyTarget}
+        unreadReplyCount={item.unreadReplyCount}>
         {item.isDeleted ? <Text style={styles.deletedMessageText}>This message was deleted</Text> : <>
           {context && <View style={styles.messageContext}>
             <View style={styles.messageContextTitle}>
@@ -667,6 +689,7 @@ function ChatConversation({ route, navigation }) {
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => { setEmojiPickerMessage(null); setEmojiPickerPos(null); }}
         onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+          if (!activeThreadId && restoreOffset.current != null) return;
           nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100;
           if (activeThreadId) setRootOffscreen(rootHeight.current > 0 && contentOffset.y >= rootHeight.current);
           else conversationOffset.current = nearBottom.current ? null : Math.max(0, contentOffset.y);
@@ -748,7 +771,7 @@ function ChatConversation({ route, navigation }) {
             </View>
           </HapticPressable>
           <HapticPressable style={styles.removeReference} accessibilityLabel="Remove post reference"
-            disabled={isSending || isUploading || !draft.ready} onPress={() => setUsedContextKey(contextKey)}>
+            disabled={isSending || isUploading || !draftReady} onPress={() => setUsedContextKey(contextKey)}>
             <Ionicons name="close" size={18} color={COLORS.primary} />
           </HapticPressable>
         </View>}
@@ -765,9 +788,9 @@ function ChatConversation({ route, navigation }) {
           maxLength={2000 - contextPrefix.length}
           loading={isSending || isUploading}
           editable={!!draftTarget && !messagesBlocked && !threadUnavailable}
-          disabled={threadUnavailable || (!newMessage.trim() && !attachment) || !!composer.pending || !draft.ready || messagesBlocked}
+          disabled={threadUnavailable || (!newMessage.trim() && !attachment) || !!composer.pending || !draftReady || messagesBlocked}
           leadingAction={
-            <HapticPressable accessibilityLabel="Attach a photo" accessibilityRole="button" style={styles.attachPhotoButton} onPress={() => setPhotoMenuVisible(true)} disabled={threadUnavailable || isUploading || isSending || !!composer.pending || !draft.ready || messagesBlocked}>
+            <HapticPressable accessibilityLabel="Attach a photo" accessibilityRole="button" style={styles.attachPhotoButton} onPress={() => setPhotoMenuVisible(true)} disabled={threadUnavailable || isUploading || isSending || !!composer.pending || !draftReady || messagesBlocked}>
               {isUploading ? <ActivityIndicator color={COLORS.spinner} /> : <Ionicons name="add" size={26} color={COLORS.primary} />}
             </HapticPressable>
           }

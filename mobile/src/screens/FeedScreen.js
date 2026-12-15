@@ -37,6 +37,8 @@ import { memberReputation } from '../utils/reputation';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import useSavedListings from '../hooks/useSavedListings';
+import Reanimated from 'react-native-reanimated';
+import useTabUnderline from '../hooks/useTabUnderline';
 import useFeedHeader from '../hooks/useFeedHeader';
 import { useError } from '../context/ErrorContext';
 import HeroIcon from '../components/HeroIcon';
@@ -151,6 +153,7 @@ export default function FeedScreen({ navigation, route }) {
   const [searchFocused, setSearchFocused] = useState(false);
   const feedHeader = useFeedHeader({ pinned: searchFocused || reduceMotion || reservedBottom > 0, columns });
   const [activeFilters, setActiveFilters] = useState([]);
+  const underline = useTabUnderline(activeFilters[0] || 'all', reduceMotion, 28);
   const consumedBrowse = useRef(route?.params?.browseItems);
   const [neighborhood, setNeighborhood] = useState(route?.params?.neighborhoodItems || null);
   const consumedNeighborhood = useRef(null);
@@ -561,11 +564,11 @@ export default function FeedScreen({ navigation, route }) {
               accessibilityState={{ selected: saved.status === 'ready' && saved.savedIds.has(item.id), disabled: saved.status === 'loading' || saved.pendingIds.has(item.id), busy: saved.status === 'loading' || saved.pendingIds.has(item.id) }}
               disabled={saved.status === 'loading' || saved.pendingIds.has(item.id)}
               onPress={event => { event?.stopPropagation?.(); saved.toggle(item.id); }}
-              style={styles.tileSaveButton}
+              style={[styles.tileSaveButton, saved.pendingIds.has(item.id) && styles.pendingHeart]}
+              scaleDown={0.93}
             >
-              {saved.status === 'loading' || saved.pendingIds.has(item.id)
-                ? <ActivityIndicator size="small" color={COLORS.spinner} />
-                : <Ionicons name={saved.status === 'error' ? 'refresh' : saved.savedIds.has(item.id) ? 'heart' : 'heart-outline'} size={24} illustrated={false} color={saved.status === 'ready' && saved.savedIds.has(item.id) ? COLORS.saved : COLORS.primary} />}
+              <Ionicons name={saved.status === 'error' ? 'refresh' : saved.savedIds.has(item.id) ? 'heart' : 'heart-outline'}
+                size={24} illustrated={false} color={saved.status === 'ready' && saved.savedIds.has(item.id) ? COLORS.saved : COLORS.primary} />
             </HapticPressable>
           )}
         </View>
@@ -776,11 +779,15 @@ export default function FeedScreen({ navigation, route }) {
                   {FILTER_OPTIONS.map(option => {
                     const selected = option.key === 'all' ? activeFilters.length === 0 : activeFilters.includes(option.key);
                     const label = option.key === 'all' && neighborhood ? 'All items' : option.label;
-                    return <HapticPressable haptic="selection" key={option.key} testID={`Feed.type.${option.key}`} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => setActiveFilters(option.key === 'all' ? [] : [option.key])} style={styles.typeTab}>
+                    return <HapticPressable key={option.key} testID={`Feed.type.${option.key}`} accessibilityRole="tab"
+                      accessibilityLabel={label} accessibilityState={{ selected }} haptic={selected ? null : 'selection'}
+                      onLayout={event => underline.measure(option.key, event)}
+                      onPress={() => { if (!selected) setActiveFilters(option.key === 'all' ? [] : [option.key]); }}
+                      style={styles.typeTab}>
                       <Text numberOfLines={1} style={[styles.typeTabText, selected && styles.typeTabTextActive]}>{label}</Text>
-                      {selected && <View accessible={false} style={styles.typeTabIndicator} />}
                     </HapticPressable>;
                   })}
+                  <Reanimated.View pointerEvents="none" accessible={false} style={[styles.typeTabIndicator, underline.style]} />
                 </View>
               </ScrollView>
             </>}
@@ -1057,7 +1064,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.sm, paddingVertical: SPACING.sm,
     alignItems: 'center', justifyContent: 'center',
   },
-  typeTabIndicator: { position: 'absolute', bottom: 0, width: 28, height: 2, borderRadius: RADIUS.full, backgroundColor: COLORS.primary },
+  typeTabIndicator: { position: 'absolute', bottom: 0, left: 0, height: 2, borderRadius: RADIUS.full, backgroundColor: COLORS.primary },
   typeTabText: { ...TYPOGRAPHY.footnote, fontFamily: 'DMSans_500Medium', fontWeight: '500', color: COLORS.textSecondary },
   typeTabTextActive: { fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.primaryDark },
   sellerAvatar: { width: 32, height: 32, borderRadius: RADIUS.full },
@@ -1266,6 +1273,8 @@ const styles = StyleSheet.create({
   tileSaveButton: {
     position: 'absolute', top: SPACING.sm, right: SPACING.sm, width: 44, height: 44, borderRadius: RADIUS.full, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface,
   },
+  // Duplicate taps are disabled during a write, but the filled heart stays bright.
+  pendingHeart: { opacity: 1 },
   tileLockOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: COLORS.photoOverlay,

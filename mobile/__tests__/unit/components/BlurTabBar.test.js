@@ -4,6 +4,8 @@ import { StyleSheet } from 'react-native';
 import { COLORS } from '../../../src/utils/config';
 import { haptics } from '../../../src/utils/haptics';
 
+jest.mock('../../../src/hooks/useReduceMotion', () => ({ __esModule: true, default: () => false }));
+
 jest.mock('../../../src/context/AuthContext', () => ({
   useAuth: () => ({ user: null }),
 }));
@@ -71,6 +73,23 @@ describe('BlurTabBar', () => {
       expect(selection).toHaveBeenCalledTimes(2);
       expect(props.navigation.navigate).toHaveBeenCalledWith('Activity');
     } finally { selection.mockRestore(); }
+  });
+
+  it('compresses the icon without moving the tab target or firing selection on a cancelled press', () => {
+    const Bar = require('../../../src/components/BlurTabBar').default;
+    const timing = jest.spyOn(require('react-native-reanimated'), 'withTiming');
+    try {
+      const props = createTabBarProps();
+      const screen = render(<Bar {...props} unreadCount={3} />);
+      const target = screen.getByLabelText('Inbox');
+      fireEvent(target, 'pressIn');
+      expect(timing).toHaveBeenCalledWith(0.93, expect.any(Object));
+      expect(StyleSheet.flatten(target.props.style).transform).toBeUndefined();
+      fireEvent(target, 'pressOut');
+      expect(props.navigation.emit).not.toHaveBeenCalled();
+      expect(haptics.selection).not.toHaveBeenCalled();
+      expect(screen.getByText('3')).toBeTruthy();
+    } finally { timing.mockRestore(); }
   });
 
   it('moves the sage highlight with the selected tab while preserving unread badges', () => {

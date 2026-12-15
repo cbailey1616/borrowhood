@@ -35,6 +35,7 @@ beforeEach(() => {
   api.getConversations.mockResolvedValue([]);
   api.getNotifications.mockResolvedValue({ notifications: [], unreadCount: 0 });
   api.getTransactions.mockResolvedValue([]);
+  api.markNotificationRead.mockReset().mockResolvedValue({});
   api.markAllNotificationsRead.mockReset().mockResolvedValue({});
   api.markConversationRead.mockReset().mockResolvedValue({});
   api.getBadgeCount.mockResolvedValue({ messages: 0, notifications: 0, actions: 0, total: 0 });
@@ -60,7 +61,109 @@ const chooseAction = (screen, label) => {
   return action.onPress;
 };
 
+// The native pan gesture is mocked in Jest. Exercise the actual action passed
+// to each swipeable row, including rapid taps before React has rendered again.
+const readAction = (screen, name) => {
+  const SwipeActionsRow = require('../../src/components/SwipeActionsRow').default;
+  return screen.UNSAFE_queryAllByType(SwipeActionsRow)
+    .flatMap(row => row.props.actions)
+    .find(action => action.label === 'Mark as read' && action.accessibilityLabel.includes(name));
+};
+
 describe('InboxScreen', () => {
+  it('marks a whole request group read from the row, keeping the queue and other alerts untouched', async () => {
+    const notice = { id: 'latest', type: 'borrow_request', queueListingId: 'drill', listingTitle: 'Drill',
+      notificationIds: ['first', 'latest'], requestCount: 2, isRead: false };
+    api.getNotifications.mockResolvedValue({ notifications: [notice,
+      { id: 'other', title: 'Sam accepted', isRead: false }], unreadCount: 2 });
+    const onRead = jest.fn();
+    let finish;
+    api.markNotificationRead.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} onRead={onRead} />);
+    await screen.findByText('2 people requested Drill');
+    onRead.mockClear();
+    const mark = readAction(screen, 'Drill');
+    act(() => { mark.onPress(); mark.onPress(); });
+    expect(api.markNotificationRead).toHaveBeenCalledTimes(1);
+    expect(api.markNotificationRead).toHaveBeenCalledWith('latest', ['first', 'latest']);
+    expect(screen.getByText('Activity (1)')).toBeTruthy();
+    expect(screen.getByText('See queue')).toBeTruthy();
+    expect(mockParentNavigate).not.toHaveBeenCalled();
+    expect(readAction(screen, 'Drill')).toBeUndefined();
+    expect(readAction(screen, 'Sam')).toBeDefined();
+    await act(async () => finish({}));
+    expect(screen.getByText('Activity (1)')).toBeTruthy();
+    expect(onRead).toHaveBeenCalledTimes(1);
+    expect(api.markAllNotificationsRead).not.toHaveBeenCalled();
+  });
+  it('supports accessible reads and restores only the failed row in Unread only', async () => {
+    api.getConversations.mockResolvedValue([
+      { id: 'community:hood', kind: 'community', name: 'Maple Grove', unreadCount: 4 },
+      { id: 'chat', otherUser: { firstName: 'Jamie' }, unreadCount: 2 },
+    ]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Maple Grove');
+    openOptions(screen);
+    await act(async () => chooseAction(screen, 'Unread only'));
+    let fail;
+    api.markConversationRead.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const row = screen.getByRole('button', { name: /Unread. Maple Grove/ });
+    expect(row.props.accessibilityActions).toContainEqual({ name: 'markRead', label: 'Mark as read' });
+    fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'markRead' } });
+    expect(screen.queryByText('Maple Grove')).toBeNull();
+    expect(api.markConversationRead).toHaveBeenCalledWith('community:hood');
+    await act(async () => readAction(screen, 'Jamie').onPress());
+    expect(api.markConversationRead).toHaveBeenCalledWith('chat');
+    expect(screen.getByText('No unread messages')).toBeTruthy();
+    await act(async () => fail(new Error('Offline')));
+    expect(screen.getByText('Messages (1)')).toBeTruthy();
+    expect(screen.queryByText('Jamie')).toBeNull();
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('mark as read'), 'error');
+    expect(mockParentNavigate).not.toHaveBeenCalled();
+    await act(async () => readAction(screen, 'Maple Grove').onPress());
+    expect(screen.getByText('No unread messages')).toBeTruthy();
+  });
+  it.each([false, true])('reconciles a read made during a slow refresh (newer message: %s)', async newer => {
+    const chat = { id: 'chat', otherUser: { firstName: 'Alex' }, lastMessage: 'Hello', unreadCount: 2 };
+    api.getConversations.mockResolvedValue([chat]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Hello');
+    let finish;
+    api.getConversations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    await act(async () => { readAction(screen, 'Alex').onPress(); });
+    expect(screen.getByText('Messages')).toBeTruthy();
+    await act(async () => finish([newer ? { ...chat, lastMessage: 'Just arrived' } : chat]));
+    expect(screen.getByText(newer ? 'Messages (1)' : 'Messages')).toBeTruthy();
+    expect(screen.getByText(newer ? 'Just arrived' : 'Hello')).toBeTruthy();
+    expect(mockParentNavigate).not.toHaveBeenCalled();
+  });
+  it('keeps independent positions for each segment and scrolls only a reselected Inbox to the top', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const List = require('../../src/components/BorrowhoodRefreshList').default;
+    const navigation = { ...mockNavigation, isFocused: jest.fn(() => false) };
+    const screen = render(<Screen navigation={navigation} />);
+    await screen.findByText('No activity yet');
+    const activity = screen.UNSAFE_getByType(List).props.savedOffsetRef;
+    activity.current = 350;
+    fireEvent.press(screen.getByText('Messages'));
+    const messages = screen.UNSAFE_getByType(List).props.savedOffsetRef;
+    messages.current = 175;
+    fireEvent.press(screen.getByText('Activity'));
+    expect(screen.UNSAFE_getByType(List).props.savedOffsetRef.current).toBe(350);
+    const scroll = jest.spyOn(screen.UNSAFE_getByType(FlatList).instance, 'scrollToOffset').mockImplementation(() => {});
+    const [, press] = navigation.addListener.mock.calls.filter(([name]) => name === 'tabPress').at(-1);
+    act(() => press());
+    expect(scroll).not.toHaveBeenCalled();
+    navigation.isFocused.mockReturnValue(true);
+    act(() => press());
+    expect(scroll).toHaveBeenCalledWith({ offset: 0, animated: expect.any(Boolean) });
+    expect(activity.current).toBe(0);
+    expect(messages.current).toBe(175);
+  });
   it('keeps the woodland visible behind the heading on both inbox tabs', async () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);

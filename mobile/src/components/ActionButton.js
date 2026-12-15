@@ -9,7 +9,11 @@ export default function ActionButton({ label, onPress, disabled = false, loading
   const color = destructive ? COLORS.danger : COLORS.primary;
   const filled = variant === 'primary';
   const foreground = filled ? COLORS.surface : color;
-  return <HapticPressable scaleDown={filled ? 0.97 : 1} {...props} accessibilityRole="button" accessibilityLabel={accessibilityLabel || label}
+  const pressedColor = filled
+    ? (destructive ? undefined : COLORS.primaryDark)
+    : (destructive ? COLORS.dangerMuted : COLORS.surfaceElevated);
+  return <HapticPressable scaleDown={filled ? 0.975 : 0.985} pressedBackgroundColor={pressedColor}
+    {...props} accessibilityRole="button" accessibilityLabel={accessibilityLabel || label}
     accessibilityState={{ ...accessibilityState, disabled: disabled || loading, busy: loading }}
     disabled={disabled || loading} onPress={onPress}
     style={[styles.button, { borderColor: color }, filled && { minHeight: 52, backgroundColor: color }, style, (disabled || loading) && styles.disabled]}>

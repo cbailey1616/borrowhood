@@ -1,6 +1,6 @@
 import * as idleTasks from '../../src/utils/runWhenIdle';
 import React from 'react';
-import { AppState, FlatList, Platform, RefreshControl, StyleSheet } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Platform, RefreshControl, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Crypto from 'expo-crypto';
 import { COLORS } from '../../src/utils/config';
@@ -365,6 +365,26 @@ describe('FeedScreen', () => {
     await findByLabelText('Save Ladder');
     expect(api.unsaveListing).toHaveBeenCalledWith('ladder');
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('fills the heart before the save completes and leaves the other hearts interactive', async () => {
+    const items = ['Ladder', 'Rake'].map(title => ({
+      id: title, type: 'listing', title, user: { id: 'owner', firstName: 'Robin' },
+      createdAt: new Date().toISOString(),
+    }));
+    let complete;
+    api.getFeed.mockResolvedValue({ items, hasMore: false });
+    api.saveListing.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByLabelText('Save Ladder'));
+    const heart = screen.getByTestId('Feed.save.Ladder');
+    expect(heart.props.accessibilityState).toMatchObject({ selected: true, busy: true });
+    expect(heart.findAllByType(ActivityIndicator)).toHaveLength(0);
+    expect(screen.getByLabelText('Save Rake').props.accessibilityState.disabled).toBe(false);
+    await act(async () => complete({ saved: true }));
+    expect(screen.getByLabelText('Unsave Ladder').props.accessibilityState.busy).toBe(false);
+    expect(api.getSavedListings).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the Wanted outline and rounds only the photo on a listing', async () => {

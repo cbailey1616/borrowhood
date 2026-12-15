@@ -5,7 +5,8 @@ import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from './Icon';
 import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
-import HapticPressable from './HapticPressable';
+import Animated from 'react-native-reanimated';
+import HapticPressable, { usePressCompression } from './HapticPressable';
 import ShimmerImage from './ShimmerImage';
 
 const TAB_ICONS = {
@@ -25,6 +26,8 @@ const TAB_LABELS = {
 };
 
 function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCount = 0, profilePhotoUrl }) {
+  // Keep the label and touch target steady while the illustrated icon presses in.
+  const compression = usePressCompression(0.93);
   const icons = TAB_ICONS[route.name] || { active: 'ellipse', inactive: 'ellipse-outline' };
   const iconName = isFocused ? icons.active : icons.inactive;
   const label = TAB_LABELS[route.name] || route.name;
@@ -48,14 +51,16 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
       onLongPress={onLongPress}
       pressedBackgroundColor={COLORS.cardHover}
       style={styles.tabButton}
-      scaleDown={1}
+      onPressIn={compression.onPressIn}
+      onPressOut={compression.onPressOut}
       testID={`TabBar.${route.name}`}
       accessibilityRole="tab"
       accessibilityState={{ selected: isFocused }}
       accessibilityLabel={label}
       accessibilityValue={hasUpdate ? { text: route.name === 'Feed' ? 'New posts' : `${unreadCount} unread update${unreadCount === 1 ? '' : 's'}` } : undefined}
     >
-      <View testID={`TabBar.${route.name}.highlight`} style={[styles.iconContainer, isFocused && !photo && styles.selectedIconContainer]}>
+      <Animated.View testID={`TabBar.${route.name}.highlight`}
+        style={[styles.iconContainer, isFocused && !photo && styles.selectedIconContainer, compression.style]}>
         {photo ? <View style={[styles.avatarRing, isFocused && styles.selectedAvatarRing]}>
           <ShimmerImage source={{ uri: photo }} style={styles.avatar} placeholderIcon="person" placeholder={icon}
             testID="TabBar.Profile.photo" accessible={false} />
@@ -65,7 +70,7 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
               <Text maxFontSizeMultiplier={1.4} style={styles.badgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
             </View>
           : <View testID="TabBar.Feed.dot" style={styles.unreadDot} />)}
-      </View>
+      </Animated.View>
       <Text maxFontSizeMultiplier={1.4}
         style={[
           styles.label,

@@ -9,6 +9,7 @@ import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ANIMATION } from '../utils/config'
 import { haptics } from '../utils/haptics';
 import HapticPressable from './HapticPressable';
 import Icon from './Icon';
+import useTabUnderline from '../hooks/useTabUnderline';
 import useReduceMotion from '../hooks/useReduceMotion';
 
 const segmentLabel = segment => typeof segment==='string'?segment:segment.label;
@@ -31,6 +32,7 @@ export default function SegmentedControl({
   const reduceMotion = useReduceMotion();
   const containerWidth = useSharedValue(0);
   const segmentCount = segments.length;
+  const underline = useTabUnderline(selectedIndex, reduceMotion);
 
   const onLayout = useCallback(
     (e) => {
@@ -69,12 +71,14 @@ export default function SegmentedControl({
       {segments.map((segment, index) => (
         <HapticPressable key={index} onPress={() => handlePress(index)}
           testID={testID ? `${testID}.${index}` : undefined}
+          onLayout={event => underline.measure(index, event)}
           accessibilityLabel={segmentLabel(segment)} accessibilityRole="tab"
           accessibilityState={{ selected: selectedIndex === index }}
-          style={[styles.tab, fitContent && styles.naturalTab, selectedIndex === index && styles.tabSelected]}>
+          style={[styles.tab, fitContent && styles.naturalTab]}>
           <SegmentLabel segment={segment} style={[styles.segmentText, styles.tabText, segments.length>3&&{fontSize: TYPOGRAPHY.bodySmall.fontSize}, selectedIndex === index && styles.segmentTextActive]}/>
         </HapticPressable>
       ))}
+      <Animated.View pointerEvents="none" accessible={false} style={[styles.underline, underline.style]} />
     </View>
   );
 
@@ -109,7 +113,7 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: COLORS.border },
   tab: { flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: SPACING.sm, paddingVertical: SPACING.sm, borderBottomWidth: 3, borderBottomColor: 'transparent' },
   naturalTab: { flexBasis: 'auto', flexShrink: 0, flexGrow: 1, minWidth: 44, paddingHorizontal: SPACING.xs },
-  tabSelected: { borderBottomColor: COLORS.primary },
+  underline: { position: 'absolute', bottom: 0, left: 0, height: 3, backgroundColor: COLORS.primary },
   tabText: { color: COLORS.primary },
   container: {
     flexDirection: 'row',

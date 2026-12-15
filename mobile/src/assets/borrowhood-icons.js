@@ -192,6 +192,8 @@ const DRAWINGS = {
   trash: c => p('M7 9L9 27C9 30 23 30 23 27L25 9', panel(c)) + p('M4 9H28M11 9V4H21V9M13 14V24M19 14V24'),
   copy: c => p('M8 24H5C3 24 3 22 3 20V5C3 3 5 3 7 3H21V7') + rect(9, 9, 20, 21, 3, panel(c)),
   pencil: c => p('M5 22L22 5C26 1 31 6 27 10L10 27L3 29Z', panel(c)) + p('M19 8L24 13M5 22L10 27'),
+  pause: () => p('M10 6V26M22 6V26', 'stroke-width="4"'),
+  play: c => p('M8 6Q8 3 11 5L27 15Q29 16 27 17L11 27Q8 29 8 26Z', panel(c)),
   'request-note': c => p('M7 3H22C24 3 25 5 25 7V26C25 28 23 29 21 29H7C5 29 4 27 4 25V7C4 5 5 3 7 3Z', panel(c)) + p('M9 10H19M9 15H16M9 20H13') + p('M18 24C17 18 22 14 29 14C29 21 25 25 18 24Z', accent(c)) + p('M16 28L25 19'),
   share: c => p('M9 13H5V27H27V13H23M16 22V3M10 9L16 3L22 9', panel(c)),
   'qr-code': c => rect(4, 4, 9, 9, 2, panel(c)) + rect(19, 4, 9, 9, 2, panel(c))

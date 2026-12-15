@@ -1,72 +1,143 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import api from '../services/api';
+import { haptics } from '../utils/haptics';
 
-// One saved-list read per visit, not one request per visible card.
-export default function useSavedListings(navigation, userId, { showToast, showError }) {
-  const [savedIds, setSavedIds] = useState(new Set());
-  const [pendingIds, setPendingIds] = useState(new Set());
-  const [status, setStatus] = useState('loading');
-  const lifecycle = useRef(null);
+const empty = { savedIds: new Set(), pendingIds: new Set(), listings: [], status: 'loading' };
+// Home and Saved can both be mounted. Keep a single set of in-flight mutations
+// per account, discarded as soon as the last view unmounts.
+const sessions = new Map();
 
-  const refresh = useCallback(async () => {
-    const session = lifecycle.current;
-    if (!session || session.pending.size) return;
-    const revision = ++session.revision;
-    session.ready = false;
-    setStatus('loading');
-    try {
-      const listings = await api.getSavedListings();
-      if (lifecycle.current !== session || session.revision !== revision) return;
-      if (!Array.isArray(listings)) throw new Error('Invalid saved items response');
-      session.saved = new Set(listings.map(item => item.id));
-      session.ready = true;
-      setSavedIds(session.saved);
-      setStatus('ready');
-    } catch {
-      if (lifecycle.current !== session || session.revision !== revision) return;
-      setStatus('error');
+// A detail screen can be dismissed while its write is in flight. In that case
+// the tab's focus read may have run before the write reached the server.
+export function refreshSavedListings(userId) {
+  return reload(sessions.get(userId));
+}
+
+function publish(session) {
+  const snapshot = {
+    userId: session.userId,
+    status: session.status,
+    savedIds: new Set(session.saved),
+    pendingIds: new Set([...session.pending, ...session.uncertain]),
+    listings: session.rows.filter(row => session.saved.has(row.id)),
+  };
+  session.listeners.forEach(notify => notify(snapshot));
+}
+
+async function reload(session) {
+  if (!session?.listeners.size) return;
+  if (session.pending.size) {
+    session.needsRefresh = true;
+    return;
+  }
+  const revision = ++session.revision;
+  session.reloading = true;
+  session.needsRefresh = false;
+  // Keep the last confirmed hearts on screen while revalidating on focus.
+  try {
+    const rows = await api.getSavedListings();
+    if (session.revision !== revision || !session.listeners.size) return;
+    if (!Array.isArray(rows)) throw new Error('Invalid saved items response');
+    session.saved = new Set(rows.map(row => row.id));
+    session.rows = rows;
+    for (const id of session.saved) session.undo.delete(id);
+    session.status = 'ready';
+  } catch {
+    if (session.revision !== revision || !session.listeners.size) return;
+    session.status = 'error';
+  }
+  session.reloading = false;
+  session.uncertain.clear();
+  publish(session);
+}
+
+async function change(session, id, save, feedback) {
+  if (!session?.listeners.size || session.pending.has(id) || session.uncertain.has(id)) return;
+  if (session.status !== 'ready') return reload(session);
+  if (session.saved.has(id) === save) return;
+  // A read that started before this gesture must never overwrite it.
+  ++session.revision;
+  if (session.reloading) session.needsRefresh = true;
+  session.pending.add(id);
+  session.undo.get(id)?.dismiss?.();
+  session.undo.delete(id);
+  if (save) session.saved.add(id);
+  else session.saved.delete(id);
+  publish(session);
+  haptics.selection();
+  try {
+    if (save) await api.saveListing(id);
+    else await api.unsaveListing(id);
+  } catch {
+    if (!session.listeners.size) return;
+    // Roll back only this item. A dropped response can follow a successful
+    // server write, so block another toggle on this ID until we recheck it.
+    if (save) session.saved.delete(id);
+    else session.saved.add(id);
+    session.uncertain.add(id);
+    session.needsRefresh = true;
+    feedback.showError({ message: 'Couldn’t confirm that change. We’ll check your saved items before you try again.' });
+  } finally {
+    session.pending.delete(id);
+    if (session.listeners.size) publish(session);
+  }
+  if (!session.listeners.size) return;
+  if (!session.uncertain.has(id)) {
+    if (save) {
+      // Hydrate a newly saved listing from the access-filtered list, never
+      // from a cached feed preview.
+      if (session.listViews && !session.rows.some(row => row.id === id)) session.needsRefresh = true;
+    } else {
+      const undo = () => {
+        if (session.undo.get(id) !== undo) return;
+        return change(session, id, true, feedback);
+      };
+      session.undo.set(id, undo);
+      undo.dismiss = feedback.showToast('Removed from Saved', 'success', null, {
+        label: 'Undo', onPress: undo,
+        onDismiss: () => { if (session.undo.get(id) === undo) session.undo.delete(id); },
+      });
     }
-  }, []);
+  }
+  if (!session.pending.size && session.needsRefresh) await reload(session);
+}
 
-  useEffect(() => {
-    lifecycle.current = { saved: new Set(), pending: new Set(), revision: 0, ready: false };
-    setSavedIds(new Set());
-    setPendingIds(new Set());
+export default function useSavedListings(navigation, userId, feedback, { includeListings = false } = {}) {
+  const [snapshot, setSnapshot] = useState(empty);
+  const current = useRef(null);
+  const refresh = useCallback(() => {
+    if (current.current?.userId === userId) return reload(current.current);
+  }, [userId]);
+
+  useLayoutEffect(() => {
+    if (!userId) return;
+    const session = sessions.get(userId) || {
+      userId, listeners: new Set(), listViews: 0, rows: [], saved: new Set(), pending: new Set(),
+      uncertain: new Set(), undo: new Map(), status: 'loading', revision: 0,
+    };
+    sessions.set(userId, session);
+    current.current = session;
+    session.listeners.add(setSnapshot);
+    if (includeListings) session.listViews++;
+    publish(session);
     refresh();
     const unsubscribe = navigation.addListener('focus', refresh);
-    return () => { lifecycle.current = null; unsubscribe?.(); };
-  }, [navigation, userId, refresh]);
-
-  const toggle = async id => {
-    const session = lifecycle.current;
-    if (!session || session.pending.has(id)) return;
-    if (!session.ready) { await refresh(); return; }
-    const wasSaved = session.saved.has(id);
-    session.pending.add(id);
-    ++session.revision;
-    setPendingIds(new Set(session.pending));
-    try {
-      if (wasSaved) await api.unsaveListing(id);
-      else await api.saveListing(id);
-      if (lifecycle.current !== session) return;
-      const next = new Set(session.saved);
-      if (wasSaved) next.delete(id); else next.add(id);
-      session.saved = next;
-      setSavedIds(next);
-      showToast(wasSaved ? 'Removed from Saved' : 'Added to Saved', 'success');
-    } catch {
-      if (lifecycle.current !== session) return;
-      // A network failure may follow a successful write. Recheck before another toggle.
-      session.ready = false;
-      showError({ message: 'Couldn’t confirm that change. We’ll check your saved items before you try again.' });
-    } finally {
-      if (lifecycle.current === session) {
-        session.pending.delete(id);
-        setPendingIds(new Set(session.pending));
-        if (!session.pending.size) refresh();
+    return () => {
+      unsubscribe?.();
+      current.current = null;
+      session.listeners.delete(setSnapshot);
+      if (includeListings) session.listViews--;
+      if (!session.listeners.size) {
+        session.undo.clear();
+        sessions.delete(userId);
       }
-    }
-  };
+    };
+  }, [navigation, userId, refresh, includeListings]);
 
-  return { savedIds, pendingIds, status, toggle, refresh };
+  return {
+    ...(snapshot.userId === userId ? snapshot : empty),
+    refresh,
+    toggle: id => current.current?.userId === userId && change(current.current, id, !current.current?.saved.has(id), feedback),
+    remove: id => current.current?.userId === userId && change(current.current, id, false, feedback),
+  };
 }
