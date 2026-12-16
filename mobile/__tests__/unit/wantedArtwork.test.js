@@ -21,8 +21,36 @@ it('uses distinct local drawings for services and handles alternative wording', 
 it('falls back to category art or a note without treating partial matches as items', () => {
   const note = iconSvg('request-note', { illustrated:true });
   expect(wantedArtwork('Tile cutter', 'tools-hardware')).toBe(iconSvg(CATEGORY_ICONS['tools-hardware'], { illustrated:true }));
-  for (const title of ['Dog walking tips', 'I saw a lost coat', 'constructor', '<image />', null]) {
+  for (const title of ['Music and toys', 'I saw a lost coat', 'constructor', '<image />', null]) {
     expect(wantedArtwork(title, 'other')).toBe(note);
   }
   expect(wantedArtwork('Something unusual', 'unknown')).toBe(note);
+});
+
+it.each([
+  ['Tile cutter', 'tools-hardware'], ['Pasta maker', 'kitchen-cooking'],
+  ['Pruners for roses', 'garden-outdoor'], ['Tennis net', 'sports-recreation'],
+  ['USB hub', 'electronics-tech'], ['Birthday decorations', 'party-events'],
+  ['Travel suitcase', 'camping-travel'], ['Toddler toys', 'kids-baby'], ['Steam mop', 'cleaning'],
+])('uses the general category drawing for %s without a category', (title, slug) => {
+  const art = wantedArtwork('Unusual item', slug);
+  expect(art).not.toEqual(wantedArtwork('Unusual item'));
+  expect(wantedArtwork(title)).toBe(art);
+  expect(wantedArtwork(title, 'other')).toBe(art);
+});
+
+it('respects the selected category and keeps vague or conflicting requests neutral', () => {
+  expect(wantedArtwork('Garden tools', 'garden-outdoor')).toBe(wantedArtwork('Sprinklers'));
+  expect(wantedArtwork('Pasta maker', 'party-events')).toBe(wantedArtwork('Birthday decorations'));
+  expect(wantedArtwork('Garden tools')).toBe(wantedArtwork('Sprinklers'));
+  expect(wantedArtwork('Car charger')).toBe(wantedArtwork('Car jack'));
+  expect(wantedArtwork('Computer keyboard')).toBe(wantedArtwork('USB hub'));
+  expect(wantedArtwork('Tennis or camping gear')).toBe(wantedArtwork('Mystery'));
+  expect(wantedArtwork('Competing', 'other')).toBe(wantedArtwork('Mystery'));
+  expect(wantedArtwork('Can someone help?', null, 'service')).toBe(iconSvg('handshake', { illustrated: true }));
+});
+
+it('recognizes pets, home, automotive, school and music as additional visual groups', () => {
+  const groups = ['Cat food', 'Moving help', 'Car jack', 'School supplies', 'Guitar lessons', 'Mystery'];
+  expect(new Set(groups.map(title => wantedArtwork(title))).size).toBe(groups.length);
 });

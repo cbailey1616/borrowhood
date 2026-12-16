@@ -77,9 +77,9 @@ const FEED = {
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
 
 function WantedDrawing({ item, categories, size = 36 }) {
-  const title = item.title;
+  const { title, requestType } = item;
   const category = item.categoryId && categories.find(c => c.id === item.categoryId)?.slug;
-  const source = useMemo(() => ({ uri: svgDataUri(wantedArtwork(title, category)) }), [title, category]);
+  const source = useMemo(() => ({ uri: svgDataUri(wantedArtwork(title, category, requestType)) }), [title, category, requestType]);
   return <Image source={source} style={{ width: size, height: size, flexShrink: 0 }}
     testID={`Feed.wantedDrawing.${item.id}`} contentFit="contain" transition={0} accessible={false} />;
 }

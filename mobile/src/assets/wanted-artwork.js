@@ -1,5 +1,5 @@
 import { CATEGORY_ICONS, COLORS } from '../utils/config';
-import { hasBorrowhoodIcon, iconSvg } from './borrowhood-icons';
+import { iconSvg } from './borrowhood-icons';
 import { projectItemSvg } from './project-item-scenes';
 
 // Small scenes for everyday help. Only our own artwork goes into the SVG.
@@ -58,15 +58,52 @@ register(tutoring, ['tutor', 'tutoring', 'math tutor', 'reading tutor', 'homewor
 register(gardening, ['gardener', 'gardening', 'gardening help', 'yard work', 'yard help', 'yard cleanup', 'yardwork', 'landscaping', 'landscaper', 'weeding']);
 register(snow, ['snow removal', 'snow shoveling', 'shoveling', 'snow plowing', 'snow plow service', 'snow shovel']);
 
-export function wantedArtwork(title, categorySlug) {
+// These are visual hints only. They never change a post's category, audience
+// or search results. Prefer the category the author chose to any title hint.
+const illustrated = name => iconSvg(name, { illustrated: true });
+const categoryArt = new Map(Object.entries(CATEGORY_ICONS)
+  .filter(([slug]) => slug !== 'other')
+  .map(([slug, name]) => [slug, illustrated(name)]));
+categoryArt.set('kids-baby', childCare);
+categoryArt.set('cleaning', cleaning);
+const buckets = [
+  [/\b(tools?|hardware|drills?|sanders?|ladders?|tile cutters?|hammers?|wrench(?:es)?|clamps?|pliers|screwdrivers?|sockets?|woodworking|chainsaws?|nailers?|jigsaws?|workbench(?:es)?|wood glue)\b/, categoryArt.get('tools-hardware')],
+  [/\b(kitchen|cooking|cookware|baking|bakeware|pasta|mixers?|bakers?|blenders?|oven|waffle|toasters?|espresso|coffee|cookers?|griddles?|pans?|juicers?|skillets?|air fryers?)\b/, categoryArt.get('kitchen-cooking')],
+  [/\b(garden|gardening|lawn|yard|plants?|seeds?|landscaping|mowers?|mulch|rakes?|hedges?|hoses?|pruners?|weeders?|trimmers?|sprinklers?|compost|leaf blower|wheelbarrows?)\b/, categoryArt.get('garden-outdoor')],
+  [/\b(sports?|tennis|pickleball|baseball|soccer|football|basketball|golf|bikes?|bicycles?|cycling|skates?|skiing|skis|hockey|softball|kayaks?|fitness|weights|rackets?)\b/, categoryArt.get('sports-recreation')],
+  [/\b(electronics?|tech|computers?|tablets?|laptops?|chargers?|phones?|ipads?|usb|hdmi|monitors?|printers?|routers?|cameras?|projectors?|headphones?|adapters?|cables?)\b/, categoryArt.get('electronics-tech')],
+  [/\b(party|parties|birthday|events?|weddings?|balloons?|decorations?|banquet|graduation|centerpieces?|photo booth)\b/, categoryArt.get('party-events')],
+  [/\b(baby|babies|kids?|children|toddler|toys?|strollers?|infants?|cribs?|diapers?|playpens?|bassinets?|high chairs?)\b/, childCare],
+  [/\b(camping|campsite|campfire|travel|hiking|backpacking|backpacks?|suitcases?|luggage|tents?|sleeping bags?|lanterns?|coolers?)\b/, categoryArt.get('camping-travel')],
+  [/\b(cleaning|cleaners?|steamers?|vacuums?|mops?|brooms?|shampooers?|housekeeping|sweepers?|scrubbers?)\b/, cleaning],
+  [/\b(pets?|dogs?|puppies|puppy|cats?|kittens?|leash|kennel|aquarium)\b/, petCare],
+  [/\b(furniture|sofas?|couch(?:es)?|dressers?|shelves|shelf|mattress(?:es)?|bed frames?|dining|household|moving|vanity|nightstands?)\b/, illustrated('home')],
+  [/\b(automotive|car|cars|trucks?|tires?|jumper cables?|vehicle|auto)\b/, illustrated('car')],
+  [/\b(books?|textbooks?|school|reading|homework|study|tutors?|tutoring)\b/, illustrated('document-text')],
+  [/\b(music|instruments?|guitars?|piano|keyboards?|violin|drums?|microphones?|speakers?)\b/, illustrated('musical-notes')],
+];
+const generalHelp = illustrated('handshake');
+const generalItem = illustrated('request-note');
+
+export function wantedArtwork(title, categorySlug, requestType) {
   // Match a whole item or service, never a stray word in a longer request.
   const label = String(title || '').toLowerCase().trim()
     .replace(/^(?:iso|wanted|looking for|looking to borrow|need to borrow|need|can i borrow|in search of)\b[:\s-]*/, '')
     .replace(/^(?:a|an)\s+/, '').replace(/[.!?]+$/, '')
     .replace(/\s+for (?:the weekend|this weekend|today|tomorrow)$/, '')
     .replace(/[-\s]+/g, ' ');
-  const drawing = help.get(label) || projectItemSvg(label);
+  const drawing = help.get(label) || projectItemSvg(label) || categoryArt.get(categorySlug);
   if (drawing) return drawing;
-  const icon = categorySlug !== 'other' && Object.prototype.hasOwnProperty.call(CATEGORY_ICONS, categorySlug) && CATEGORY_ICONS[categorySlug];
-  return iconSvg(icon && hasBorrowhoodIcon(icon) ? icon : 'request-note', { illustrated: true });
+  // A few common phrases span buckets but describe one clear use.
+  if (/^(garden|gardening|yard) tools?$/.test(label)) return categoryArt.get('garden-outdoor');
+  if (/^(jumper cables?|car charger)$/.test(label)) return illustrated('car');
+  if (/^(computer|usb|wireless) keyboard$/.test(label)) return categoryArt.get('electronics-tech');
+  const fallback = requestType === 'service' ? generalHelp : generalItem;
+  let suggestion;
+  for (const [pattern, art] of buckets) {
+    if (!pattern.test(label)) continue;
+    if (suggestion) return fallback;
+    suggestion = art;
+  }
+  return suggestion || fallback;
 }
