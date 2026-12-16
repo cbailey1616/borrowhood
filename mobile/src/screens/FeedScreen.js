@@ -36,7 +36,7 @@ import NeighborRankBadge from '../components/NeighborRankBadge';
 import RankInfoSheet from '../components/RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
 import { takeWelcomeNeighborhood } from '../utils/welcomeNeighborhood';
-import { subscribeWantedChanges } from '../utils/wantedUpdates';
+import { subscribeListingChanges, subscribeWantedChanges } from '../utils/postUpdates';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import useSavedListings from '../hooks/useSavedListings';
@@ -74,18 +74,23 @@ const FEED = {
 };
 
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
+const LISTING_TABS = { listings: 'lend', giveaway: 'giveaway', sell: 'sell' };
 
-// Only the dedicated Wanted tab includes the member's own open requests.
+// Only dedicated tabs include your own posts. A free loan is not a giveaway.
 // Older servers may omit isOwner or include unavailable posts.
 function visibleOnHome(items, userId, type) {
   const visible = [];
+  const listingType = LISTING_TABS[type];
   for (const item of items) {
     const authorId = item.user?.id ?? item.owner?.id ?? item.requester?.id ?? item.ownerId ?? item.userId;
     if (item.isOwner || (userId && authorId === userId)) {
-      if (type === 'requests' && item.type === 'request' && !isPreview(item) &&
-          !item.isExpired && (!item.status || item.status === 'open')) {
-        visible.push({ ...item, isOwner: true });
-      }
+      if (isPreview(item)) continue;
+      const openRequest = type === 'requests' && item.type === 'request' &&
+        !item.isExpired && (!item.status || item.status === 'open');
+      const sharedListing = listingType && item.type === 'listing' && (item.listingType || 'lend') === listingType &&
+        (!item.status || item.status === 'active') && !item.sharingReviewRequired &&
+        !String(item.visibility).split(',').includes('private') && listingAvailability(item).available;
+      if (openRequest || sharedListing) visible.push({ ...item, isOwner: true });
     } else if (item.type !== 'listing' || listingAvailability(item).available) {
       visible.push(item);
     }
@@ -319,6 +324,11 @@ export default function FeedScreen({ navigation, route }) {
   // only when a change was committed, so ordinary back navigation stays put.
   useEffect(() => {
     if (postType === 'requests') return subscribeWantedChanges(() => fetchFeed());
+    const listingType = LISTING_TABS[postType];
+    if (listingType) return subscribeListingChanges(changedType => {
+      // Edits and removals only return a success flag.
+      if (!changedType || changedType === listingType) fetchFeed();
+    });
   }, [postType, fetchFeed]);
 
   useEffect(() => {
@@ -571,7 +581,7 @@ export default function FeedScreen({ navigation, route }) {
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
         <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
           <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null} placeholderIcon={listingIcon(item)} style={styles.tileThumbImage} sharedTransitionTag={`listing-photo-${item.id}`} />
-          {!isPreview(item) && (
+          {!isPreview(item) && !item.isOwner && (
             <HapticPressable
               testID={`Feed.save.${item.id}`}
               accessibilityRole="button"

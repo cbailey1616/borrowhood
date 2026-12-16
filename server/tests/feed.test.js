@@ -156,13 +156,17 @@ describe('GET /api/feed', () => {
       await query('DELETE FROM user_blocks WHERE user_id=$1 AND blocked_id=$2', block);
     }
   });
-  it('keeps your posts out of discovery except for your active requests in Wanted', async () => {
-    for (const suffix of ['', '?layout=sections', '?search=ladder', '?type=listings,requests', '?type=listings']) {
+  it('shows your own posts on their dedicated tabs while keeping discovery neighbor-only', async () => {
+    for (const suffix of ['', '?layout=sections', '?search=ladder', '?type=listings,requests', '?type=listings,giveaway,sell', '?type=free']) {
       const response = await request(app).get('/api/feed' + suffix).set('Authorization', `Bearer ${freeUser.token}`);
       expect(response.status).toBe(200);
       const posts = [...response.body.items, ...(response.body.requests || [])];
       expect(posts.some(post => [ownListing, ownRequest].includes(post.id))).toBe(false);
     }
+    const borrow = await request(app).get('/api/feed?layout=sections&type=listings')
+      .set('Authorization', `Bearer ${freeUser.token}`).expect(200);
+    expect(borrow.body.items.filter(post => post.id === ownListing))
+      .toMatchObject([{ type: 'listing', listingType: 'lend', isOwner: true, user: { id: freeUser.userId } }]);
     const wanted = await request(app).get('/api/feed?layout=sections&type=requests')
       .set('Authorization', `Bearer ${freeUser.token}`).expect(200);
     expect(wanted.body.items.filter(post => post.id === ownRequest))
@@ -173,6 +177,24 @@ describe('GET /api/feed', () => {
     expect(requests.status).toBe(200);
     expect(JSON.stringify(listings.body)).toContain(ownListing);
     expect(JSON.stringify(requests.body)).toContain(ownRequest);
+  });
+
+  it('includes your available giveaway once, respects filters and rechecks cached results after a pause', async () => {
+    const id = await createTestListing(freeUser.userId, { title: 'AirPods', isFree: true, visibility: 'close_friends' });
+    createdListingIds.push(id);
+    await query("UPDATE listings SET listing_type='giveaway' WHERE id=$1", [id]);
+    const params = { type: 'giveaway', layout: 'sections', search: 'AirPods', session: randomUUID() };
+    const get = overrides => request(app).get('/api/feed').query({ ...params, ...overrides })
+      .set('Authorization', `Bearer ${freeUser.token}`).expect(200);
+    expect((await get()).body).toMatchObject({
+      items: [{ id, listingType: 'giveaway', isOwner: true, user: { id: freeUser.userId } }], latestPostAt: null,
+    });
+    expect((await get({ summary: 'true' })).body).toEqual({ latestPostAt: null });
+    for (const filters of [{ type: 'listings' }, { type: 'sell' }, { visibility: 'town' }, { categoryId: randomUUID() }, { communityId }]) {
+      expect((await get(filters)).body.items).toEqual([]);
+    }
+    await query("UPDATE listings SET status='paused' WHERE id=$1", [id]);
+    expect((await get()).body.items).toEqual([]);
   });
 
   it('skips hidden pages in an existing session without shifting or repeating the remaining posts', async () => {

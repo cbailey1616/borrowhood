@@ -1,5 +1,5 @@
 import api from '../../src/services/api';
-import { subscribeWantedChanges } from '../../src/utils/wantedUpdates';
+import { subscribeListingChanges, subscribeWantedChanges } from '../../src/utils/postUpdates';
 jest.unmock('../../src/services/api');
 const errorResponse = (code, status = 401) => ({ ok: false, status, json: async () => ({ error: 'Please sign in again', code }) });
 beforeEach(() => { api.setAuthToken('old-session'); global.fetch = jest.fn(); });
@@ -18,6 +18,24 @@ it('invalidates Wanted after successful writes only and preserves the response f
     await api.renewRequest(post.id);
     await api.deleteRequest(post.id);
     expect(listener).toHaveBeenCalledTimes(4);
+  } finally { unsubscribe(); }
+});
+it('invalidates listing tabs after successful writes and skips failed or private offers', async () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeListingChanges(listener);
+  const item = { title: 'AirPods', listingType: 'giveaway', isFree: true };
+  const response = { id: 'airpods' };
+  fetch.mockResolvedValueOnce(errorResponse('POST_REJECTED', 400))
+    .mockResolvedValue({ ok: true, json: async () => response });
+  try {
+    await expect(api.createListing(item)).rejects.toMatchObject({ code: 'POST_REJECTED' });
+    await expect(api.createListing({ ...item, requestMatchId: 'private' })).resolves.toEqual(response);
+    expect(listener).not.toHaveBeenCalled();
+    await expect(api.createListing(item)).resolves.toEqual(response);
+    expect(listener).toHaveBeenCalledWith('giveaway');
+    await api.updateListing(response.id, { status: 'paused' });
+    await api.deleteListing(response.id);
+    expect(listener).toHaveBeenCalledTimes(3);
   } finally { unsubscribe(); }
 });
 it('notifies the auth provider once when concurrent requests find an expired session', async () => {

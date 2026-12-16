@@ -1,5 +1,5 @@
 import { API_URL } from '../utils/config';
-import { notifyWantedChanged } from '../utils/wantedUpdates';
+import { notifyListingChanged, notifyWantedChanged } from '../utils/postUpdates';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 // Compress image to max 1600px wide, JPEG 80% quality
@@ -312,13 +312,14 @@ const getListing = (id) =>
   get(`/listings/${id}`);
 
 const createListing = ({ requestMatchId, ...data }) =>
-  post('/listings', { ...data, ...(requestMatchId && { requestMatchId }) });
+  post('/listings', { ...data, ...(requestMatchId && { requestMatchId }) })
+    .then(result => requestMatchId ? result : notifyListingChanged(result, data.listingType || 'lend'));
 
 const updateListing = (id, data) =>
-  patch(`/listings/${id}`, data);
+  patch(`/listings/${id}`, data).then(notifyListingChanged);
 
 const deleteListing = (id) =>
-  del(`/listings/${id}`);
+  del(`/listings/${id}`).then(notifyListingChanged);
 
 const analyzeListingImage = (imageUrl) =>
   post('/listings/analyze-image', { imageUrl });

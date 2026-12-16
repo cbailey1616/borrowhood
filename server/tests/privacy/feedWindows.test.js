@@ -222,6 +222,34 @@ it('rejects malformed and excessive category lists before running feed queries',
   }
 });
 
+it('limits owner listings to the matching tab and excludes private, unavailable, legacy and moderated posts', async () => {
+  const reader = randomUUID(), neighbor = randomUUID(), reserved = randomUUID();
+  const readerToken = jwt.sign({ userId: reader }, process.env.JWT_SECRET);
+  const neighborToken = jwt.sign({ userId: neighbor }, process.env.JWT_SECRET);
+  await state.db.query('INSERT INTO users(id) VALUES ($1),($2)', [reader, neighbor]);
+  await state.db.query(`INSERT INTO listings(owner_id,title,listing_type,visibility,status,is_available,privacy_version,moderation_removed_at) VALUES
+    ($1,'AirPods gift','giveaway','close_friends','active',true,1,NULL),
+    ($1,'AirPods loan','lend','town','active',true,1,NULL),
+    ($1,'AirPods sale','sell','town','active',true,1,NULL),
+    ($1,'AirPods paused','giveaway','town','paused',true,1,NULL),
+    ($1,'AirPods claimed','giveaway','town','given_away',false,1,NULL),
+    ($1,'AirPods unavailable','giveaway','town','active',false,1,NULL),
+    ($1,'AirPods legacy','giveaway','town','active',true,0,NULL),
+    ($1,'AirPods removed','giveaway','town','active',true,1,NOW()),
+    ($1,'AirPods private','giveaway','private','active',true,1,NULL),
+    ($2,'AirPods neighbor private','giveaway','private','active',true,1,NULL)`, [reader,neighbor]);
+  await state.db.query(`INSERT INTO listings(id,owner_id,title,listing_type) VALUES ($1,$2,'AirPods reserved','giveaway')`, [reserved, reader]);
+  await state.db.query(`INSERT INTO borrow_transactions(listing_id,borrower_id,lender_id,status) VALUES ($1,$2,$3,'approved')`, [reserved, neighbor, reader]);
+  const params = { search: 'AirPods', session: randomUUID(), layout: 'sections' };
+  for (const [type, title] of [['giveaway','AirPods gift'], ['listings','AirPods loan'], ['sell','AirPods sale']]) {
+    const result = await get({ ...params, type }, readerToken).expect(200);
+    expect(result.body).toMatchObject({ items: [{ title, isOwner: true, user: { id: reader } }], latestPostAt: null });
+  }
+  expect((await get({ ...params, type: 'giveaway' }, neighborToken).expect(200)).body.items).toEqual([]);
+  expect((await get({ ...params, type: 'listings,giveaway,sell' }, readerToken).expect(200)).body.items).toEqual([]);
+  expect((await get(params, readerToken).expect(200)).body.items).toEqual([]);
+});
+
 it('pages active requests by the viewer into Wanted only and rechecks moderation on refresh', async () => {
   const reader = randomUUID(), neighbor = randomUUID(), blocked = randomUUID();
   const readerToken = jwt.sign({ userId: reader }, process.env.JWT_SECRET);

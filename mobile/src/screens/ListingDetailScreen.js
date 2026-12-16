@@ -357,7 +357,7 @@ export default function ListingDetailScreen({ route, navigation }) {
 
           {!listing.ownerMasked && (
             <View style={styles.photoActions}>
-              <HapticPressable pressedBackgroundColor={COLORS.cardHover} testID="ListingDetail.button.save"
+              {!listing.isOwner && <HapticPressable pressedBackgroundColor={COLORS.cardHover} testID="ListingDetail.button.save"
                 accessibilityLabel={save.retry ? 'Retry saved status' : save.saved ? 'Unsave listing' : 'Save listing'}
                 accessibilityState={{ selected: save.saved, busy: save.busy, disabled: save.busy }} disabled={save.busy}
                 accessibilityRole="button" onPress={() => save.retry ? checkIfSaved(save.saved) : changeSaved(!save.saved)}
@@ -370,7 +370,7 @@ export default function ListingDetailScreen({ route, navigation }) {
                     illustrated={false}
                   />
                 </Animated.View>
-              </HapticPressable>
+              </HapticPressable>}
               {String(listing.visibility || '').split(',').includes('town') && !listing.sharingReviewRequired &&
                 <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleShare} accessibilityRole="button" accessibilityLabel="Share listing" haptic={null} style={styles.actionBtn}>
                 <Ionicons name="arrow-redo-outline" size={20} color={COLORS.primary} />
