@@ -162,6 +162,10 @@ export default function FeedScreen({ navigation, route }) {
   const columns = availableWidth >= 700 && fontScale < 1.5 ? (availableWidth >= 1200 ? 3 : 2) : 1;
   const feedWidth = availableWidth;
   const tileWidth = (feedWidth - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
+  // Let ordinary phone photos fill the card at their native ratio. Bound very
+  // tall uploads and keep multi-column rows aligned on larger screens.
+  const minPhotoRatio = Math.min(1.45, Math.max(columns === 1 ? 3 / 4 : 1, tileWidth / (height * 0.7)));
+  const photoRange = { min: minPhotoRatio, max: columns === 1 ? 2 : minPhotoRatio };
   const requestTileWidth = columns > 1 ? tileWidth : Math.max(0, Math.min(feedWidth - SPACING.lg * 2, 360));
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -579,9 +583,10 @@ export default function FeedScreen({ navigation, route }) {
   const renderListingItem = item => (
     <View style={styles.listingTile}>
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
-        <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
+        <View style={[styles.tileThumb, !item.photoUrl && { aspectRatio: columns === 1 ? 1.45 : minPhotoRatio }]} testID={`Feed.photo.${item.id}`}>
           <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null}
-            placeholderIcon={listingIcon(item)} contentFit="contain" style={styles.tileThumbImage}
+            placeholderIcon={listingIcon(item)} contentFit="contain" aspectRatioRange={photoRange}
+            style={item.photoUrl ? styles.tileThumbImage : StyleSheet.absoluteFill}
             sharedTransitionTag={`listing-photo-${item.id}`} />
           {!isPreview(item) && !item.isOwner && (
             <HapticPressable
@@ -889,6 +894,7 @@ export default function FeedScreen({ navigation, route }) {
           </WoodlandHeader>
         </Animated.View>
         <BorrowhoodRefreshList
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           onViewableItemsChanged={onViewableItemsChanged}
           viewabilityConfig={{ itemVisiblePercentThreshold: 50, minimumViewTime: 800 }}
           ref={listRef}
@@ -1331,12 +1337,9 @@ const styles = StyleSheet.create({
   listingFooter: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: SPACING.sm },
   tileThumb: {
     borderRadius: RADIUS.md,
-    width: '100%', aspectRatio: 1.45, alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
+    width: '100%', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
   },
-  tileThumbImage: {
-    width: '100%',
-    height: '100%',
-  },
+  tileThumbImage: { width: '100%', aspectRatio: 1 },
   tileSaveButton: {
     position: 'absolute', top: SPACING.sm, right: SPACING.sm, width: 44, height: 44, borderRadius: RADIUS.full, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface,
   },

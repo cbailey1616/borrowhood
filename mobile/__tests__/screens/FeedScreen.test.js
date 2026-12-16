@@ -632,6 +632,32 @@ describe('FeedScreen', () => {
     expect(createBtns.length).toBeGreaterThan(0);
   });
 
+  it.each([[402, 874, 0.75], [1024, 852, 1]])('sizes a portrait listing on a %i by %i screen without cropping', async (width, height, ratio) => {
+    const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width, height, scale: 2, fontScale: 1 });
+    const cache = jest.spyOn(require('../../src/utils/decodedImageCache'), 'getDecodedImage')
+      .mockReturnValue({ width: 336, height: 448, __expo_shared_object_id__: 9 });
+    try {
+      api.getFeed.mockResolvedValue({ items: [{
+        id: 'fixture', type: 'listing', title: 'Light fixture', user: { id: 'neighbor', firstName: 'Sam' },
+        photoUrl: 'https://test.example/light.jpg', isAvailable: true,
+      }], hasMore: false });
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const frame = await screen.findByTestId('Feed.photo.fixture');
+      expect(StyleSheet.flatten(frame.props.style).aspectRatio).toBeUndefined();
+      const photo = within(frame).UNSAFE_getByType(ShimmerImage);
+      expect(photo.props.contentFit).toBe('contain');
+      const sizedFrame = photo.find(node => typeof node.type === 'string' &&
+        StyleSheet.flatten(node.props.style)?.aspectRatio != null);
+      expect(sizedFrame).toHaveStyle({ width: '100%', aspectRatio: ratio });
+      expect(screen.getByTestId('Feed.save.fixture')).toBeTruthy();
+      screen.unmount();
+    } finally {
+      cache.mockRestore();
+      dimensions.mockRestore();
+    }
+  });
+
   it('fits the full listing photo in the Home card and opens ListingDetail on tap', async () => {
     api.getFeed.mockResolvedValue({
       items: [{
