@@ -5,6 +5,7 @@ import useNavigationTask from '../hooks/useNavigationTask';
 import DraftStatus from '../components/DraftStatus';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
+import PostingRules, { showPostWarning } from '../components/PostingRules';
 import { postReceipt, returnWithReceipt } from '../utils/postReceipt';
 import { localDate, requestDatePreset, requestDeadlineLabel } from '../utils/requestForm';
 import {
@@ -162,6 +163,8 @@ export default function CreateRequestScreen({ navigation, route }) {
         requestPushPermission?.('post_replies');
       }
     } catch (error) {
+      if (!isCurrent()) return;
+      if (showPostWarning(error, showError, { titleRef })) return;
       showError({
         message: error.message || 'Couldn\'t publish your wanted post right now. Please check your connection and try again.',
       });
@@ -338,9 +341,8 @@ export default function CreateRequestScreen({ navigation, route }) {
       </View>}
 
       {/* Visibility */}
-      <View style={styles.section}>
-        <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
-      </View>
+      <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
+      <PostingRules />
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}

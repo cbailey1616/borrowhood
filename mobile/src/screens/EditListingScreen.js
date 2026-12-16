@@ -5,6 +5,7 @@ import SalePriceInput from '../components/SalePriceInput';
 import { isSaleListing, isTransferListing } from '../utils/directFee';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
+import PostingRules, { showPostWarning } from '../components/PostingRules';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import DirectFeePicker from '../components/DirectFeePicker';
 import { directFeePayload } from '../utils/directFee';
@@ -204,7 +205,7 @@ export default function EditListingScreen({ navigation, route }) {
 
       await api.updateListing(listing.id, {
         title: formData.title.trim(),
-        description: formData.description.trim() || undefined,
+        description: formData.description.trim() || (listing.description ? '' : undefined),
         condition: formData.condition,
         categoryId: formData.categoryId || undefined,
         visibility: formData.visibility,
@@ -226,6 +227,7 @@ export default function EditListingScreen({ navigation, route }) {
       haptics.success();
       finishSaving();
     } catch (error) {
+      if (showPostWarning(error, showError, { titleRef, action: 'edit' })) return;
       haptics.error();
       const errorMsg = error.message?.toLowerCase() || '';
       if (error.code === 'PLUS_REQUIRED' || errorMsg.includes('verification required')) {
@@ -425,9 +427,8 @@ export default function EditListingScreen({ navigation, route }) {
         </View>
       </View>}
 
-      <View style={styles.section}>
-        <SharingPicker {...audience.pickerProps} listingType={listing.listingType} disabled={isSubmitting} />
-      </View>
+      <SharingPicker {...audience.pickerProps} listingType={listing.listingType} disabled={isSubmitting} />
+      <PostingRules />
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}

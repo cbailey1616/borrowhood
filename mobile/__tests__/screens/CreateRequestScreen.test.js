@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
-import { readDraft, saveDraft } from '../../src/utils/draftStorage';
+import { readDraft, saveDraft, deleteDraft } from '../../src/utils/draftStorage';
 import { useFocusEffect } from '@react-navigation/native';
 
 const mockPushPermission = jest.fn();
@@ -167,6 +167,27 @@ describe('item request photos', () => {
       expect(screen.getByLabelText('Remove request photo')).toBeTruthy();
     } else await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({ photoUrl: 'https://test.example/request.jpg' })));
   });
+});
+
+it('lets a member correct a blocked Wanted post before publishing it', async () => {
+  api.createRequest.mockRejectedValueOnce(Object.assign(new Error('Please review your post.'), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+  readDraft.mockResolvedValueOnce({ title: 'My request', description: 'Original details', visibility: ['close_friends'] });
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByDisplayValue('My request');
+  expect(screen.getByRole('link', { name: /what’s allowed/ })).toBeTruthy();
+  await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
+  expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'validation', title: 'Post wasn’t published', primaryAction: 'Edit post',
+  }));
+  expect(mockNavigation.goBack).not.toHaveBeenCalled();
+  expect(mockPushPermission).not.toHaveBeenCalled();
+  expect(deleteDraft).not.toHaveBeenCalled();
+  act(() => mockShowError.mock.calls[0][0].onPrimaryPress());
+  fireEvent.changeText(screen.getByDisplayValue('Original details'), 'For my garden');
+  await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
+  expect(api.createRequest).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'My request', description: 'For my garden' }));
+  expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
 });
 
 it('retries a wanted post with its original submission ID after a lost response', async () => {

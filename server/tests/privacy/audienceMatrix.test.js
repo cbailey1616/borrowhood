@@ -11,6 +11,7 @@ beforeAll(async () => {
       status TEXT DEFAULT 'active', listing_type TEXT DEFAULT 'lend', privacy_version INT DEFAULT 1,
       town_preview_enabled BOOLEAN DEFAULT true, is_available BOOLEAN DEFAULT true, community_ids TEXT[]);
     CREATE TABLE item_requests(id TEXT PRIMARY KEY, user_id TEXT, visibility TEXT DEFAULT 'town', community_id TEXT,
+      moderation_removed_at TIMESTAMPTZ,
       status TEXT DEFAULT 'open', expires_at TIMESTAMPTZ, needed_until DATE, time_zone TEXT DEFAULT 'UTC', town_preview_enabled BOOLEAN DEFAULT false, community_ids TEXT[]);
     CREATE TABLE user_blocks(user_id TEXT, blocked_id TEXT);
     CREATE TABLE friendships(user_id TEXT, friend_id TEXT, status TEXT);

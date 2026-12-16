@@ -122,8 +122,16 @@ export async function getAdminRecords(section, { page = 1, q = '', filter = 'all
   const search = q.trim().toLowerCase();
   // STRPOS treats '%' and '_' literally. Only request values are parameters.
   if (search) params.push(search);
-  const match = search ? `WHERE STRPOS(id::text, $${params.length}) > 0
+  let match = search ? `WHERE STRPOS(id::text, $${params.length}) > 0
     OR STRPOS(LOWER(${spec.search}), $${params.length}) > 0` : '';
+  // Accept the exact reference from a review email without exposing private
+  // notification IDs in the dashboard or making them searchable by prefix.
+  const reference = section === 'reports' && search.match(/^(?:borrowhood notice )?([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
+  if (reference) {
+    params.push(reference[1]);
+    match += ` OR (source='safety' AND id IN (
+      SELECT report_id FROM safety_review_actions WHERE notice_id=$${params.length}::uuid))`;
+  }
   params.push((Number(page) - 1) * pageSize);
   const sql = `SELECT * FROM (
       SELECT ${spec.alias}.id, ${spec.alias}.created_at AS "createdAt", ${spec.fields}

@@ -5,6 +5,7 @@ import GiveawayOptions from '../components/GiveawayOptions';
 import SalePriceInput from '../components/SalePriceInput';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
+import PostingRules, { showPostWarning } from '../components/PostingRules';
 import DirectFeePicker from '../components/DirectFeePicker';
 import { directFeePayload } from '../utils/directFee';
 import { ENABLE_PAYMENTS } from '../utils/config';
@@ -338,6 +339,8 @@ export default function CreateListingScreen({ navigation, route }) {
       if (result?.pricingDowngraded) receipt.message += ' Listed for free. Plus is required to charge borrow fees.';
       returnWithReceipt(navigation, showToast, receipt);
     } catch (error) {
+      if (!isCurrent()) return;
+      if (showPostWarning(error, showError, { titleRef, action: requestMatchId ? 'offer' : 'post' })) return;
       const errorMsg = error.message?.toLowerCase() || '';
 
       if (errorMsg.includes('network') || errorMsg.includes('fetch')) {
@@ -582,11 +585,10 @@ export default function CreateListingScreen({ navigation, route }) {
       </View>
 
       </View>}
-      <View style={styles.section}>
-        {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
-          <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={busy} />
-        )}
-      </View>
+      {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
+        <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={busy} />
+      )}
+      <PostingRules />
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}

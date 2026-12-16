@@ -1,4 +1,4 @@
-import { screenContent } from '../services/contentPolicy.js';
+import { postWarning, prohibitedPost, republishesProhibitedPost, screenContent, screenPost } from '../services/contentPolicy.js';
 import { publishOnce } from '../services/publicationReceipts.js';
 import { lockProjectItem } from '../services/projects.js';
 import { ownedPhotoReferences } from '../services/privatePhotos.js';
@@ -161,7 +161,7 @@ router.get('/:id', authenticate, async (req, res) => {
        FROM item_requests r
        JOIN users u ON r.user_id = u.id
        LEFT JOIN categories c ON r.category_id = c.id
-       WHERE r.id = $1`,
+       WHERE r.id = $1 AND r.moderation_removed_at IS NULL`,
       [req.params.id]
     );
 
@@ -212,7 +212,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // POST /api/requests
 // Create a new item request
 // ============================================
-router.post('/', authenticate,
+router.post('/', authenticate, screenPost,
   body('clientRequestId').optional().isUUID(),
   body('projectItemId').optional().isUUID(),
   body('title').trim().isLength({ min: 3, max: 255 }),
@@ -386,7 +386,7 @@ router.post('/', authenticate,
 router.post('/:id/renew', authenticate, async (req, res) => {
   try {
     const result = await query(
-      'SELECT user_id, status FROM item_requests WHERE id = $1',
+      'SELECT user_id, status, title, description FROM item_requests WHERE id = $1',
       [req.params.id]
     );
 
@@ -402,6 +402,7 @@ router.post('/:id/renew', authenticate, async (req, res) => {
     if (status !== 'open') {
       return res.status(400).json({ error: 'Only open requests can be renewed' });
     }
+    if (prohibitedPost(result.rows[0].title, result.rows[0].description)) return res.status(422).json(postWarning);
 
     const { expiresIn, timeZone } = req.body;
     if (timeZone !== undefined && !validRequestTimeZone(timeZone)) return res.status(400).json({ error: 'Choose a valid timezone.' });
@@ -436,13 +437,13 @@ router.post('/:id/renew', authenticate, async (req, res) => {
 // PATCH /api/requests/:id
 // Update request
 // ============================================
-router.patch('/:id', authenticate,
+router.patch('/:id', authenticate, screenPost,
   async (req, res) => {
     try {
       if (req.body.timeZone !== undefined && !validRequestTimeZone(req.body.timeZone)) return res.status(400).json({ error: 'Choose a valid timezone.' });
       // Verify ownership
       const request = await query(
-        'SELECT user_id, community_id, community_ids, visibility, type, moderation_removed_at FROM item_requests WHERE id = $1',
+        'SELECT user_id, community_id, community_ids, visibility, type, moderation_removed_at, title, description FROM item_requests WHERE id = $1',
         [req.params.id]
       );
 
@@ -455,6 +456,9 @@ router.patch('/:id', authenticate,
       }
 
       if (request.rows[0].moderation_removed_at) return res.status(403).json({ error: 'This post was removed by Borrowhood. Contact chris@borrowhood.net to appeal.' });
+      if (!['closed', 'fulfilled'].includes(req.body.status) && republishesProhibitedPost(request.rows[0], req.body)) {
+        return res.status(422).json(postWarning);
+      }
 
       if (req.body.visibility !== undefined) {
         const scopes = req.body.visibility;

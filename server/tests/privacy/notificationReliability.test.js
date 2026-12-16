@@ -39,8 +39,8 @@ beforeAll(async () => {
   state.db = new PGlite();
   await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, first_name TEXT DEFAULT 'Neighbor', last_name TEXT,
     display_name TEXT, profile_photo_url TEXT, status TEXT DEFAULT 'verified', is_verified BOOLEAN DEFAULT true, push_token TEXT, notification_preferences JSONB DEFAULT '{}');
-    CREATE TABLE listings(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', owner_id UUID, status TEXT DEFAULT 'active', listing_type TEXT DEFAULT 'lend');
-    CREATE TABLE item_requests(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', user_id UUID, status TEXT DEFAULT 'open');
+    CREATE TABLE listings(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', owner_id UUID, status TEXT DEFAULT 'active', listing_type TEXT DEFAULT 'lend', moderation_removed_at TIMESTAMPTZ);
+    CREATE TABLE item_requests(id UUID PRIMARY KEY, title TEXT DEFAULT 'Ladder', user_id UUID, status TEXT DEFAULT 'open', moderation_removed_at TIMESTAMPTZ);
     CREATE TABLE listing_photos(listing_id UUID, url TEXT, sort_order INT);
     CREATE TABLE borrow_transactions(id UUID PRIMARY KEY, listing_id UUID, borrower_id UUID, lender_id UUID,
       status TEXT, requested_end_date DATE, actual_pickup_at TIMESTAMPTZ DEFAULT NOW(), actual_return_at TIMESTAMPTZ,
@@ -224,6 +224,42 @@ describe('device ownership and durable delivery', () => {
     await processPushDeliveries();
     expect(fetch).not.toHaveBeenCalled();
     expect(await rows('SELECT status FROM push_deliveries')).toEqual([{status:'suppressed'}]);
+  });
+  it.each(['request', 'listing'])('hides removed %s alerts from Activity, badges and queued pushes', async kind => {
+    const wanted = kind === 'request';
+    const post = wanted ? { requestId: item } : { listingId: item };
+    const archived = { title: 'Old title', firstName: 'Sam', itemTitle: 'Old title', posterName: 'Sam' };
+    await registerPushDevice(B, 'ExponentPushToken[phone]', phone, secret);
+    if (wanted) await sendNotification(B, 'new_request', archived, post);
+    await sendNotification(B, `${kind}_comment`, archived, post);
+    await sendNotification(B, 'discussion_reply', archived, { ...post, discussionId: reply, threadId: root });
+    await sendNotification(B, 'request_offer', archived, { listingId: item, requestId: item });
+    // The other post has the same UUID, but remains visible. A completed
+    // exchange on the listing also stays in the participant's history.
+    const other = await sendNotification(B, 'discussion_reply', {}, wanted ? { listingId: item } : { requestId: item });
+    await state.db.query(`INSERT INTO borrow_transactions(id, listing_id, borrower_id, lender_id, status)
+      VALUES($1,$2,$3,$4,'completed')`, [root, item, B, A]);
+    const exchange = await sendNotification(B, 'return_confirmed', {}, { listingId: item, transactionId: root });
+    const before = await request(app).get('/notifications').set('x-user', B).expect(200);
+    expect(before.body.unreadCount).toBe(wanted ? 6 : 5);
+    expect(before.text).toContain('Old title');
+
+    await state.db.exec(`UPDATE ${wanted ? 'item_requests' : 'listings'} SET moderation_removed_at=NOW()`);
+    await sendNotification(A, 'post_removed', { postType: kind }, { activityOnly: true });
+    const author = await request(app).get('/notifications').set('x-user', A).expect(200);
+    expect(author.body.notifications.map(n => n.type)).toEqual(['post_removed']);
+    const after = await request(app).get('/notifications').set('x-user', B).expect(200);
+    expect(after.body.notifications.map(n => n.id).sort()).toEqual([other, exchange].sort());
+    expect(after.body.unreadCount).toBe(2);
+    expect(after.text).not.toContain('Old title');
+    const badge = await request(app).get('/notifications/badge-count').set('x-user', B).expect(200);
+    expect(badge.body).toMatchObject({ notifications: 2, total: 2 });
+
+    await processPushDeliveries();
+    const sent = fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+    expect(sent.map(push => push.data.notificationId).sort()).toEqual([other, exchange].sort());
+    expect(sent.map(push => push.badge)).toEqual([2, 2]);
+    expect(await rows("SELECT id FROM push_deliveries WHERE status='suppressed'")).toHaveLength(wanted ? 4 : 3);
   });
   it('suppresses a notification read before the worker reaches it', async () => {
     await registerPushDevice(A,'ExponentPushToken[phone]',phone,secret);

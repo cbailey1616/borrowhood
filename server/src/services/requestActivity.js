@@ -2,6 +2,16 @@ import { ACTIVITY_SQL } from './notificationPreferences.js';
 
 export const INCOMING_REQUEST_TYPES = ['borrow_request', 'giveaway_claim'];
 
+// Announcements and replies can contain the original post title. Check both
+// sides of an offer, but keep exchange history and moderation notices intact.
+export const POST_NOTIFICATION_VISIBLE_SQL = `(
+  n.type NOT IN ('new_request', 'request_comment', 'listing_comment', 'discussion_reply', 'request_offer')
+  OR (
+    NOT EXISTS (SELECT 1 FROM item_requests r WHERE r.id=n.request_id AND r.moderation_removed_at IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM listings p WHERE p.id=n.listing_id AND p.moderation_removed_at IS NOT NULL)
+  )
+)`;
+
 export function requestQueueCopy(count, itemTitle, name) {
   return {
     title: count > 1 ? `${count} people requested ${itemTitle || 'your item'}`
@@ -24,6 +34,7 @@ export const ACTIVITY_SOURCE_SQL = `WITH activity_source AS (
   LEFT JOIN borrow_transactions t ON t.id = n.transaction_id
   LEFT JOIN listings l ON l.id = COALESCE(t.listing_id, n.listing_id)
   WHERE n.user_id = $1 AND ${ACTIVITY_SQL}
+    AND ${POST_NOTIFICATION_VISIBLE_SQL}
     AND (n.type NOT IN ('borrow_request', 'giveaway_claim') OR t.id IS NULL OR t.status = 'pending')
 )`;
 

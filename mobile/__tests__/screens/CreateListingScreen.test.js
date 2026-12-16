@@ -1,5 +1,6 @@
 import React from 'react';
-import { Image } from 'react-native';
+import { Image, Linking } from 'react-native';
+import { BASE_URL } from '../../src/utils/config';
 import * as ImagePicker from 'expo-image-picker';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
@@ -387,6 +388,32 @@ describe('CreateListingScreen', () => {
     expect(queryByTestId('CreateListing.toggle.rentalFee')).toBeNull();
     expect(queryByTestId('CreateListing.toggle.deposit')).toBeNull();
   });
+});
+
+it('links to the posting rules and keeps the draft and photo when publication is blocked', async () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+  const message = 'This item isn’t allowed under the community rules.';
+  api.createListing.mockRejectedValueOnce(Object.assign(new Error(message), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+  api.uploadImages.mockResolvedValueOnce(['https://example.com/photo.jpg']);
+  readDraft.mockResolvedValueOnce({ title: 'My item', photos: ['file:///photo.jpg'], visibility: ['close_friends'] });
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);
+  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  await act(async () => fireEvent.press(screen.getByRole('link', { name: /what’s allowed/ })));
+  expect(open).toHaveBeenCalledWith(`${BASE_URL}/terms#prohibited-items`);
+  expect(api.createListing).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(screen.getByTestId('CreateListing.button.submit')));
+  expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'validation', title: 'Post wasn’t published', message, primaryAction: 'Edit post', secondaryAction: 'View posting rules',
+  }));
+  await act(async () => mockShowError.mock.calls[0][0].onSecondaryPress());
+  expect(open).toHaveBeenCalledTimes(2);
+  open.mockRestore();
+  expect(deleteDraft).not.toHaveBeenCalled();
+  expect(mockNavigation.goBack).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue('My item')).toBeTruthy();
+  expect(screen.UNSAFE_getAllByType(Image).some(image => image.props.source?.uri === 'file:///photo.jpg')).toBe(true);
+  expect(screen.getByTestId('CreateListing.button.submit')).toBeEnabled();
 });
 
 it('retries a lost publication response with the original photo and submission ID', async () => {

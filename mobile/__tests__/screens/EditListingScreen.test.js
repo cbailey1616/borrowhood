@@ -46,6 +46,23 @@ describe('EditListingScreen', () => {
     expect(getByDisplayValue('DeWalt 20V')).toBeTruthy();
   });
 
+  it('keeps blocked edits on screen and lets the author clear the original description', async () => {
+    api.updateListing.mockRejectedValueOnce(Object.assign(new Error('Please review your post.'), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+    const Screen = require('../../src/screens/EditListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    expect(screen.getByRole('link', { name: /what’s allowed/ })).toBeTruthy();
+    fireEvent.changeText(screen.getByDisplayValue(listing.title), 'Updated item');
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
+    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'validation', title: 'Changes weren’t saved', primaryAction: 'Keep editing',
+    }));
+    expect(mockNavigation.goBack).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByDisplayValue(listing.description), '');
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
+    expect(api.updateListing).toHaveBeenLastCalledWith(listing.id, expect.objectContaining({ title: 'Updated item', description: '' }));
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
   it('save calls api.updateListing', async () => {
     const EditListingScreen = require('../../src/screens/EditListingScreen').default;
     const { getByText } = render(<EditListingScreen navigation={mockNavigation} route={route} />);

@@ -37,6 +37,7 @@ import WoodlandHeader from '../components/WoodlandHeader';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import ActionSheet from '../components/ActionSheet';
 import { useError } from '../context/ErrorContext';
+import { showPostWarning } from '../components/PostingRules';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
@@ -228,6 +229,24 @@ function Inventory({ navigation, user, openSaved }) {
         return;
       }
 
+      if (action === 'renew') {
+        await api.renewRequest(item.id);
+        inventoryVersion.current.request += 1;
+        if (isCurrent()) await fetchData();
+        return;
+      }
+
+      if (action === 'edit' && type === 'request') {
+        // The Wanted summary lacks the category ID needed to preserve the post.
+        const request = await api.getRequest(item.id);
+        if (!isCurrent()) return;
+        if (!request?.isOwner || request.id !== item.id || request.status !== 'open') {
+          throw new Error('This Wanted post is no longer available. Refresh your items.');
+        }
+        navigation.navigate('EditRequest', { request });
+        return;
+      }
+
       if (action === 'edit' || action === 'review') {
         // /mine returns a summary without the description or full photo list.
         // Read the current audience before offering to resume a paused post.
@@ -263,7 +282,12 @@ function Inventory({ navigation, user, openSaved }) {
         if (resuming && item.isAvailable === false) fetchData();
       }
     } catch (error) {
-      if (isCurrent()) showError({ message: error.message || 'Couldn’t update this post. Please try again.' });
+      if (!isCurrent()) return;
+      if ((action === 'renew' || action === 'resume') && showPostWarning(error, showError, {
+        action,
+        onEdit: () => { if (isCurrent()) runPostAction(item, 'edit', type); },
+      })) return;
+      showError({ message: error.message || 'Couldn’t update this post. Please try again.' });
     } finally {
       pendingRows.current.delete(key);
       setBusyIds(new Set(pendingRows.current));
@@ -355,18 +379,6 @@ function Inventory({ navigation, user, openSaved }) {
     );
   };
 
-  const handleRenew = async (requestId) => {
-    try {
-      await api.renewRequest(requestId);
-      fetchData();
-    } catch (error) {
-      showError({
-        message: error.message || 'Couldn\'t renew your wanted post right now. Please check your connection and try again.',
-        type: 'network',
-      });
-    }
-  };
-
   const renderRequestItem = ({ item }) => {
     const busy = busyIds.has(`request:${item.id}`);
     const actions = [deleteAction(item, 'request')];
@@ -445,7 +457,7 @@ function Inventory({ navigation, user, openSaved }) {
                     accessibilityLabel={`Renew ${item.title}`}
                     onPress={(e) => {
                       e.stopPropagation?.();
-                      handleRenew(item.id);
+                      runPostAction(item, 'renew', 'request');
                     }}
                     haptic="light"
                   >

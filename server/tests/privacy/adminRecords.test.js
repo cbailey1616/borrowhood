@@ -22,6 +22,7 @@ beforeAll(async () => {
       ADD COLUMN actual_pickup_at TIMESTAMPTZ, ADD COLUMN actual_return_at TIMESTAMPTZ;
     CREATE TABLE safety_reports(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), status TEXT, content_type TEXT,
       content_snapshot JSONB, reason TEXT, created_at TIMESTAMPTZ DEFAULT NOW());
+    CREATE TABLE safety_review_actions(report_id UUID REFERENCES safety_reports(id), notice_id UUID);
     CREATE TABLE return_reports(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), status TEXT, detail TEXT,
       resolved_at TIMESTAMPTZ, appeal_status TEXT, response TEXT, response_due_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ DEFAULT NOW());`);
@@ -131,6 +132,18 @@ it('summarizes plans by catalog template, never by private plan names or checkli
   }]);
   expect(await find('ideas', 'unlinked')).toMatchObject([{ template: 'Custom plan', items: 0 }]);
   expect(await find('ideas', 'all', 'private')).toEqual([]);
+});
+
+it('finds the safety decisions by exact review email reference without exposing notice IDs', async () => {
+  const notice = randomUUID();
+  await state.db.exec("INSERT INTO safety_reports(status,content_type) VALUES ('reviewed','listing'),('reviewed','listing')");
+  await state.db.query('INSERT INTO safety_review_actions SELECT id, $1 FROM safety_reports', [notice]);
+  const results = await find('reports', 'all', 'Borrowhood notice ' + notice);
+  expect(results).toHaveLength(2);
+  expect(JSON.stringify(results)).not.toContain(notice);
+  expect(await find('reports', 'all', notice)).toEqual(results);
+  expect(await find('reports', 'all', notice.slice(0, 20))).toEqual([]);
+  expect(await find('reports', 'pending', notice)).toEqual([]);
 });
 
 it('prioritizes appeals and exposes report status without notes, reasons or evidence', async () => {

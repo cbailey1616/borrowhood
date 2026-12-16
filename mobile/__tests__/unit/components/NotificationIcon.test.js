@@ -13,7 +13,7 @@ it('uses the original neighborhood drawing for steward assignments', () => {
   expect(screen.UNSAFE_getByType(Icon.type).props.name).toBe('neighbors-manage');
 });
 
-it.each(['request_declined', 'giveaway_expired'])('keeps clear warning ink for %s', type => {
+it.each(['request_declined', 'giveaway_expired', 'post_removed'])('keeps clear warning ink for %s', type => {
   const screen = render(<NotificationIcon notification={{ type }} />);
   expect(screen.UNSAFE_getByType(Icon.type).props.illustrated).toBe(false);
 });

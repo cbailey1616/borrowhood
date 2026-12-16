@@ -10,7 +10,7 @@ export async function canViewListing(listingId, userId, options, db = { query })
 }
 
 export async function canViewRequest(requestId, userId, db = { query }) {
-  const result = await db.query(`SELECT r.id FROM item_requests r WHERE r.id = $1
+  const result = await db.query(`SELECT r.id FROM item_requests r WHERE r.id = $1 AND r.moderation_removed_at IS NULL
     AND ${requestAccessSql('r', '$2')}`, [requestId, userId]);
   return result.rows.length > 0;
 }

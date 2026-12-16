@@ -29,6 +29,7 @@ const APPEARANCE = {
   return_date_extended: ['calendar', 'blue'],
   return_reported_missing: ['alert-circle', 'danger'],
   return_case_updated: ['shield', 'blue'],
+  post_removed: ['alert-circle', 'attention'],
   giveaway_complete: ['gift', 'sage'],
   giveaway_expired: ['time', 'attention'],
   giveaway_pickup_expired: ['alarm', 'attention'],

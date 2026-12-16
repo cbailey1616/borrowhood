@@ -2,6 +2,7 @@ import TextInput from '../components/AppTextInput';
 import RequestFields from '../components/RequestFields';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
+import PostingRules, { showPostWarning } from '../components/PostingRules';
 import { useState, useEffect, useRef } from 'react';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import {
@@ -109,7 +110,7 @@ export default function EditRequestScreen({ navigation, route }) {
       const data = {
         ...(photoUrl !== undefined ? { photoUrl } : {}),
         title: formData.title.trim(),
-        description: formData.description.trim() || undefined,
+        description: formData.description.trim() || (request.description ? '' : undefined),
         type: formData.type,
         categoryId: formData.categoryId,
         visibility: formData.visibility,
@@ -126,6 +127,7 @@ export default function EditRequestScreen({ navigation, route }) {
       haptics.success();
       finishSaving();
     } catch (error) {
+      if (showPostWarning(error, showError, { titleRef, action: 'edit' })) return;
       showError({
         message: error.message || 'Couldn\'t save your changes right now. Please check your connection and try again.',
       });
@@ -206,9 +208,8 @@ export default function EditRequestScreen({ navigation, route }) {
         </View>
       </View>
 
-      <View style={styles.section}>
-        <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
-      </View>
+      <SharingPicker {...audience.pickerProps} disabled={isSubmitting} />
+      <PostingRules />
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
