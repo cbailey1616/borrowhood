@@ -692,7 +692,7 @@ it('shows two Wanted cards, tracks only those two, and opens the full tab with S
   expect(screen.getByText('Wanted nearby')).toBeTruthy();
   const ladderArt = svgDataUri(wantedArtwork('Step ladder'));
   const firstDrawing = () => {
-    const { source } = screen.getByTestId('Feed.wantedDrawing.ask').props;
+    const { source } = screen.getByTestId('Wanted.drawing.ask').props;
     return (Array.isArray(source) ? source[0] : source).uri;
   };
   expect(firstDrawing()).toBe(ladderArt);

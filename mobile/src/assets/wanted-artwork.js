@@ -1,6 +1,7 @@
 import { CATEGORY_ICONS, COLORS } from '../utils/config';
 import { iconSvg } from './borrowhood-icons';
 import { projectItemSvg } from './project-item-scenes';
+import { wantedTrade } from '../utils/wantedTrade';
 
 // Small scenes for everyday help. Only our own artwork goes into the SVG.
 const { ink, sage, honey, clay, mist } = COLORS.illustration;
@@ -61,6 +62,58 @@ register(snow, ['snow removal', 'snow shoveling', 'shoveling', 'snow plowing', '
 // These are visual hints only. They never change a post's category, audience
 // or search results. Prefer the category the author chose to any title hint.
 const illustrated = name => iconSvg(name, { illustrated: true });
+const trades = {
+  plumbing: scene(
+    path('M6 16H27Q39 16 39 27V29H29V26H6Z', mist)
+    + path('M3 13H9V29H3ZM26 26H42V31H26Z', honey)
+    + path('M15 16V11H22V16ZM18 11V7', clay)
+    + path('M10 5Q11 3 14 5L18 6L23 5Q27 4 27 7Q27 10 23 9L18 8L13 9Q9 10 10 5Z', clay)
+    + path('M34 34Q26 43 34 44Q42 43 34 34Z', mist)
+    + path('M13 20H25')
+  ),
+  electrical: scene(
+    path('M18 33Q18 29 14 25C7 18 12 6 24 6S41 18 34 25Q30 29 30 33Z', honey)
+    + path('M18 33H30V39L27 42H21L18 39Z', mist)
+    + path('M19 36H29M20 39H28M4 18H7M41 18H44M7 5L10 8M38 8L41 5M7 31L10 28M38 28L41 31')
+    + path('M25 10L18 21H23L22 29L30 17H25Z', paper)
+  ),
+  painting: scene(
+    path('M9 11H42V20L27 25V31H23V23L39 18V14H9Z', mist)
+    + path('M5 6Q5 4 8 4H34Q37 4 37 7V15Q37 17 34 17H8Q5 17 5 15Z', sage)
+    + path('M5 13H11V21Q13 25 15 21V13H21Q24 18 27 13H37V16Q37 18 34 18H27V14H15V18H8Q5 18 5 16Z', clay)
+    + path('M21 29H29V40Q25 45 21 40Z', honey) + path('M25 38V39')
+  ),
+  carpentry: scene(
+    path('M4 18L31 8L44 15V31L17 42L4 34Z', honey)
+    + path('M4 18L17 26L44 15M17 26V42M22 29L31 25M29 33L40 28M35 24L40 22')
+    + path('M8 7L16 4L39 16L32 19L16 11L16 20L9 23Z', sage)
+    + path('M20 8L18 11M25 11L23 14M30 13L28 16M35 15L33 18')
+    + dot(11, 31, 2.8, clay)
+  ),
+  hvac: scene(
+    path('M4 11Q4 6 9 6H39Q44 6 44 11V24Q44 27 41 27H7Q4 27 4 24Z', paper)
+    + path('M8 27V20H40V27Z', mist)
+    + path('M9 23H39M31 12H34M38 12H39M11 31Q11 37 5 36M19 31Q19 43 11 41M29 31Q29 43 37 41M37 31Q37 37 43 36')
+    + path('M15 10V17M12 12L18 15M12 15L18 12')
+  ),
+  roofing: scene(
+    path('M8 23L24 10L40 23V41H8Z', paper)
+    + path('M32 15V6H38V19Z', honey)
+    + path('M3 22L24 5L45 22L41 27L24 13L7 27Z', clay)
+    + path('M9 18L13 22M16 12L20 16M28 9L24 13M35 14L31 19M41 19L37 24')
+    + path('M19 30H29V41H19Z', sage) + path('M24 30V41M19 35H29')
+  ),
+  repair: scene(
+    path('M6 12L13 5L37 29L30 36Z', honey)
+    + path('M3 7L7 3L15 8L11 13Z', mist)
+    + path('M23 32L32 23L43 34Q47 39 42 43Q38 46 34 43Z', clay)
+    + path('M18 24L25 17Q22 3 36 3L30 10L37 17L44 10Q46 24 31 23L13 41Q8 46 4 41Q1 37 6 34Z', sage)
+    + dot(9, 37, 1.7, paper) + path('M34 34L39 39')
+  ),
+  moving: projectItemSvg('dolly'),
+  auto: illustrated('car'),
+  landscaping: gardening,
+};
 const categoryArt = new Map(Object.entries(CATEGORY_ICONS)
   .filter(([slug]) => slug !== 'other')
   .map(([slug, name]) => [slug, illustrated(name)]));
@@ -92,7 +145,7 @@ export function wantedArtwork(title, categorySlug, requestType) {
     .replace(/^(?:a|an)\s+/, '').replace(/[.!?]+$/, '')
     .replace(/\s+for (?:the weekend|this weekend|today|tomorrow)$/, '')
     .replace(/[-\s]+/g, ' ');
-  const drawing = help.get(label) || projectItemSvg(label) || categoryArt.get(categorySlug);
+  const drawing = help.get(label) || projectItemSvg(label) || trades[wantedTrade(label, requestType)] || categoryArt.get(categorySlug);
   if (drawing) return drawing;
   // A few common phrases span buckets but describe one clear use.
   if (/^(garden|gardening|yard) tools?$/.test(label)) return categoryArt.get('garden-outdoor');

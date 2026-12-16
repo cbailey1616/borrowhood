@@ -7,11 +7,10 @@ import { listingAvailability } from '../utils/listingAvailability';
 import ActionButton from '../components/ActionButton';
 import FeedEmptyState from '../components/FeedEmptyState';
 import { requestPresentation } from '../utils/requestPresentation';
-import { wantedArtwork } from '../assets/wanted-artwork';
-import { svgDataUri } from '../utils/svgSource';
+import WantedDrawing from '../components/WantedDrawing';
 import ListingOffer from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { FeedSeenContext, FeedUpdateContext } from '../hooks/useInboxBadges';
@@ -75,14 +74,6 @@ const FEED = {
 };
 
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
-
-function WantedDrawing({ item, categories, size = 36 }) {
-  const { title, requestType } = item;
-  const category = item.categoryId && categories.find(c => c.id === item.categoryId)?.slug;
-  const source = useMemo(() => ({ uri: svgDataUri(wantedArtwork(title, category, requestType)) }), [title, category, requestType]);
-  return <Image source={source} style={{ width: size, height: size, flexShrink: 0 }}
-    testID={`Feed.wantedDrawing.${item.id}`} contentFit="contain" transition={0} accessible={false} />;
-}
 
 // Only the dedicated Wanted tab includes the member's own open requests.
 // Older servers may omit isOwner or include unavailable posts.

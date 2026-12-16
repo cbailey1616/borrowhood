@@ -1,5 +1,5 @@
 import ContentSafetyActions from '../components/ContentSafetyActions';
-import RequestTypeIcon from '../components/RequestTypeIcon';
+import WantedDrawing from '../components/WantedDrawing';
 import { listingIcon } from '../utils/listingPresentation';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, useWindowDimensions } from 'react-native';
@@ -205,7 +205,7 @@ export default function RequestDetailScreen({ route, navigation }) {
           <View style={styles.summary}>
             <View style={styles.metaRow}>
               <View style={styles.typeLabel}>
-                <RequestTypeIcon type={request.type} size={18} />
+                <WantedDrawing item={request} size={24} />
                 <Text maxFontSizeMultiplier={1.4} style={styles.metaText}>{presentation.label}</Text>
               </View>
               <View style={[styles.statusBadge, acceptingOffers && styles.openBadge]}>

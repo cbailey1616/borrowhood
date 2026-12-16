@@ -54,3 +54,16 @@ it('recognizes pets, home, automotive, school and music as additional visual gro
   const groups = ['Cat food', 'Moving help', 'Car jack', 'School supplies', 'Guitar lessons', 'Mystery'];
   expect(new Set(groups.map(title => wantedArtwork(title))).size).toBe(groups.length);
 });
+
+it('shows distinct trade illustrations and keeps supplies separate from service requests', () => {
+  const titles = ['Plumber', 'Electrician', 'Carpenter', 'HVAC tech', 'Painter', 'Roofer', 'Handyman',
+    'Movers', 'Mechanic', 'Landscaper', 'Other'];
+  const pictures = titles.map(title => wantedArtwork(title, null, 'service'));
+  expect(new Set(pictures).size).toBe(titles.length);
+  expect(wantedArtwork('Need someone to fix a leaky faucet')).toBe(pictures[0]);
+  expect(wantedArtwork('Anyone know a good electrician?', 'tools-hardware')).toBe(pictures[1]);
+  expect(wantedArtwork('Ceiling fan', null, 'service')).toBe(pictures[1]);
+  expect(wantedArtwork('Ceiling fan', null, 'item')).not.toBe(pictures[1]);
+  expect(wantedArtwork('Plumber’s tape', 'tools-hardware')).toBe(wantedArtwork('Tile cutter'));
+  expect(wantedArtwork('Paint rollers')).toBe(projectItemSvg('paint rollers'));
+});
