@@ -1,4 +1,5 @@
 import React from 'react';
+import { Image } from 'react-native';
 import * as Contacts from 'expo-contacts';
 import * as SMS from 'expo-sms';
 import { createProfileLink } from '../../src/utils/profileLinks';
@@ -46,6 +47,19 @@ describe('FriendsScreen', () => {
     const Screen = require('../../src/screens/FriendsScreen').default;
     const { findByText } = render(<Screen navigation={mockNavigation} route={route} />);
     await findByText(/Alice/);
+  });
+  it('opens Friends with a profile photo and keeps the row usable if the photo fails', async () => {
+    const uri = 'https://example.com/alice.jpg';
+    api.getFriends.mockResolvedValue([{ id: 'user-2', firstName: 'Alice', lastName: 'Jones', profilePhotoUrl: uri }]);
+    const Screen = require('../../src/screens/FriendsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByText('Alice Jones');
+    const photo = () => screen.UNSAFE_queryAllByType(Image).find(image => image.props.source?.uri === uri);
+    expect(photo()).toBeTruthy();
+    fireEvent(photo(), 'error');
+    expect(photo()).toBeUndefined();
+    fireEvent.press(screen.getByText('Alice Jones'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('UserProfile', { id: 'user-2' });
   });
   it('opens search from Add friends and returns without keeping the search filter', async () => {
     const Screen = require('../../src/screens/FriendsScreen').default;

@@ -7,6 +7,7 @@ import {
   Text,
   StyleSheet,
   FlatList,
+  Image,
   useWindowDimensions,
   ActivityIndicator,
   Linking,
