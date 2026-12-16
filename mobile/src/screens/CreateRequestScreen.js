@@ -346,6 +346,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       <HapticPressable scaleDown={0.97}
         testID="CreateRequest.button.submit"
         accessibilityLabel={audience.label}
+        accessibilityHint={audience.submitHint}
         style={[styles.submitButton, disabled && styles.submitButtonDisabled]}
         onPress={handleSubmit}
         disabled={disabled}

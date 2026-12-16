@@ -49,7 +49,7 @@ describe('EditListingScreen', () => {
   it('save calls api.updateListing', async () => {
     const EditListingScreen = require('../../src/screens/EditListingScreen').default;
     const { getByText } = render(<EditListingScreen navigation={mockNavigation} route={route} />);
-    await act(async () => { fireEvent.press(getByText(/^Save changes/)); });
+    await act(async () => { fireEvent.press(getByText('Save changes')); });
     expect(api.updateListing).toHaveBeenCalled();
   });
 
@@ -60,7 +60,9 @@ describe('EditListingScreen', () => {
     const Screen = require('../../src/screens/EditListingScreen').default;
     const item = { ...listing, visibility: 'neighborhood', communityIds: ['maple', 'brook'] };
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: item } }} />);
-    const save = await screen.findByLabelText('Save changes · Maplewood and Brookside');
+    const save = await screen.findByHintText('Visible to Maplewood and Brookside.');
+    expect(save).toHaveProp('accessibilityLabel', 'Save changes');
+    expect(save).toHaveTextContent(/^Save changes$/);
     expect(usePreventRemove).toHaveBeenLastCalledWith(false, expect.any(Function));
     fireEvent.changeText(screen.getByDisplayValue('My Drill'), 'Updated drill');
     await act(async () => fireEvent.press(save));
@@ -75,7 +77,7 @@ describe('EditListingScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: { ...listing, visibility: 'town' } } }} />);
     await act(async () => {});
     fireEvent.changeText(screen.getByDisplayValue('My Drill'), 'Updated drill');
-    await act(async () => fireEvent.press(screen.getByText(/^Save changes/)));
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
     expect(api.updateListing).toHaveBeenCalledWith(listing.id, expect.objectContaining({ visibility: ['town'] }));
   });
 
@@ -112,7 +114,7 @@ describe('EditListingScreen', () => {
     const saleRoute = { params: { listing: { ...listing, listingType: 'giveaway', directFee: { amount: 25, unit: 'flat', currency: 'USD' } } } };
     const screen = render(<Screen navigation={mockNavigation} route={saleRoute} />);
     expect(screen.queryByLabelText('Sale price')).toBeNull();
-    await act(async () => fireEvent.press(screen.getByText(/^Save changes/)));
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
     expect(api.updateListing).toHaveBeenCalledWith('l-1', expect.objectContaining({ directFee: null, giveawayMode: 'free' }));
   });
   it('edits the price of a distinct sale', async () => {
@@ -120,7 +122,7 @@ describe('EditListingScreen', () => {
     const saleRoute = { params: { listing: { ...listing, listingType: 'sell', directFee: { amount: 25, unit: 'flat', currency: 'USD' } } } };
     const screen = render(<Screen navigation={mockNavigation} route={saleRoute} />);
     fireEvent.changeText(screen.getByLabelText('Sale price'), '30');
-    await act(async () => fireEvent.press(screen.getByText(/^Save changes/)));
+    await act(async () => fireEvent.press(screen.getByText('Save changes')));
     expect(api.updateListing).toHaveBeenCalledWith('l-1', expect.objectContaining({ directFee: { amount: 30, unit: 'flat', currency: 'USD' } }));
   });
 
@@ -128,7 +130,7 @@ describe('EditListingScreen', () => {
     const route2 = { params: { listing: { ...listing, title: '' } } };
     const EditListingScreen = require('../../src/screens/EditListingScreen').default;
     const { getByText, getByDisplayValue } = render(<EditListingScreen navigation={mockNavigation} route={route2} />);
-    await act(async () => { fireEvent.press(getByText(/^Save changes/)); });
+    await act(async () => { fireEvent.press(getByText('Save changes')); });
     expect(getByText('Give this item a title.')).toBeTruthy();
     expect(mockShowError).not.toHaveBeenCalled();
   });

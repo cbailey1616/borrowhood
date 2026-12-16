@@ -216,6 +216,7 @@ export default function EditRequestScreen({ navigation, route }) {
         onPress={handleSubmit}
         disabled={isSubmitting || Boolean(audience.problem)}
         accessibilityLabel={audience.label}
+        accessibilityHint={audience.submitHint}
         haptic="light"
       >
         {isSubmitting ? (

@@ -340,7 +340,7 @@ describe('CreateRequest', () => {
   it('should show validation on submit without a title', async () => {
     const CreateRequestScreen = require('../src/screens/CreateRequestScreen').default;
 
-    const { getByPlaceholderText, getByText } = render(
+    const { getByPlaceholderText, getByText, findByHintText } = render(
       <CreateRequestScreen navigation={mockNavigation} />
     );
 
@@ -348,9 +348,9 @@ describe('CreateRequest', () => {
       expect(getByPlaceholderText(/Power drill/)).toBeTruthy();
     });
 
-    await waitFor(() => expect(getByText('Post to Test Hood')).toBeTruthy());
+    const submit = await findByHintText('Visible to Test Hood.');
     await act(async () => {
-      fireEvent.press(getByText('Post to Test Hood'));
+      fireEvent.press(submit);
     });
 
     expect(getByText('What do you need to borrow?')).toBeTruthy();

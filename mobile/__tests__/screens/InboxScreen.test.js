@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
+import { COLORS } from '../../src/utils/config';
 import * as Notifications from 'expo-notifications';
 import { AppState, FlatList, Linking, RefreshControl, StyleSheet } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -222,10 +223,16 @@ describe('InboxScreen', () => {
     expect(screen.getByText('No unread activity')).toBeTruthy();
   });
 
-  it('opens the full exchange tracker from activity without changing message navigation', async () => {
+  it.each([
+    ['0 active', [], 'transparent'],
+    ['1 active', [{ id: 'outgoing', status: 'pending', isBorrower: true }], 'transparent'],
+    ['1 needs you', [{ id: 'incoming', status: 'pending', isBorrower: false }], COLORS.primaryMuted],
+  ])('opens the tracker from Activity and highlights only exchanges needing attention (%s)', async (summary, rows, backgroundColor) => {
+    api.getTransactions.mockResolvedValue(rows);
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'activity' } }} />);
-    const overview = await screen.findByRole('button', { name: 'Your exchanges. 0 active' });
+    const overview = await screen.findByRole('button', { name: `Your exchanges. ${summary}` });
+    expect(overview).toHaveStyle({ backgroundColor });
     fireEvent.press(overview);
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Exchanges');
   });
@@ -383,6 +390,7 @@ describe('InboxScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Alex accepted');
     await screen.findByText('Couldn’t refresh exchanges.');
+    expect(screen.getByRole('button', { name: 'Your exchanges' })).toHaveStyle({ backgroundColor: 'transparent' });
     await act(async () => fireEvent.press(screen.getByText('Retry')));
     expect(api.getTransactions).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.queryByText('Couldn’t refresh exchanges.')).toBeNull());

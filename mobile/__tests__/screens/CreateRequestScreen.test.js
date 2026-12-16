@@ -25,14 +25,14 @@ describe('CreateRequestScreen', () => {
     const Screen = require('../../src/screens/CreateRequestScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
 
-    await screen.findByText('Post to Maplewood Estates');
+    await screen.findByHintText('Visible to Maplewood Estates.');
     expect(screen.getByLabelText('Maplewood Estates').props.accessibilityState.checked).toBe(true);
     expect(screen.getByText('Only members of Maplewood Estates can see this request.')).toBeTruthy();
     expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
     expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
     if (optIn) fireEvent.press(screen.getByLabelText('Town'));
     await act(async () => { useFocusEffect.mock.calls[0][0](); });
-    expect(screen.getByLabelText(optIn ? 'Post to Maplewood Estates and Town (Upton)' : 'Post to Maplewood Estates')).toBeEnabled();
+    expect(screen.getByHintText(optIn ? 'Visible to Maplewood Estates and Town (Upton).' : 'Visible to Maplewood Estates.')).toBeEnabled();
     fireEvent.changeText(screen.getByPlaceholderText(/Power drill/), 'Weekend ladder');
     await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
     expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
@@ -75,7 +75,7 @@ describe('CreateRequestScreen', () => {
     expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
     expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
     fireEvent.press(screen.getByLabelText('Town'));
-    expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
+    expect(screen.getByHintText('Visible to Town (Upton).')).toBeEnabled();
     fireEvent.changeText(screen.getByPlaceholderText(/Power drill/), 'A ladder for the weekend');
     await waitFor(() => expect(screen.getByTestId('CreateRequest.button.submit')).not.toBeDisabled());
     fireEvent.press(screen.getByTestId('CreateRequest.button.submit'));
@@ -100,20 +100,23 @@ describe('CreateRequestScreen', () => {
 
   it('post request validates required fields', async () => {
     const CreateRequestScreen = require('../../src/screens/CreateRequestScreen').default;
-    const { getByPlaceholderText, getByText, getByTestId } = render(<CreateRequestScreen navigation={mockNavigation} />);
+    const { getByPlaceholderText, getByText, findByHintText } = render(<CreateRequestScreen navigation={mockNavigation} />);
     await waitFor(() => { expect(getByPlaceholderText(/Power drill/)).toBeTruthy(); });
     // Title is the required field (Category is optional). Submit with an empty
     // title and validation should fire.
-    await waitFor(() => expect(getByTestId('CreateRequest.button.submit')).not.toBeDisabled());
-    await act(async () => { fireEvent.press(getByText('Post to Friends')); });
+    const submit = await findByHintText('Visible to Friends.');
+    expect(submit).toBeEnabled();
+    await act(async () => { fireEvent.press(submit); });
     expect(mockShowError).not.toHaveBeenCalled();
     expect(getByText('What do you need to borrow?')).toBeTruthy();
   });
 
-  it('renders Post to Friends button', async () => {
+  it('shows Post request with the selected audience in its accessibility hint', async () => {
     const CreateRequestScreen = require('../../src/screens/CreateRequestScreen').default;
-    const { findByText } = render(<CreateRequestScreen navigation={mockNavigation} />);
-    await findByText('Post to Friends');
+    const { findByHintText } = render(<CreateRequestScreen navigation={mockNavigation} />);
+    const submit = await findByHintText('Visible to Friends.');
+    expect(submit).toHaveProp('accessibilityLabel', 'Post request');
+    expect(submit).toHaveTextContent(/^Post request$/);
   });
 
   it('blocks a request nobody can see and offers an explicit next step', async () => {
@@ -123,7 +126,9 @@ describe('CreateRequestScreen', () => {
     const { findByText, getByTestId, getByPlaceholderText } = render(<Screen navigation={mockNavigation} />);
     await findByText('Choose who can see your post.');
     fireEvent.changeText(getByPlaceholderText(/Power drill/), 'A drill');
-    expect(getByTestId('CreateRequest.button.submit')).toBeDisabled();
+    const submit = getByTestId('CreateRequest.button.submit');
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveTextContent(/^Choose an audience$/);
     expect(api.createRequest).not.toHaveBeenCalled();
     expect(await findByText('Choose who can see your post.')).toBeTruthy();
   });
@@ -203,7 +208,7 @@ it('holds a draft with a changed neighborhood until the old choice is cleared', 
   fireEvent.press(screen.getByLabelText('Friends'));
   expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
   fireEvent.press(screen.getByLabelText('Neighborhood'));
-  expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Friends.')).toBeEnabled();
   fireEvent.press(screen.getByLabelText('Laurel Hill'));
   await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
   expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
@@ -214,7 +219,7 @@ it('holds a draft with a changed neighborhood until the old choice is cleared', 
 it('shows service-specific inline validation and allows fixing it in place', async () => {
   const Screen = require('../../src/screens/CreateRequestScreen').default;
   const screen = render(<Screen navigation={mockNavigation} />);
-  await screen.findByText('Post to Friends');
+  await screen.findByHintText('Visible to Friends.');
   fireEvent.press(screen.getByText('Help'));
   expect(screen.queryByLabelText('Add request photo')).toBeNull();
   fireEvent.press(screen.getByTestId('CreateRequest.button.submit'));
@@ -232,7 +237,7 @@ it('blocks even a legacy private draft until an audience is chosen', async () =>
   expect(screen.queryByLabelText('Only me')).toBeNull();
   expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
   fireEvent.press(screen.getByLabelText('Friends'));
-  expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Friends.')).toBeEnabled();
 });
 
 
@@ -245,14 +250,14 @@ it('requires a new Town choice after a move without losing draft text', async ()
   expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
   fireEvent.press(screen.getByLabelText('Town'));
   fireEvent.press(screen.getByLabelText('Town'));
-  expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Town (Upton).')).toBeEnabled();
   expect(screen.getByDisplayValue('Power saw')).toBeTruthy();
 });
 
 it('highlights the chosen date and gives the actual offer cutoff', async () => {
   const Screen = require('../../src/screens/CreateRequestScreen').default;
   const screen = render(<Screen navigation={mockNavigation} />);
-  await screen.findByText('Post to Friends');
+  await screen.findByHintText('Visible to Friends.');
   fireEvent.press(screen.getByText('Today'));
   expect(screen.getByRole('button', { name: 'Today', selected: true })).toBeTruthy();
   expect(screen.getByText('Accepting offers through today.')).toBeTruthy();
@@ -269,13 +274,13 @@ it('uses the group from Home, lets people change it, and links the receipt to th
   const Screen = require('../../src/screens/CreateRequestScreen').default;
   api.getCommunities.mockResolvedValue(groups);
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
-  await screen.findByText('Post to Maplewood');
+  await screen.findByHintText('Visible to Maplewood.');
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
   fireEvent.press(screen.getByRole('checkbox', { name: 'Maplewood' }));
   fireEvent.press(screen.getByText('Brookside'));
   fireEvent.press(screen.getByText('Done'));
   fireEvent.changeText(screen.getByLabelText('Item'), 'Party tent');
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Brookside')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Brookside.')));
   expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
     visibility: ['neighborhood'], communityId: 'brook', communityIds: ['brook'], townPreviewEnabled: false,
   }));
@@ -290,8 +295,8 @@ it('resumes the original group when browsing a different one', async () => {
   api.getCommunities.mockResolvedValue(groups);
   readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityId: 'maple' });
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'brook' } }} />);
-  await screen.findByText('Post to Maplewood');
-  expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
+  await screen.findByHintText('Visible to Maplewood.');
+  expect(screen.getByHintText('Visible to Maplewood.')).toBeEnabled();
 });
 
 it.each([undefined, 'missing'])('does not guess when the starting group is %s', async initialCommunityId => {
@@ -303,14 +308,14 @@ it.each([undefined, 'missing'])('does not guess when the starting group is %s', 
   fireEvent.press(screen.getByLabelText('Neighborhood'));
   fireEvent.press(screen.getByText('Maplewood'));
   fireEvent.press(screen.getByText('Done'));
-  expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Maplewood.')).toBeEnabled();
 });
 
 it.each(['d8e8f301-a1c4-44e4-8c64-aad66f50e365', 'local-template:42'])(
   'only links a saved plan item to Wanted (%s)', async projectItemId => {
     const Screen = require('../../src/screens/CreateRequestScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTitle: 'Tent', projectItemId } }} />);
-    await screen.findByText('Post to Friends');
+    await screen.findByHintText('Visible to Friends.');
     await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
     expect(api.createRequest.mock.calls[0][0].projectItemId).toBe(projectItemId.startsWith('local') ? undefined : projectItemId);
   });
@@ -328,14 +333,14 @@ it('keeps a Wanted post in the selected neighborhoods on refocus and retry', asy
   fireEvent.changeText(screen.getByLabelText('Item'), 'Picnic blanket');
   api.getCommunities.mockResolvedValue([{ id: 'pine', name: 'Pine Hill' }, ...groups]);
   await act(async () => { useFocusEffect.mock.calls[0][0](); });
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Maplewood and Brookside.')));
   const attempt = api.createRequest.mock.calls[0][0];
   expect(attempt).toMatchObject({ visibility: ['neighborhood'], communityIds: ['maple', 'brook'], townPreviewEnabled: false });
   expect(attempt.communityId).toBeUndefined();
   expect(saveDraft).toHaveBeenCalledWith('user-1.request.new', expect.objectContaining({
     audienceCommunityIds: ['maple', 'brook'],
   }));
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Maplewood and Brookside.')));
   expect(api.createRequest.mock.calls[1][0]).toEqual(attempt);
 });
 
@@ -356,7 +361,7 @@ it('summarizes larger selections by count without losing their IDs', async () =>
   readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'pine', 'brook'] });
   const screen = render(<Screen navigation={mockNavigation} />);
   await screen.findByText('Maplewood, Pine Hill and 1 more');
-  fireEvent.press(screen.getByLabelText('Post to 3 neighborhoods'));
+  fireEvent.press(screen.getByHintText('Visible to 3 neighborhoods.'));
   await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
     visibility: ['neighborhood'], communityIds: ['maple', 'pine', 'brook'], communityId: undefined,
   })));
@@ -368,14 +373,14 @@ it('rebuilds a failed request if one of two neighborhoods is replaced', async ()
   api.createRequest.mockRejectedValueOnce(new Error('Connection lost'));
   readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
   const screen = render(<Screen navigation={mockNavigation} />);
-  const submit = await screen.findByLabelText('Post to Maplewood and Brookside');
+  const submit = await screen.findByHintText('Visible to Maplewood and Brookside.');
   await act(async () => fireEvent.press(submit));
   expect(api.createRequest.mock.calls[0][0].communityIds).toEqual(['maple', 'brook']);
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
   fireEvent.press(screen.getByText('Brookside'));
   fireEvent.press(screen.getByText('Pine Hill'));
   fireEvent.press(screen.getByText('Done'));
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Pine Hill')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Maplewood and Pine Hill.')));
   expect(api.createRequest.mock.calls[1][0].communityIds).toEqual(['maple', 'pine']);
 });
 
@@ -385,12 +390,12 @@ it('clears every saved neighborhood when switching to Friends and Town', async (
   api.getCommunities.mockResolvedValue(groups);
   readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
   const screen = render(<Screen navigation={mockNavigation} />);
-  await screen.findByLabelText('Post to Maplewood and Brookside');
+  await screen.findByHintText('Visible to Maplewood and Brookside.');
   fireEvent.press(screen.getByLabelText('Friends'));
   fireEvent.press(screen.getByLabelText('Town'));
-  expect(screen.getByLabelText('Post to Maplewood, Brookside, Friends and Town (Upton)')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Maplewood, Brookside, Friends and Town (Upton).')).toBeEnabled();
   fireEvent.press(screen.getByLabelText('Maplewood and Brookside'));
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Friends and Town (Upton)')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Friends and Town (Upton).')));
   const payload = api.createRequest.mock.calls[0][0];
   expect(payload.visibility).toEqual(['close_friends', 'town']);
   expect(payload.communityIds).toBeUndefined();

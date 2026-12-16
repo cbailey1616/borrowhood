@@ -4,6 +4,7 @@ import { FlatList, RefreshControl } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Image } from 'expo-image';
 import api from '../../src/services/api';
+import { COLORS } from '../../src/utils/config';
 
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   const React = require('react');
@@ -76,10 +77,24 @@ describe('MyItemsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     for (const tab of [0, 1, 2]) {
       await act(async () => fireEvent.press(screen.getByTestId(`MyItems.segment.${tab}`)));
-      fireEvent.press(await screen.findByRole('button', { name: 'Your exchanges. 2 active' }));
+      const overview = await screen.findByRole('button', { name: 'Your exchanges. 2 active' });
+      expect(overview).toHaveStyle({ backgroundColor: 'transparent' });
+      fireEvent.press(overview);
       expect(mockNavigation.navigate).toHaveBeenLastCalledWith('Exchanges');
     }
   });
+
+  it('highlights a request awaiting review and clears the highlight when no exchanges remain', async () => {
+    api.getTransactions.mockResolvedValueOnce([{ id: 'incoming', status: 'pending', isBorrower: false }]);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const pending = await screen.findByRole('button', { name: 'Your exchanges. 1 needs you' });
+    expect(pending).toHaveStyle({ backgroundColor: COLORS.primaryMuted });
+    await act(async () => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    const empty = await screen.findByRole('button', { name: 'Your exchanges. 0 active' });
+    expect(empty).toHaveStyle({ backgroundColor: 'transparent' });
+  });
+
   it.each(['listing', 'request'])('requires confirmation to delete a %s and lets the owner keep it', async type => {
     const post = { id:'post-1',title:'My ladder',status:type === 'listing' ? 'active' : 'open',isAvailable:true };
     (type === 'listing' ? api.getMyListings : api.getMyRequests).mockResolvedValue([post]);
@@ -144,7 +159,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Extension ladder');
-    expect(screen.getByRole('button', { name: 'Your exchanges' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Your exchanges' })).toHaveStyle({ backgroundColor: 'transparent' });
     expect(screen.getByText('Borrowed')).toBeTruthy();
     expect(screen.getByText('Exchange details couldn’t load. Pull to refresh.')).toBeTruthy();
     expect(screen.queryByText('Your listings start here')).toBeNull();

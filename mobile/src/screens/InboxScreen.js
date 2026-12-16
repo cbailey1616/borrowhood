@@ -535,7 +535,6 @@ export default function InboxScreen({ navigation, route, onRead }) {
           ]}
           selectedIndex={activeTab === 1 ? 0 : 1}
           onIndexChange={index => { tabChosen.current = true; setActiveTab(index === 0 ? 1 : 0); }}
-          style={styles.segmented}
         />
       </WoodlandHeader>
 
@@ -661,9 +660,6 @@ const styles = StyleSheet.create({
   titleRow: { marginBottom: SPACING.xs },
   skeletonContainer: {
     padding: SPACING.lg,
-  },
-  segmented: {
-    marginTop: SPACING.sm,
   },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   optionsButton: {

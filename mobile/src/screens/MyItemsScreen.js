@@ -569,7 +569,7 @@ function Inventory({ navigation, user, openSaved }) {
         refreshing={isRefreshing}
         onRefresh={onRefresh}
         ListEmptyComponent={emptyContent}
-        ListHeaderComponent={<ExchangeOverviewLink flat testID="MyItems.exchanges"
+        ListHeaderComponent={<ExchangeOverviewLink testID="MyItems.exchanges"
           needsYou={exchangeSummary?.userId === user?.id ? exchangeSummary?.needsYou : undefined}
           count={exchangeSummary?.userId === user?.id ? exchangeSummary?.count : undefined} onPress={() => navigation.navigate('Exchanges')} />}
       />

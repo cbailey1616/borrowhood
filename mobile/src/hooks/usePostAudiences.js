@@ -98,15 +98,15 @@ export default function usePostAudiences({ user, navigation, formData, setFormDa
     problem = 'Choose who can see your post.';
   } else if (!editing || chosen.current) problem = requestAudienceProblem(visibility, friends);
 
-  const label = existingPrivate ? 'Save changes'
-    : !names ? 'Choose an audience'
-    : editing ? `Save changes · ${names}`
-    : `Post to ${names}`;
+  const label = !existingPrivate && !names ? 'Choose an audience'
+    : editing ? 'Save changes'
+    : request ? 'Post request' : 'Post item';
+  const submitHint = names && !existingPrivate ? `Visible to ${names}.` : undefined;
 
   return {
     communityId: selectedIds.length === 1 ? selectedIds[0] : null,
     communityIds: selectedIds.length ? selectedIds : undefined,
-    problem, label, names,
+    problem, label, names, submitHint,
     pickerProps: {
       request, value: existingPrivate ? visibility : selected, onChange, circleId: formData.circleId,
       communityName, communities, selectedCommunityIds: selectedIds,
