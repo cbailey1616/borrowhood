@@ -89,7 +89,12 @@ const api = {
   updateNotificationPreferences: async patch => { preferences = { ...preferences, ...patch }; return preferences; },
   getFeed: async () => {
     if (captureScreen === 'home') {
-      const items = listings.map(item => ({ ...item, commentCount: item.id === 'demo-drill' ? comments.length : 0 }));
+      const items = listings.map(item => {
+        // Fill the tablet's second row without changing the viewer's My Items.
+        const owner = item.id === 'demo-tent' ? listings[1].owner : item.owner;
+        return { ...item, owner, ownerId: owner.id, user: owner,
+          commentCount: item.id === 'demo-drill' ? comments.length : 0 };
+      });
       return { items, requests: homeRequests, hasMore: false };
     }
     if (captureScreen === 'feed-end') return { items: [], requests: [plainRequest], hasMore: false };

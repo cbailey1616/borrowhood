@@ -98,6 +98,15 @@ function openCapture() {
     'owner-active-item': { name: 'ListingDetail', params: { id: 'demo-tent' } },
   }[requested];
   navigation.resetRoot({ index: detail ? 1 : 0, routes: detail ? [main, detail] : [main] });
+  if (requested === 'home') {
+    // iOS can keep the first listing anchored as the illustrated header is
+    // measured. Use the same browse action as My Items after the first layout.
+    setTimeout(() => {
+      if (navigation.getCurrentRoute()?.name === 'Feed') {
+        navigation.navigate('Main', { screen: 'Feed', params: { browseItems: 'store-home' } });
+      }
+    }, 4000);
+  }
 }
 
 export default function CaptureApp() {
