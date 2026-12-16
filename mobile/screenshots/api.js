@@ -1,5 +1,5 @@
 import { seasonalProjects, matchesProjectItem } from '../src/preview/projectIdeas';
-import { friends, comments, user, listings, requests, conversation, messages, threadReplies, reviewExchanges, neighborhood, neighborhoodChatSummary, neighborhoodMembers } from './fixtures';
+import { friends, comments, user, listings, requests, homeRequests, conversation, messages, threadReplies, reviewExchanges, neighborhood, neighborhoodChatSummary, neighborhoodMembers } from './fixtures';
 import { Settings } from 'react-native';
 const noop = async () => ({});
 let feedback = { canRate: true };
@@ -87,9 +87,15 @@ const api = {
   } : { id: 'demo-exchange', endorsement: feedback }),
   getNotificationPreferences: async () => preferences,
   updateNotificationPreferences: async patch => { preferences = { ...preferences, ...patch }; return preferences; },
-  getFeed: async () => captureScreen === 'feed-end' ? { items: [], requests: [plainRequest], hasMore: false } : captureScreen?.startsWith('requests-')
-    ? { items: listings, requests: carouselRequests, hasMore: false }
-    : { items: [listings[0], requests[0], ...listings.slice(1)], hasMore: false },
+  getFeed: async () => {
+    if (captureScreen === 'home') {
+      const items = listings.map(item => ({ ...item, commentCount: item.id === 'demo-drill' ? comments.length : 0 }));
+      return { items, requests: homeRequests, hasMore: false };
+    }
+    if (captureScreen === 'feed-end') return { items: [], requests: [plainRequest], hasMore: false };
+    if (captureScreen?.startsWith('requests-')) return { items: listings, requests: carouselRequests, hasMore: false };
+    return { items: [listings[0], requests[0], ...listings.slice(1)], hasMore: false };
+  },
   recordFeedEvents: noop,
   getCategories: async () => [{ id: 'tools', name: 'Tools' }, { id: 'outdoors', name: 'Outdoors' }, { id: 'garden', name: 'Garden' }, { id: 'other', name: 'Other' }],
   getCommunities: async () => [neighborhood],
@@ -111,7 +117,7 @@ const api = {
     requests: captureScreen === 'home-exchanges' ? waiting.slice(0, 1) : waiting,
     activeTransactionId: captureScreen === 'reserved-queue' ? 'demo-active' : null },
   getDisputes: async () => [],
-  getSavedListings: async () => [listings[0], listings[3], listings[1], listings[2]],
+  getSavedListings: async () => captureScreen === 'home' ? [listings[0]] : [listings[0], listings[3], listings[1], listings[2]],
   checkSaved: async id => ({ saved: ['demo-drill', 'demo-tent', 'demo-books', 'demo-bike'].includes(id) }),
   getListing: async id => {
     const listing = listings.find(item => item.id === id);

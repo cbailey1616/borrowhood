@@ -10,7 +10,7 @@ output.mkdir(parents=True, exist_ok=True)
 mobile = Path(__file__).resolve().parents[1]
 fonts = mobile / 'node_modules/@expo-google-fonts/dm-sans'
 slides = [
- ('01-nearby','More nearby.\nLess to buy.','Borrow, find giveaways, or buy from neighbors.',['01-home']),
+ ('01-nearby','Find it nearby.\nOr ask a neighbor.','Borrow, discover giveaways, and find what you need close to home.',['01-home']),
  ('02-ideas','Make a little\nhappen.','Friendly ideas for projects, outings, and everyday life.',['02-ideas']),
  ('03-plans','Your idea.\nYour checklist.','Create a plan, add what you need, and find it nearby.',['03-plan']),
  ('04-exchanges','Know what\nhappens next.','Track requests, pickups, and returns in one place.',['04-exchange','06-inbox']),

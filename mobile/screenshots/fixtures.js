@@ -26,6 +26,19 @@ export const listings = [
   { id: 'demo-plants', title: 'Garden trowel & shears', description: 'A spare trowel and pruning shears. Free to a neighbor with a green thumb.', categoryId: 'garden', owner: user, photoUrl: photos.plants, listingType: 'giveaway' },
 ].map((item, index) => ({ type: 'listing', status: 'active', listingType: 'lend', isFree: true, isAvailable: true, isBorrowed: false, condition: 'good', visibility: 'neighborhood', pricePerDay: 0, timesBorrowed: !item.listingType || item.listingType === 'lend' ? 3 + index : 0, pendingRequests: 0, maxBorrowDays: 14, minBorrowDays: 1, createdAt: new Date(Date.now() - (index + 1) * 3600000).toISOString(), ...item, user: item.owner, ownerId: item.owner.id, photos: [item.photoUrl] }));
 export const requests = [{ id: 'demo-request', type: 'request', title: 'Does anyone have a ladder?', description: 'Just need one for a little gardening this weekend. Happy to pick it up!', status: 'open', visibility: 'neighborhood', user: sam, userId: sam.id, createdAt: new Date(Date.now() - 2 * 3600000).toISOString(), responseCount: 2 }];
+// Keep the next illustrated card peeking in on both phone and tablet.
+export const homeRequests = [
+  ['Ladder', sam, 'item'],
+  ['Dog walker', taylor, 'service'],
+  ['Tent', jamie, 'item'],
+  ['Bike pump', taylor, 'item'],
+  ['Cooler', sam, 'item'],
+  ['Plumber', jamie, 'service'],
+].map(([title, author, requestType], index) => ({
+  id: `demo-home-request-${index}`, type: 'request', status: 'open', visibility: 'neighborhood',
+  title, requestType, user: author, userId: author.id,
+  createdAt: new Date(Date.now() - (index + 1) * 3600000).toISOString(),
+}));
 export const conversation = { id: 'demo-chat', otherUser: jamie, listing: listings[0], listingId: listings[0].id, lastMessage: 'Are your garden chairs still available?', lastMessageAt: new Date().toISOString(), unreadCount: 0 };
 const dayFromToday = offset => {
   const date = new Date();
