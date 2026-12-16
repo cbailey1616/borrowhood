@@ -632,7 +632,7 @@ describe('FeedScreen', () => {
     expect(createBtns.length).toBeGreaterThan(0);
   });
 
-  it('tap listing navigates to ListingDetail', async () => {
+  it('fits the full listing photo in the Home card and opens ListingDetail on tap', async () => {
     api.getFeed.mockResolvedValue({
       items: [{
         id: 'listing-1', type: 'listing', title: 'Camera', isFree: true, pricePerDay: 0,
@@ -643,8 +643,10 @@ describe('FeedScreen', () => {
       hasMore: false,
     });
     const FeedScreen = require('../../src/screens/FeedScreen').default;
-    const { findByText } = render(<FeedScreen navigation={mockNavigation} />);
-    const listing = await findByText('Camera');
+    const screen = render(<FeedScreen navigation={mockNavigation} />);
+    const listing = await screen.findByText('Camera');
+    const photo = within(screen.getByTestId('Feed.photo.listing-1')).UNSAFE_getByType(ShimmerImage);
+    expect(photo.props.contentFit).toBe('contain');
     fireEvent.press(listing);
     expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDetail', expect.objectContaining({ id: 'listing-1' }));
   });
@@ -762,6 +764,7 @@ it('aligns ribbon cards with photos and long text with cards that have neither',
  const screen=render(<Screen navigation={mockNavigation}/>);
  const photo=await screen.findByTestId('Feed.ribbon.card.photo');
  const plain=screen.getByTestId('Feed.ribbon.card.plain');
+ expect(within(photo).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
  const {StyleSheet}=require('react-native');
  expect(StyleSheet.flatten(photo.props.style).height).toBe(StyleSheet.flatten(plain.props.style).height);
  fireEvent.press(screen.getByTestId('Feed.request.photo'));

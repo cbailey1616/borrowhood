@@ -580,7 +580,9 @@ export default function FeedScreen({ navigation, route }) {
     <View style={styles.listingTile}>
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
         <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
-          <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null} placeholderIcon={listingIcon(item)} style={styles.tileThumbImage} sharedTransitionTag={`listing-photo-${item.id}`} />
+          <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null}
+            placeholderIcon={listingIcon(item)} contentFit="contain" style={styles.tileThumbImage}
+            sharedTransitionTag={`listing-photo-${item.id}`} />
           {!isPreview(item) && !item.isOwner && (
             <HapticPressable
               testID={`Feed.save.${item.id}`}
@@ -666,7 +668,7 @@ export default function FeedScreen({ navigation, route }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.ribbonTitle} numberOfLines={2}>{item.title}</Text>
           </View>
           {!!item.photoUrl && <ShimmerImage category={item.category} title={item.title} source={{ uri: item.photoUrl }} accessibilityLabel="Wanted item photo"
-            contentFit="cover" style={styles.ribbonPhoto} />}
+            contentFit="contain" style={styles.ribbonPhoto} />}
         </HapticPressable>
         <View style={styles.ribbonFooter}>
           <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={1}
@@ -1106,7 +1108,7 @@ const styles = StyleSheet.create({
   ribbonLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 24 },
   ribbonLabelText: { ...TYPOGRAPHY.footnote, color: COLORS.primary, flex: 1, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
   ribbonTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  ribbonPhoto: { width: 64, height: 64, borderRadius: RADIUS.sm },
+  ribbonPhoto: { width: 64, height: 64, borderRadius: RADIUS.sm, backgroundColor: COLORS.surfaceElevated },
   ribbonFooter: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 48, marginHorizontal: SPACING.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
   ribbonAuthor: { flex: 1, minWidth: 0, marginTop: 0 },
   ribbonAuthorButton: { flex: 1, minWidth: 0, minHeight: 48, justifyContent: 'center' },
@@ -1332,7 +1334,6 @@ const styles = StyleSheet.create({
     width: '100%', aspectRatio: 1.45, alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
   },
   tileThumbImage: {
-    ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
   },
