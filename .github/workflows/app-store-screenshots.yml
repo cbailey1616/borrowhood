@@ -121,3 +121,49 @@ jobs:
             ${{ runner.temp }}/ui-review
             ${{ runner.temp }}/borrowhood-native-build.log
           retention-days: 14
+
+  duo-home:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Prepare native simulator and isolated Home fixtures
+        run: |
+          xcodebuild -version
+          npm ci
+          python3 screenshots/prepare-assets.py
+          pod install --project-directory=ios
+      - name: Build the screenshot target with the Duo SDK
+        env:
+          BORROWHOOD_SCREENSHOTS: '1'
+        run: |
+          export ENTRY_FILE="$PWD/screenshots/index.js"
+          xcodebuild -workspace ios/Borrowhood.xcworkspace -scheme Borrowhood -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/duo-build" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build > "$RUNNER_TEMP/duo-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/duo-build.log"; exit 1; }
+      - name: Check out the simulator fold control (hinge 0.3.1)
+        uses: actions/checkout@v6
+        with:
+          repository: artemnovichkov/hinge
+          ref: 06cb720276281da7f1aadd3874acb0d0ae5eb2b5
+          path: simulator-tools/hinge
+          persist-credentials: false
+      - name: Capture Home on the outer and inner displays
+        run: bash screenshots/capture-duo.sh "$RUNNER_TEMP/duo-build/Build/Products/Release-iphonesimulator/Borrowhood.app" "$RUNNER_TEMP/duo-home" "$GITHUB_WORKSPACE/simulator-tools/hinge/bin/hinge"
+      - name: Save native iPhone Duo Home captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: borrowhood-duo-home
+          path: ${{ runner.temp }}/duo-home
+          retention-days: 14
