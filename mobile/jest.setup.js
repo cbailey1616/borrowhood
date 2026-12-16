@@ -261,6 +261,7 @@ jest.mock('react-native-gesture-handler', () => {
   // Expose native gesture callbacks so tests can drive a drag, release or cancellation.
   const Pan = () => {
     const pan = { config: {}, handlers: {} };
+    pan.simultaneousWithExternalGesture = gesture => { pan.config.simultaneous = gesture; return pan; };
     for (const name of ['enabled', 'hitSlop', 'minDistance', 'maxPointers', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY']) {
       pan[name] = value => { pan.config[name] = value; return pan; };
     }
@@ -270,7 +271,7 @@ jest.mock('react-native-gesture-handler', () => {
     return pan;
   };
   return {
-    Gesture: { Pan },
+    Gesture: { Pan, Native: () => ({ native: true }) },
     GestureDetector: ({ children }) => children,
     DrawerLayout: View,
     State: {},
