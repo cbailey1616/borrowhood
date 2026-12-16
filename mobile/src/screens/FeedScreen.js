@@ -969,7 +969,7 @@ export default function FeedScreen({ navigation, route }) {
         )}
       </View>
 
-      {selectedRank && <RankInfoSheet isVisible currentRank={selectedRank.rank} isNew={selectedRank.isNew}
+      {selectedRank && <RankInfoSheet isVisible reputation={selectedRank}
         onClose={() => setSelectedRank(null)} />}
 
       <ActionSheet

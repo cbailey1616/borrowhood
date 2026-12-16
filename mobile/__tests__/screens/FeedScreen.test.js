@@ -166,7 +166,7 @@ describe('FeedScreen', () => {
     fireEvent.press(badge, { stopPropagation });
     expect(stopPropagation).toHaveBeenCalledTimes(1);
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
-    expect(within(screen.getByTestId('RankInfo.level.Ranger')).getByText('Current')).toBeTruthy();
+    expect(screen.getByLabelText('Ranger, Great, Current')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Close rank explanation'));
     expect(screen.queryByText('Rating levels')).toBeNull();
     expect(api.getFeed).toHaveBeenCalledTimes(1);
@@ -182,8 +182,8 @@ describe('FeedScreen', () => {
     const badge = await screen.findByLabelText('Neighbor rank: New neighbor');
     expect(screen.getAllByLabelText(/Neighbor rank:/)).toHaveLength(1);
     fireEvent.press(badge);
-    expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
-    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.getByText('Getting started')).toBeTruthy();
+    expect(screen.queryByLabelText(/, Current$/)).toBeNull();
   });
 
   it.each(['ownerMasked', 'previewOnly'])('does not show rank data on a %s preview', async flag => {

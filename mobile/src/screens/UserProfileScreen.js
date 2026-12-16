@@ -154,7 +154,7 @@ export default function UserProfileScreen({ route, navigation }) {
           placeholder={initials ? <View style={styles.avatar} accessible={false}>
             <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{initials}</Text>
           </View> : undefined} />
-        <MemberSummary user={user} centered profileHeader profileMeta={<>
+        <MemberSummary user={user} centered profileHeader isOwnProfile={isOwnProfile} profileMeta={<>
           {!!meta && <Text style={styles.meta}>{meta}</Text>}
           {!!user.bio && <Text style={styles.bio}>{user.bio}</Text>}
           {!isOwnProfile && (

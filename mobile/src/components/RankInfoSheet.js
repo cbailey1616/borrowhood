@@ -1,71 +1,122 @@
-import { useTopReservedSpace } from '../context/ReservedRegionsContext';
+import { useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, useWindowDimensions } from 'react-native';
+import { Image } from 'expo-image';
 import Animated, { SlideInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import PopupLayer from './PopupLayer';
 import SheetDismissArea from './SheetDismissArea';
 import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
-import { NEIGHBOR_RANKS, RATING_UNLOCK_EXCHANGES } from '../utils/reputation';
+import { NEIGHBOR_RANKS } from '../utils/reputation';
+import { rankLandscape } from '../assets/rank-landscape';
+import { svgDataUri } from '../utils/svgSource';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
-export default function RankInfoSheet({ isVisible, onClose, currentRank, isNew = false }) {
+const landscape = { uri: svgDataUri(rankLandscape) };
+const MAX_WIDTH = 572;
+
+function RatingCard({ reputation, stacked, narrow }) {
+  const { rank, completedCount, ratingCount, positivePercent, isNew } = reputation;
+  const exchanges = Number.isInteger(completedCount) && completedCount >= 0 ? completedCount : null;
+  const stats = [
+    { label: 'Exchanges', value: exchanges, description: `${exchanges} completed ${exchanges === 1 ? 'exchange' : 'exchanges'}` },
+    { label: 'Positive', value: positivePercent == null ? null : `${positivePercent}%`, description: `${positivePercent}% positive` },
+    { label: 'Ratings', value: ratingCount, description: `${ratingCount} ${ratingCount === 1 ? 'rating' : 'ratings'}` },
+  ];
+  return <View style={styles.card}>
+    <View style={[styles.hero, narrow && styles.narrowHero, stacked && styles.stackedHero]}>
+      {!stacked && <Image source={landscape} style={[styles.landscape, narrow && styles.smallLandscape]}
+        contentFit="contain" transition={0} accessible={false} />}
+      <View style={[styles.emblem, narrow && styles.smallEmblem]}>
+        <Ionicons name={rank?.icon ?? 'leaf'} size={narrow ? 34 : 44} illustrated color={COLORS.primary} />
+      </View>
+      <View style={styles.summaryCopy}>
+        <Text style={[styles.rank, (narrow || isNew || !rank) && styles.smallRank]}>{rank?.label ?? 'Rank unavailable'}</Text>
+        {rank && <Text style={styles.standing} accessibilityLabel={!isNew ? `Rating level: ${rank.tone}` : undefined}>
+          {isNew ? 'Getting started' : rank.tone === 'Needs work' ? rank.tone : `${rank.tone} standing`}
+        </Text>}
+      </View>
+    </View>
+    <View style={stacked ? styles.stackedStats : styles.stats}>
+      {stats.map(({ label, value, description }, i) => (
+        <View key={label} accessible accessibilityLabel={value == null ? `${label} unavailable` : description}
+          style={stacked ? styles.statRow : [styles.stat, i > 0 && styles.statDivider]}>
+          <Text style={styles.value}>{value ?? '—'}</Text>
+          <Text style={styles.statLabel}>{label}</Text>
+        </View>
+      ))}
+    </View>
+  </View>;
+}
+
+function RankGuide({ currentRank, stacked }) {
+  return <View style={stacked ? styles.list : styles.trail}>
+    {!stacked && <View style={styles.line} />}
+    {NEIGHBOR_RANKS.map(rank => {
+      const current = rank.label === currentRank?.label;
+      return <View key={rank.label} testID={`RankInfo.level.${rank.label}`} accessible
+        accessibilityLabel={`${rank.label}, ${rank.tone}${current ? ', Current' : ''}`}
+        style={stacked ? styles.levelRow : styles.level}>
+        <View style={styles.stop}>
+          <View style={[styles.circle, current && styles.selected]}>
+            <Ionicons name={rank.icon} size={current ? 29 : 24} illustrated color={COLORS.primary} />
+            {current && <View style={styles.check}>
+              <Ionicons name="checkmark" size={13} color={COLORS.white} />
+            </View>}
+          </View>
+        </View>
+        <Text style={[styles.levelName, current && styles.activeName]}>{rank.label}</Text>
+      </View>;
+    })}
+  </View>;
+}
+
+export default function RankInfoSheet({ isVisible, onClose, reputation, isOwnProfile = false }) {
   const reduceMotion = useReduceMotion();
   const insets = useSafeAreaInsets();
   const reservedBottom = useTopReservedSpace();
-  const { height } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
+  const [expanded, setExpanded] = useState(false);
+  const scroll = useRef(null);
+  const available = Math.min(width, MAX_WIDTH) / Math.max(1, fontScale || 1);
+  const stacked = available < 310;
+  const narrow = available < 390 || !reputation.rank || reputation.isNew;
+
   return <PopupLayer visible={isVisible} onRequestClose={onClose}>
     <View style={styles.container} onAccessibilityEscape={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessible={false} />
-      <Animated.View entering={reduceMotion ? undefined : SlideInDown.duration(200)} accessibilityViewIsModal
-        style={[styles.sheet, { maxHeight: height - Math.max(insets.top, reservedBottom) - SPACING.md, paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
+      <Pressable testID="RankInfo.backdrop" style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
+      <Animated.View testID="RankInfo.sheet" entering={reduceMotion ? undefined : SlideInDown.duration(200)}
+        accessibilityViewIsModal onAccessibilityEscape={onClose}
+        style={[styles.sheet, { maxHeight: height - Math.max(insets.top, reservedBottom) - SPACING.md,
+          paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
         <SheetDismissArea onDismiss={onClose}>
-        <View style={styles.handle} />
-        <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">Neighbor rating</Text>
-          <HapticPressable style={styles.close} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close rank explanation">
-            <Ionicons name="close" size={22} color={COLORS.primary} />
-          </HapticPressable>
-        </View>
-        </SheetDismissArea>
-        <ScrollView style={styles.scroll} bounces={false} contentContainerStyle={styles.content}>
-          {currentRank && <View style={styles.currentSummary}>
-            <View style={styles.emblem}>
-              <Ionicons name={currentRank.icon} size={28} illustrated color={COLORS.primary} />
-            </View>
-            <View style={styles.summaryCopy}>
-              <Text style={styles.currentRating}>{currentRank.label}</Text>
-              <Text style={styles.note} accessibilityLabel={!isNew ? `Rating level: ${currentRank.tone}` : undefined}>
-                {isNew ? `Rating after ${RATING_UNLOCK_EXCHANGES} completed exchanges` : currentRank.tone}
-              </Text>
-            </View>
-          </View>}
-          <Text style={styles.explanation}>Build your rank with positive exchanges.</Text>
-          <View style={styles.levels}>
-            <Text style={styles.levelsTitle} accessibilityRole="header">Rating levels</Text>
-            {NEIGHBOR_RANKS.map(rank => {
-              const isCurrent = !isNew && currentRank?.label === rank.label;
-              return <View key={rank.label} testID={`RankInfo.level.${rank.label}`} style={styles.levelRow}>
-                <View style={styles.segmentTrack} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                  <View style={[styles.segment, { backgroundColor: rank.meterColor }, isCurrent && styles.currentSegment]} />
-                </View>
-                <View style={[styles.level, isCurrent && styles.currentLevel]}>
-                  <Ionicons name={rank.icon} size={24} illustrated color={COLORS.primary} />
-                  <View style={styles.levelCopy}>
-                    <View style={styles.levelNameGroup}>
-                      <Text maxFontSizeMultiplier={1.4} style={styles.levelName}>{rank.label}</Text>
-                      {isCurrent && <View style={styles.currentBadge}>
-                        <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} />
-                        <Text maxFontSizeMultiplier={1.4} style={styles.current}>Current</Text>
-                      </View>}
-                    </View>
-                    <Text maxFontSizeMultiplier={1.4} style={[styles.note, styles.levelTone]}>{rank.tone}</Text>
-                  </View>
-                </View>
-              </View>;
-            })}
+          <View style={styles.handle} />
+          <View style={styles.header}>
+            <Text style={styles.title} accessibilityRole="header">Neighbor rating</Text>
+            <HapticPressable style={styles.close} onPress={onClose} accessibilityLabel="Close rank explanation">
+              <View style={styles.closeCircle}><Ionicons name="close" size={19} color={COLORS.primary} /></View>
+            </HapticPressable>
           </View>
+        </SheetDismissArea>
+        <ScrollView ref={scroll} style={styles.scroll} bounces={false} contentContainerStyle={styles.content}
+          onContentSizeChange={() => { if (expanded) scroll.current?.scrollToEnd({ animated: !reduceMotion }); }}>
+          <RatingCard reputation={reputation} narrow={narrow} stacked={stacked} />
+          <Text style={styles.levelsTitle} accessibilityRole="header">{isOwnProfile ? 'Your neighbor journey' : 'Rating levels'}</Text>
+          <RankGuide currentRank={reputation.rank} stacked={stacked} />
+          <Text style={styles.explanation}>{isOwnProfile
+            ? 'Follow through on exchanges and earn positive feedback to build trust with neighbors.'
+            : 'Completed exchanges and feedback from neighbors shape this rating.'}</Text>
+          <HapticPressable style={styles.disclosure} accessibilityState={{ expanded }}
+            accessibilityLabel="How neighbor ratings work" onPress={() => setExpanded(open => !open)}>
+            <Text style={styles.disclosureText}>How neighbor ratings work</Text>
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={COLORS.primary} />
+          </HapticPressable>
+          {expanded && <View style={styles.details}>
+            <Text style={styles.detail}>Neighbors get their first rank after a few exchanges. Higher ranks take more ratings and a higher share of positive feedback. Negative ratings can lower a rank.</Text>
+            <Text style={styles.detail}>Only thumbs up and thumbs down count toward the positive percentage. Neutral feedback and unrated exchanges are left out.</Text>
+          </View>}
         </ScrollView>
       </Animated.View>
     </View>
@@ -73,33 +124,53 @@ export default function RankInfoSheet({ isVisible, onClose, currentRank, isNew =
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: COLORS.overlay },
-  sheet: { width: '100%', maxWidth: 572, flexShrink: 1, alignSelf: 'center', backgroundColor: COLORS.surface, borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, overflow: 'hidden' },
-  handle: { width: 36, height: 4, marginTop: SPACING.sm, alignSelf: 'center', borderRadius: RADIUS.full, backgroundColor: COLORS.border },
-  header: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
-  title: { ...TYPOGRAPHY.h3, color: COLORS.primary, flex: 1 },
-  close: { width: 44, height: 44, borderRadius: RADIUS.full, backgroundColor: COLORS.surfaceElevated, alignItems: 'center', justifyContent: 'center' },
+  container: { flex: 1, justifyContent: 'flex-end', backgroundColor: COLORS.overlay },
+  sheet: {
+    width: '100%', maxWidth: MAX_WIDTH, flexShrink: 1, alignSelf: 'center', backgroundColor: COLORS.surface,
+    borderTopLeftRadius: RADIUS.xxl, borderTopRightRadius: RADIUS.xxl,
+    shadowColor: COLORS.gray[900], shadowOffset: { width: 0, height: -5 }, shadowOpacity: 0.14, shadowRadius: 16, elevation: 12,
+  },
+  handle: { width: 38, height: 4, marginTop: 10, alignSelf: 'center', borderRadius: RADIUS.full, backgroundColor: COLORS.border },
+  header: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingLeft: 20, paddingRight: 13, paddingTop: 6, paddingBottom: 10 },
+  title: { ...TYPOGRAPHY.title2, color: COLORS.text, flex: 1 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  closeCircle: { width: 30, height: 30, borderRadius: RADIUS.full, backgroundColor: COLORS.gray[100], alignItems: 'center', justifyContent: 'center' },
   scroll: { flexGrow: 0, flexShrink: 1 },
-  content: { paddingHorizontal: SPACING.lg, paddingBottom: SPACING.xs },
-  currentSummary: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, marginBottom: SPACING.xs },
-  emblem: { width: 48, height: 48, borderRadius: RADIUS.full, backgroundColor: COLORS.primaryMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  summaryCopy: { flex: 1, gap: SPACING.xs },
-  currentRating: { ...TYPOGRAPHY.h2, letterSpacing: 0, color: COLORS.primary },
-  levelRow: { flexDirection: 'row', alignItems: 'stretch', gap: SPACING.xs },
-  segmentTrack: { width: 10, alignItems: 'center', paddingVertical: 3 },
-  segment: { flex: 1, width: 5, borderRadius: RADIUS.full },
-  currentSegment: { width: 9, borderWidth: 1, borderColor: COLORS.primary },
-  explanation: { ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary, marginTop: SPACING.sm },
-  levels: { marginTop: SPACING.md, paddingTop: SPACING.sm, borderTopWidth: 1, borderTopColor: COLORS.separator },
-  levelsTitle: { ...TYPOGRAPHY.headline, color: COLORS.primary, marginBottom: SPACING.xs },
-  level: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 44, paddingVertical: SPACING.xs, paddingHorizontal: SPACING.sm, borderRadius: RADIUS.sm },
-  currentLevel: { backgroundColor: COLORS.primaryMuted },
-  levelCopy: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: SPACING.sm, rowGap: 2 },
-  levelNameGroup: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: SPACING.sm, rowGap: 2, maxWidth: '100%' },
-  levelName: { ...TYPOGRAPHY.headline, color: COLORS.primary, flexShrink: 1 },
-  levelTone: { flexShrink: 1 },
-  currentBadge: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, flexShrink: 1 },
-  current: { ...TYPOGRAPHY.label, color: COLORS.primary,  flexShrink: 1 },
-  note: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  content: { paddingHorizontal: 20 },
+  card: { borderRadius: RADIUS.lg, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.borderLight, backgroundColor: COLORS.whiteOverlay },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 18, paddingRight: 120, paddingVertical: 20, backgroundColor: COLORS.requestSurface },
+  narrowHero: { gap: 10, paddingLeft: 12, paddingRight: 84, paddingVertical: 18 },
+  stackedHero: { paddingHorizontal: SPACING.lg, flexDirection: 'column', alignItems: 'flex-start' },
+  landscape: { position: 'absolute', bottom: 0, right: 0, width: 174, height: 104 },
+  smallLandscape: { width: 122, height: 73 },
+  emblem: { width: 66, height: 66, borderRadius: RADIUS.full, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.borderGreen },
+  smallEmblem: { width: 52, height: 52 },
+  summaryCopy: { flexShrink: 1, gap: 2 },
+  rank: { ...TYPOGRAPHY.largeTitle, color: COLORS.primaryDark },
+  smallRank: { ...TYPOGRAPHY.title2 },
+  standing: { ...TYPOGRAPHY.bodySmall, color: COLORS.primary },
+  stats: { flexDirection: 'row', alignItems: 'center', paddingVertical: SPACING.lg },
+  stat: { flex: 1, alignItems: 'center', gap: 2 },
+  statDivider: { borderLeftWidth: 1, borderLeftColor: COLORS.borderLight },
+  stackedStats: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, gap: SPACING.sm },
+  statRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: SPACING.sm },
+  value: { ...TYPOGRAPHY.title2, color: COLORS.text, fontVariant: ['tabular-nums'] },
+  statLabel: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  levelsTitle: { ...TYPOGRAPHY.button, color: COLORS.text, marginTop: SPACING.xl, marginBottom: 14 },
+  trail: { flexDirection: 'row', marginHorizontal: -6 },
+  line: { position: 'absolute', top: 24, left: '10%', right: '10%', height: 2, backgroundColor: COLORS.border },
+  level: { flex: 1, alignItems: 'center', gap: 6 },
+  list: { gap: SPACING.sm },
+  levelRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
+  stop: { width: 50, height: 50, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface, borderRadius: RADIUS.full },
+  circle: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: RADIUS.full, backgroundColor: COLORS.gray[100] },
+  selected: { width: 48, height: 48, borderWidth: 2, borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
+  check: { position: 'absolute', right: -4, bottom: -3, width: 20, height: 20, backgroundColor: COLORS.primary, borderWidth: 2, borderColor: COLORS.surface, borderRadius: RADIUS.full, alignItems: 'center', justifyContent: 'center' },
+  levelName: { ...TYPOGRAPHY.label, color: COLORS.textSecondary, flexShrink: 1 },
+  activeName: { ...TYPOGRAPHY.h3, fontSize: TYPOGRAPHY.footnote.fontSize, lineHeight: TYPOGRAPHY.label.lineHeight, color: COLORS.primaryDark },
+  explanation: { ...TYPOGRAPHY.bodySmall, lineHeight: 20, color: COLORS.textSecondary, marginVertical: SPACING.lg },
+  disclosure: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingVertical: SPACING.md, borderTopWidth: 1, borderTopColor: COLORS.separator },
+  disclosureText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flex: 1 },
+  details: { gap: SPACING.sm, paddingBottom: SPACING.md },
+  detail: { ...TYPOGRAPHY.bodySmall, lineHeight: 20, color: COLORS.textSecondary },
 });

@@ -335,7 +335,7 @@ export default function RequestDetailScreen({ route, navigation }) {
     <ActionSheet isVisible={!!withdrawItem} onClose={() => setWithdrawItem(null)} variant="confirmation"
       title="Withdraw this offer?" message="The person who posted will lose access to this offer. An approved exchange stays available."
       actions={[{ label: 'Withdraw offer', destructive: true, onPress: performWithdraw }]} />
-    <RankInfoSheet isVisible={showRank && privateAccess} onClose={() => setShowRank(false)} currentRank={reputation.rank} isNew={reputation.isNew} />
+    {showRank && privateAccess && <RankInfoSheet isVisible onClose={() => setShowRank(false)} reputation={reputation} />}
     <PopupLayer visible={showPhoto} onRequestClose={() => setShowPhoto(false)}>
       <View style={[styles.photoViewer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} onAccessibilityEscape={() => setShowPhoto(false)}>
         <HapticPressable style={styles.photoClose} onPress={() => setShowPhoto(false)} accessibilityRole="button" accessibilityLabel="Close photo">

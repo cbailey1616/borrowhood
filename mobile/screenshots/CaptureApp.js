@@ -112,7 +112,7 @@ export default function CaptureApp() {
             {['feedback', 'keyboard', 'keyboard-number', 'refresh-control', 'refresh-remount'].includes(requested) ? <ReviewStack.Navigator screenOptions={{ headerStyle: { backgroundColor: COLORS.background }, headerTintColor: COLORS.primary }}>
               <ReviewStack.Screen name="ComponentPreview" component={requested.startsWith('refresh-') ? RefreshCapture : requested.startsWith('keyboard') ? KeyboardCapture : FeedbackCapture} options={{ headerShown: !requested.startsWith('refresh-'), title: requested === 'keyboard-number' ? 'Post an item' : requested === 'keyboard' ? 'Message neighbor' : 'Exchange feedback' }} />
             </ReviewStack.Navigator> : <RootNavigator />}
-            {requested === 'ranks' && <RankInfoSheet isVisible onClose={() => {}} currentRank={memberReputation(user).rank} isNew={memberReputation(user).isNew} />}
+            {requested === 'ranks' && <RankInfoSheet isVisible onClose={() => {}} reputation={memberReputation(user)} isOwnProfile />}
             <ThemedAlertHost />
             <StatusBar style="dark" />
           </ErrorProvider>

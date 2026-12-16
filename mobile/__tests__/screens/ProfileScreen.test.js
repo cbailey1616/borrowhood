@@ -154,20 +154,20 @@ describe('ProfileScreen', () => {
     mockUser.endorsement = { count: 0, percent: null, score: null, completedCount: 2 };
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const screen = render(<ProfileScreen navigation={mockNavigation} />);
-    expect(screen.getByLabelText('New neighbor. 2 completed exchanges. 1 more exchange until your first rank')).toBeTruthy();
+    expect(screen.getByLabelText('New neighbor. 2 completed exchanges')).toBeTruthy();
     expect(mockRefreshUser).toHaveBeenCalledTimes(1);
     const onFocus = mockNavigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
     mockRefreshUser.mockImplementationOnce(async () => {
-      mockUser.endorsement = { count: 0, percent: null, score: 78, completedCount: 3 };
+      mockUser.endorsement = { count: 0, percent: null, score: 74, completedCount: 3 };
       return mockUser;
     });
     await act(async () => { onFocus(); });
     screen.rerender(<ProfileScreen navigation={mockNavigation} />);
     expect(mockRefreshUser).toHaveBeenCalledTimes(2);
     expect(screen.getByText('3 completed exchanges')).toBeTruthy();
-    expect(screen.getByText('Archer')).toBeTruthy();
+    expect(screen.getByText('Jester')).toBeTruthy();
     expect(screen.queryByText(/% positive/)).toBeNull();
-    expect(screen.queryByLabelText('New neighbor. 2 completed exchanges. 1 more exchange until your first rank')).toBeNull();
+    expect(screen.queryByLabelText('New neighbor. 2 completed exchanges')).toBeNull();
     expect(screen.queryByText('New neighbor')).toBeNull();
   });
 
@@ -179,11 +179,12 @@ describe('ProfileScreen', () => {
     expect(screen.getByText('Neighbor rating')).toBeTruthy();
     expect(screen.getByText('Outlaw')).toBeTruthy();
     expect(screen.getByText('Robin')).toBeTruthy();
-    expect(screen.getByText('Needs work')).toBeTruthy();
-    expect(screen.getByText('Excellent')).toBeTruthy();
+    expect(screen.getByLabelText('Outlaw, Needs work')).toBeTruthy();
+    expect(screen.getByLabelText('Robin, Excellent')).toBeTruthy();
     expect(screen.queryByText('Starting point')).toBeNull();
     expect(screen.queryByText('New neighbor')).toBeNull();
-    expect(screen.getByText('Current')).toBeTruthy();
+    expect(screen.getByLabelText('Archer, Good, Current')).toBeTruthy();
+    expect(screen.getByText('Your neighbor journey')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Close rank explanation'));
     expect(screen.queryByText('Neighbor rating')).toBeNull();
     expect(screen.getByLabelText('Neighbor rank: Archer. 5 completed exchanges. 90% positive · 10 ratings')).toBeTruthy();
@@ -241,10 +242,11 @@ describe('Profile admin tools', () => {
   });
 });
 
-it.each([[0, '3 more exchanges'], [2, '1 more exchange']])('shows first-rank progress after %i completed exchanges', (completedCount, remaining) => {
+it.each([0, 2])('shows a new member without a countdown after %i completed exchanges', completedCount => {
   mockUser.endorsement = { completedCount };
   const Profile = require('../../src/screens/ProfileScreen').default;
   const screen = render(<Profile navigation={mockNavigation} />);
   expect(screen.getByText('New neighbor')).toBeTruthy();
-  expect(screen.getByText(remaining + ' until your first rank')).toBeTruthy();
+  expect(screen.getByText(`${completedCount} completed exchanges`)).toBeTruthy();
+  expect(screen.queryByText(/until your first rank/)).toBeNull();
 });
