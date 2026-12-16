@@ -10,13 +10,13 @@ CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),owner_id UUI
  description TEXT,condition TEXT DEFAULT 'good',is_free BOOLEAN DEFAULT true,direct_fee JSONB,is_available BOOLEAN DEFAULT true,
  price_per_day NUMERIC DEFAULT 0,deposit_amount NUMERIC DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW(),
  listing_type TEXT DEFAULT 'lend',visibility TEXT DEFAULT 'town',category_id UUID,community_id UUID,circle_id UUID,
- status TEXT DEFAULT 'active',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT false, community_ids UUID[]);
+ status TEXT DEFAULT 'active',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT false, community_ids UUID[],moderation_removed_at TIMESTAMPTZ);
 CREATE TABLE listing_photos(listing_id UUID REFERENCES listings(id),url TEXT,sort_order INT DEFAULT 0);
 CREATE INDEX launch_photos_listing ON listing_photos(listing_id);
 CREATE TABLE item_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID REFERENCES users(id),
  category_id UUID,title TEXT,description TEXT,type TEXT DEFAULT 'item',photo_url TEXT,needed_from DATE,needed_until DATE,expires_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ DEFAULT NOW(),visibility TEXT DEFAULT 'town',community_id UUID,status TEXT DEFAULT 'open',
- time_zone TEXT DEFAULT 'UTC',town_preview_enabled BOOLEAN DEFAULT true, community_ids UUID[]);
+ time_zone TEXT DEFAULT 'UTC',town_preview_enabled BOOLEAN DEFAULT true, community_ids UUID[],moderation_removed_at TIMESTAMPTZ);
 CREATE TABLE user_blocks(user_id UUID,blocked_id UUID,PRIMARY KEY(user_id,blocked_id));
 CREATE TABLE friendships(user_id UUID,friend_id UUID,status TEXT,PRIMARY KEY(user_id,friend_id));
 CREATE TABLE communities(id UUID PRIMARY KEY,name TEXT,is_active BOOLEAN DEFAULT true,banner_url TEXT,community_type TEXT);

@@ -4,6 +4,7 @@ import { FlatList, RefreshControl } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Image } from 'expo-image';
 import api from '../../src/services/api';
+import { COLORS } from '../../src/utils/config';
 
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   const React = require('react');
@@ -76,10 +77,24 @@ describe('MyItemsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     for (const tab of [0, 1, 2]) {
       await act(async () => fireEvent.press(screen.getByTestId(`MyItems.segment.${tab}`)));
-      fireEvent.press(await screen.findByRole('button', { name: 'Your exchanges. 2 active' }));
+      const overview = await screen.findByRole('button', { name: 'Your exchanges. 2 active' });
+      expect(overview).toHaveStyle({ backgroundColor: 'transparent' });
+      fireEvent.press(overview);
       expect(mockNavigation.navigate).toHaveBeenLastCalledWith('Exchanges');
     }
   });
+
+  it('highlights a request awaiting review and clears the highlight when no exchanges remain', async () => {
+    api.getTransactions.mockResolvedValueOnce([{ id: 'incoming', status: 'pending', isBorrower: false }]);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const pending = await screen.findByRole('button', { name: 'Your exchanges. 1 needs you' });
+    expect(pending).toHaveStyle({ backgroundColor: COLORS.primaryMuted });
+    await act(async () => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    const empty = await screen.findByRole('button', { name: 'Your exchanges. 0 active' });
+    expect(empty).toHaveStyle({ backgroundColor: 'transparent' });
+  });
+
   it.each(['listing', 'request'])('requires confirmation to delete a %s and lets the owner keep it', async type => {
     const post = { id:'post-1',title:'My ladder',status:type === 'listing' ? 'active' : 'open',isAvailable:true };
     (type === 'listing' ? api.getMyListings : api.getMyRequests).mockResolvedValue([post]);
@@ -144,7 +159,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Extension ladder');
-    expect(screen.getByRole('button', { name: 'Your exchanges' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Your exchanges' })).toHaveStyle({ backgroundColor: 'transparent' });
     expect(screen.getByText('Borrowed')).toBeTruthy();
     expect(screen.getByText('Exchange details couldn’t load. Pull to refresh.')).toBeTruthy();
     expect(screen.queryByText('Your listings start here')).toBeNull();
@@ -320,6 +335,24 @@ describe('MyItemsScreen', () => {
     expect(api.updateListing).not.toHaveBeenCalled();
   });
 
+  it('keeps a blocked listing paused and offers to edit the full post', async () => {
+    const listing = { ...post, status: 'paused', isOwner: true, description: 'Folds flat' };
+    api.getMyListings.mockResolvedValue([{ ...post, status: 'paused' }]);
+    api.getListing.mockResolvedValue(listing);
+    api.updateListing.mockRejectedValueOnce(Object.assign(new Error('Review your post.'), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByLabelText('Resume Camp chair'));
+    fireEvent.press(await screen.findByText('Resume listing'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'validation', title: 'Listing is still paused', primaryAction: 'Edit listing', secondaryAction: 'View posting rules',
+    })));
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(mockShowToast).not.toHaveBeenCalled();
+    await act(async () => mockShowError.mock.calls[0][0].onPrimaryPress());
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('EditListing', { listing });
+  });
+
   it('rejects a stale resume if a post became private', async () => {
     const paused = { ...post, status: 'paused' };
     api.getMyListings.mockResolvedValue([paused]);
@@ -432,6 +465,39 @@ describe('MyItemsScreen', () => {
     startDate: '2026-09-17', endDate: '2026-09-18',
   };
   const postedRequest = { id: 'posted-1', title: 'Need a ladder', status: 'open' };
+  it('offers a correction instead of a connection error for blocked Wanted renewals', async () => {
+    const expired = { ...postedRequest, isExpired: true };
+    const request = { ...expired, isOwner: true, categoryId: 'tools', photoUrl: 'https://example.com/ladder.jpg' };
+    api.getMyRequests.mockResolvedValue([expired]);
+    api.getRequest.mockResolvedValueOnce(request);
+    api.renewRequest.mockRejectedValueOnce(Object.assign(new Error('Review your post.'), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await selectTab(screen, 1);
+    await act(async () => fireEvent.press(screen.getByLabelText('Renew Need a ladder'), {}));
+    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'validation', title: 'Wanted post wasn’t renewed', primaryAction: 'Edit post', secondaryAction: 'View posting rules',
+    }));
+    expect(screen.getByText('Expired')).toBeTruthy();
+    expect(api.getRequest).not.toHaveBeenCalled();
+    await act(async () => mockShowError.mock.calls[0][0].onPrimaryPress());
+    expect(api.getRequest).toHaveBeenCalledWith(expired.id);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('EditRequest', { request });
+  });
+
+  it('refreshes a successful Wanted renewal exactly once', async () => {
+    api.getMyRequests.mockResolvedValueOnce([{ ...postedRequest, isExpired: true }]).mockResolvedValue([postedRequest]);
+    api.renewRequest.mockResolvedValueOnce({ success: true });
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await selectTab(screen, 1);
+    await act(async () => fireEvent.press(screen.getByLabelText('Renew Need a ladder'), {}));
+    expect(api.renewRequest).toHaveBeenCalledWith(postedRequest.id);
+    expect(api.getMyRequests).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Open')).toBeTruthy();
+    expect(mockShowError).not.toHaveBeenCalled();
+  });
+
   it('separates wanted posts and sent requests even when their IDs match', async () => {
     // IDs can overlap across the two API resources.
     api.getTransactions.mockResolvedValue([{ ...sentRequest, id: postedRequest.id }]);

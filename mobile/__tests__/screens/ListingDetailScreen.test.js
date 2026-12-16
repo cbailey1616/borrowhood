@@ -313,6 +313,23 @@ describe('ListingDetailScreen', () => {
     expect(mockShowToast).toHaveBeenCalledWith('Listing resumed', 'success');
   });
 
+  it('keeps a blocked listing paused and lets the owner edit it from the warning', async () => {
+    const listing = { ...mockListing, isOwner: true, status: 'paused' };
+    api.getListing.mockResolvedValue(listing);
+    api.updateListing.mockRejectedValueOnce(Object.assign(new Error('Review your post.'), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+    const Screen = require('../../src/screens/ListingDetailScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const resume = await screen.findByLabelText('Resume listing');
+    await act(async () => fireEvent.press(resume));
+    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'validation', title: 'Listing is still paused', primaryAction: 'Edit listing', secondaryAction: 'View posting rules',
+    }));
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(screen.getByText('Paused')).toBeTruthy();
+    act(() => mockShowError.mock.calls[0][0].onPrimaryPress());
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('EditListing', { listing });
+  });
+
   it('keeps the previous status and allows retrying an unsuccessful change', async () => {
     api.getListing.mockResolvedValue({ ...mockListing, isOwner: true, status: 'paused' });
     api.updateListing.mockRejectedValueOnce(new Error('Connection lost'));

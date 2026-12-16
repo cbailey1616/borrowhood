@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
+import { COLORS } from '../../src/utils/config';
 import * as Notifications from 'expo-notifications';
 import { AppState, FlatList, Linking, RefreshControl, StyleSheet } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -13,6 +14,7 @@ const mockUser = {
 
 const mockParentNavigate = jest.fn();
 const mockShowToast = jest.fn();
+const mockShowError = jest.fn();
 const mockRequestPushPermission = jest.fn();
 const mockNavigation = {
   navigate: jest.fn(), goBack: jest.fn(), setOptions: jest.fn(),
@@ -24,7 +26,7 @@ jest.mock('../../src/context/AuthContext', () => ({
   useAuth: () => ({ user: mockUser, requestPushPermission: mockRequestPushPermission, isLoading: false, isAuthenticated: true }),
 }));
 jest.mock('../../src/context/ErrorContext', () => ({
-  useError: () => ({ showError: jest.fn(), showToast: mockShowToast }),
+  useError: () => ({ showError: mockShowError, showToast: mockShowToast }),
 }));
 
 beforeEach(() => {
@@ -222,10 +224,16 @@ describe('InboxScreen', () => {
     expect(screen.getByText('No unread activity')).toBeTruthy();
   });
 
-  it('opens the full exchange tracker from activity without changing message navigation', async () => {
+  it.each([
+    ['0 active', [], 'transparent'],
+    ['1 active', [{ id: 'outgoing', status: 'pending', isBorrower: true }], 'transparent'],
+    ['1 needs you', [{ id: 'incoming', status: 'pending', isBorrower: false }], COLORS.primaryMuted],
+  ])('opens the tracker from Activity and highlights only exchanges needing attention (%s)', async (summary, rows, backgroundColor) => {
+    api.getTransactions.mockResolvedValue(rows);
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { tab: 'activity' } }} />);
-    const overview = await screen.findByRole('button', { name: 'Your exchanges. 0 active' });
+    const overview = await screen.findByRole('button', { name: `Your exchanges. ${summary}` });
+    expect(overview).toHaveStyle({ backgroundColor });
     fireEvent.press(overview);
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Exchanges');
   });
@@ -383,6 +391,7 @@ describe('InboxScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Alex accepted');
     await screen.findByText('Couldn’t refresh exchanges.');
+    expect(screen.getByRole('button', { name: 'Your exchanges' })).toHaveStyle({ backgroundColor: 'transparent' });
     await act(async () => fireEvent.press(screen.getByText('Retry')));
     expect(api.getTransactions).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.queryByText('Couldn’t refresh exchanges.')).toBeNull());
@@ -498,6 +507,62 @@ describe('InboxScreen', () => {
     fireEvent.press(await screen.findByText('Your request was approved'));
     expect(mockParentNavigate).toHaveBeenCalledWith('TransactionDetail', { id: 'exchange' });
     await act(async () => finishRead({}));
+  });
+
+  it.each(['Your listing was removed', 'Your Wanted post was removed'])('opens %s privately and waits for the author to request review', async title => {
+    const body = 'This post broke our community rules. To request a review, email chris@borrowhood.net.';
+    api.getNotifications.mockResolvedValue({ notifications: [
+      { id: 'notice-1', type: 'post_removed', title, body, isRead: false },
+      { id: 'other', type: 'friend_accepted', title: 'Alex accepted', isRead: false },
+    ], unreadCount: 2 });
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+    try {
+      const Screen = require('../../src/screens/InboxScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const row = await screen.findByRole('button', { name: `${title}. ${body}` });
+      expect(screen.getByText(body).props.numberOfLines).toBeUndefined();
+      await act(async () => fireEvent.press(row));
+      expect(visibleMenu(screen).props).toMatchObject({ title, message: body });
+      expect(mockParentNavigate).not.toHaveBeenCalled();
+      expect(api.markNotificationRead).toHaveBeenCalledTimes(1);
+      expect(api.markNotificationRead).toHaveBeenCalledWith('notice-1');
+      expect(screen.getByText('Activity (1)')).toBeTruthy();
+      expect(open).not.toHaveBeenCalled();
+      await act(async () => chooseAction(screen, 'Request review'));
+      expect(open).toHaveBeenCalledWith('mailto:chris@borrowhood.net?subject=Review%20my%20removed%20post&body=Borrowhood%20notice%20notice-1');
+    } finally { open.mockRestore(); }
+  });
+
+  it('shows a manual review address if the device cannot compose email', async () => {
+    const notice = { id: 'notice-2', type: 'post_removed', title: 'Your listing was removed', body: 'Community rules', isRead: true };
+    api.getNotifications.mockResolvedValue({ notifications: [notice], unreadCount: 0 });
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('No email app'));
+    try {
+      const Screen = require('../../src/screens/InboxScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      fireEvent.press(await screen.findByText(notice.title));
+      await act(async () => chooseAction(screen, 'Request review'));
+      expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.net') }));
+      expect(api.markNotificationRead).not.toHaveBeenCalled();
+    } finally { open.mockRestore(); }
+  });
+
+  it('dismisses a private removal notice and cancels its review action when accounts change', async () => {
+    const notice = { id: 'notice-3', type: 'post_removed', title: 'Your listing was removed', body: 'Community rules', isRead: true };
+    api.getNotifications.mockResolvedValueOnce({ notifications: [notice], unreadCount: 0 });
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+    try {
+      const Screen = require('../../src/screens/InboxScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      fireEvent.press(await screen.findByText(notice.title));
+      const requestReview = visibleMenu(screen).props.actions[0].onPress;
+      mockUser.id = 'second-account';
+      screen.rerender(<Screen navigation={mockNavigation} />);
+      await screen.findByText('No activity yet');
+      expect(visibleMenu(screen)).toBeUndefined();
+      await requestReview();
+      expect(open).not.toHaveBeenCalled();
+    } finally { open.mockRestore(); }
   });
 
   it.each(['rank_up', 'rank_down', 'rank_ready'])('opens %s in the personal rating explanation', async type => {
@@ -746,7 +811,7 @@ it('offers an undecided notification permission in the app without opening Setti
     const screen = render(<Screen navigation={mockNavigation} />);
     const button = await screen.findByLabelText('Turn on notifications');
     expect(mockRequestPushPermission).not.toHaveBeenCalled();
-    fireEvent.press(button);
+    await act(async () => fireEvent.press(button));
     await waitFor(() => expect(screen.queryByLabelText('Turn on notifications')).toBeNull());
     expect(mockRequestPushPermission).toHaveBeenCalledWith('settings');
     expect(open).not.toHaveBeenCalled();

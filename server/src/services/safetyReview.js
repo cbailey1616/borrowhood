@@ -1,4 +1,5 @@
-import { removeReportedContent } from './contentReports.js';
+import { lockReportedPost, removeReportedContent } from './contentReports.js';
+import { prohibitedPost } from './contentPolicy.js';
 import { query, withTransaction } from '../utils/db.js';
 
 export async function ensureSafetyReviewSchema() {
@@ -26,6 +27,9 @@ export async function ensureSafetyReviewSchema() {
       admin_id UUID REFERENCES users(id) ON DELETE SET NULL,
       action TEXT NOT NULL CHECK (action IN ('dismiss','reopen','suspend','restore','remove_content')),
       note TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await db.query(`ALTER TABLE safety_review_actions
+      ADD COLUMN IF NOT EXISTS automated BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS notice_id UUID`);
     await db.query('ALTER TABLE safety_review_actions DROP CONSTRAINT IF EXISTS safety_review_actions_action_check');
     await db.query(`ALTER TABLE safety_review_actions ADD CONSTRAINT safety_review_actions_action_check
       CHECK (action IN ('dismiss','reopen','suspend','restore','remove_content'))`);
@@ -44,8 +48,11 @@ export async function ensureSafetyReviewSchema() {
     await db.query('ALTER TABLE IF EXISTS item_requests ADD COLUMN IF NOT EXISTS moderation_removed_at TIMESTAMPTZ');
     await db.query('CREATE INDEX IF NOT EXISTS safety_reports_queue_idx ON safety_reports(status, created_at DESC)');
     await db.query('CREATE INDEX IF NOT EXISTS safety_reports_person_idx ON safety_reports(reported_id)');
+    await db.query(`CREATE INDEX IF NOT EXISTS safety_reports_open_content_idx
+      ON safety_reports(content_type, content_id, reporter_id) WHERE status='open' AND content_id IS NOT NULL`);
     await db.query("CREATE INDEX IF NOT EXISTS safety_reports_exchange_idx ON safety_reports(content_id,reporter_id) WHERE content_type='exchange'");
     await db.query('CREATE INDEX IF NOT EXISTS safety_review_actions_report_idx ON safety_review_actions(report_id, created_at)');
+    await db.query('CREATE INDEX IF NOT EXISTS safety_review_notice_idx ON safety_review_actions(notice_id) WHERE notice_id IS NOT NULL');
   });
 }
 
@@ -75,7 +82,8 @@ export async function listSafetyReports(status, page, reportId = null) {
   const reports = result.rows.slice(0, 25);
   if (reports.length) {
     const history = await query(`SELECT a.report_id AS "reportId", a.action, a.note, a.created_at AS "createdAt",
-      ${personName('u')} AS "adminName" FROM safety_review_actions a LEFT JOIN users u ON u.id=a.admin_id
+      CASE WHEN a.automated THEN 'Borrowhood' ELSE ${personName('u')} END AS "adminName"
+      FROM safety_review_actions a LEFT JOIN users u ON u.id=a.admin_id
       WHERE a.report_id=ANY($1::uuid[]) ORDER BY a.created_at DESC, a.id DESC`, [reports.map(r => r.id)]);
     for (const report of reports) report.history = history.rows.filter(a => a.reportId === report.id);
   }
@@ -92,11 +100,35 @@ export async function isSafetyParticipant(adminId, { reporterId, reportedId, con
   return participant.rows.length > 0;
 }
 
+// Called inside the reporting transaction with the post locked. Use the post's
+// own text, never the supplied report reason, as evidence for the policy check.
+export async function reviewFlaggedPost(db, type, id, item) {
+  if (!['listing', 'request'].includes(type) || !prohibitedPost(item.title, item.content)) return;
+  const reports = await db.query(`SELECT id, reporter_id FROM safety_reports
+    WHERE content_type=$1 AND content_id=$2 AND reported_id=$3 AND reporter_id<>$3
+      AND status='open' AND content_snapshot->>'title' IS NOT DISTINCT FROM $4
+      AND content_snapshot->>'content' IS NOT DISTINCT FROM $5
+    ORDER BY id FOR UPDATE`, [type, id, item.author, item.title, item.content]);
+  if (new Set(reports.rows.map(r => r.reporter_id)).size < 2) return;
+
+  const noticeId = await removeReportedContent(db, { content_type: type, content_id: id }, null);
+  await db.query(`WITH reviewed AS (
+      UPDATE safety_reports SET status='reviewed', version=version+1, reviewed_at=NOW()
+      WHERE id=ANY($1::uuid[]) RETURNING id
+    )
+    INSERT INTO safety_review_actions(report_id, action, automated, note, notice_id)
+    SELECT id, 'remove_content', true, 'Automatically removed after separate member reports and a prohibited content check.', $2
+    FROM reviewed`, [reports.rows.map(r => r.id), noticeId]);
+}
+
 export async function reviewSafetyReport(adminId, reportId, { action, note, version }, checkDecision) {
   return withTransaction(async db => {
     const actor = await db.query(`SELECT id FROM users WHERE id=$1 AND is_admin IS TRUE
       AND status IN ('pending','verified') FOR SHARE`, [adminId]);
     if (!actor.rows.length) throw failure(403, 'Administrator access is required.');
+    // Always lock post before report, in the same order as automatic review.
+    const target = (await db.query('SELECT content_type, content_id FROM safety_reports WHERE id=$1', [reportId])).rows[0];
+    if (target) await lockReportedPost(db, target.content_type, target.content_id);
     const report = (await db.query('SELECT * FROM safety_reports WHERE id=$1 FOR UPDATE', [reportId])).rows[0];
     if (!report) throw failure(404, 'Report not found.');
     if (await isSafetyParticipant(adminId, {
@@ -105,7 +137,7 @@ export async function reviewSafetyReport(adminId, reportId, { action, note, vers
     }, db)) throw failure(403, 'Another administrator must review your own dispute.');
     if (report.version !== version) throw failure(409, 'This report changed. Refresh it before making a decision.');
     if (checkDecision) await checkDecision(db, report);
-    if (action === 'remove_content') await removeReportedContent(db, report, adminId);
+    const noticeId = action === 'remove_content' ? await removeReportedContent(db, report, adminId) : null;
     if (['suspend','restore'].includes(action)) {
       const account = (await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [report.reported_id])).rows[0];
       if (!account || account.email?.toLowerCase().endsWith('@deleted.borrowhood.com')) throw failure(409, 'This account has been deleted.');
@@ -131,7 +163,8 @@ export async function reviewSafetyReport(adminId, reportId, { action, note, vers
     }
     const status = action === 'reopen' ? 'open' : action === 'dismiss' ? 'dismissed' : 'reviewed';
     await db.query(`UPDATE safety_reports SET status=$2, version=version+1, reviewed_at=NOW() WHERE id=$1`, [reportId, status]);
-    await db.query(`INSERT INTO safety_review_actions(report_id, admin_id, action, note) VALUES($1,$2,$3,$4)`, [reportId, adminId, action, note]);
+    await db.query(`INSERT INTO safety_review_actions(report_id, admin_id, action, note, notice_id)
+      VALUES($1,$2,$3,$4,$5)`, [reportId, adminId, action, note, noticeId]);
     return { ok: true, status, version: version + 1 };
   });
 }

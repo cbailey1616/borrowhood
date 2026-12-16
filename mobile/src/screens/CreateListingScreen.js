@@ -5,6 +5,7 @@ import GiveawayOptions from '../components/GiveawayOptions';
 import SalePriceInput from '../components/SalePriceInput';
 import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
+import PostingRules, { showPostWarning } from '../components/PostingRules';
 import DirectFeePicker from '../components/DirectFeePicker';
 import { directFeePayload } from '../utils/directFee';
 import { ENABLE_PAYMENTS } from '../utils/config';
@@ -338,6 +339,8 @@ export default function CreateListingScreen({ navigation, route }) {
       if (result?.pricingDowngraded) receipt.message += ' Listed for free. Plus is required to charge borrow fees.';
       returnWithReceipt(navigation, showToast, receipt);
     } catch (error) {
+      if (!isCurrent()) return;
+      if (showPostWarning(error, showError, { titleRef, action: requestMatchId ? 'offer' : 'post' })) return;
       const errorMsg = error.message?.toLowerCase() || '';
 
       if (errorMsg.includes('network') || errorMsg.includes('fetch')) {
@@ -432,8 +435,10 @@ export default function CreateListingScreen({ navigation, route }) {
                 accessibilityLabel="Add photos" accessibilityHint="Choose Camera or Gallery. At least one photo is required."
                 style={[styles.addPhotoButton, !formData.photos.length && styles.firstPhoto, fieldErrors.photos && styles.fieldError]}
                 onPress={() => { Keyboard.dismiss(); setAddingPhotos(true); }} disabled={busy} haptic="light">
-                <Ionicons name="camera" size={24} color={COLORS.primary} />
-                <Text style={styles.addPhotoText}>Add photos</Text>
+                <View style={styles.photoAction}>
+                  <Ionicons name="camera" size={24} color={COLORS.primary} />
+                  <Text style={styles.addPhotoText}>Add photos</Text>
+                </View>
                 {!formData.photos.length && <Text style={styles.photoLimit}>1–10 photos</Text>}
               </HapticPressable>}
           </View>
@@ -580,16 +585,16 @@ export default function CreateListingScreen({ navigation, route }) {
       </View>
 
       </View>}
-      <View style={styles.section}>
-        {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
-          <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={busy} />
-        )}
-      </View>
+      {requestMatchId ? <Text style={styles.hint}>Only the requester can see your offer. It expires in 14 days or when the request closes.</Text> : (
+        <SharingPicker {...audience.pickerProps} listingType={listingType} disabled={busy} />
+      )}
+      <PostingRules />
 
       {/* Submit */}
       <HapticPressable scaleDown={0.97}
         testID="CreateListing.button.submit"
         accessibilityLabel={submitLabel}
+        accessibilityHint={requestMatchId ? undefined : audience.submitHint}
         accessibilityRole="button"
         style={[styles.submitButton, disabled && styles.submitButtonDisabled]}
         onPress={() => handleSubmit()}
@@ -725,14 +730,15 @@ const styles = StyleSheet.create({
   photo: { width: 88, height: 88, borderRadius: RADIUS.md, backgroundColor: COLORS.gray[200] },
   removePhoto: { position: 'absolute', top: 0, right: 0, width: 44, height: 44, alignItems: 'flex-end', padding: 4 },
   removeIcon: { width: 24, height: 24, borderRadius: 12, backgroundColor: COLORS.danger, alignItems: 'center', justifyContent: 'center' },
-  photoInfo: { flexShrink: 0, maxWidth: '52%' },
+  photoInfo: { flexShrink: 0, maxWidth: '52%', alignItems: 'center' },
   emptyPhotos: { flex: 1 },
-  photoCount: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  addPhotoButton: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: SPACING.sm, flexWrap: 'wrap' },
+  photoCount: { ...TYPOGRAPHY.headline, color: COLORS.text, textAlign: 'center' },
+  addPhotoButton: { alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   firstPhoto: { backgroundColor: COLORS.surface, borderRadius: RADIUS.md, borderColor: COLORS.border,
-    borderWidth: 1, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, minHeight: 64 },
-  addPhotoText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
-  photoLimit: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginLeft: 'auto' },
+    borderWidth: 1, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md, gap: SPACING.xs, minHeight: 72 },
+  photoAction: { flexDirection: 'row', gap: SPACING.sm, alignItems: 'center', justifyContent: 'center', maxWidth: '100%' },
+  addPhotoText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flexShrink: 1, textAlign: 'center' },
+  photoLimit: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, textAlign: 'center' },
   input: {
     borderWidth: 1,
     borderColor: COLORS.separator,

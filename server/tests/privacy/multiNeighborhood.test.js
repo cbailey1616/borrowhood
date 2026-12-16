@@ -50,9 +50,8 @@ beforeAll(async () => {
     await state.db.exec(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   await state.db.exec(`
-    ALTER TABLE listings DROP COLUMN community_ids, ADD COLUMN min_duration INT,
-      ADD COLUMN max_duration INT, ADD COLUMN moderation_removed_at TIMESTAMPTZ;
-    ALTER TABLE item_requests DROP COLUMN community_ids, ADD COLUMN moderation_removed_at TIMESTAMPTZ;
+    ALTER TABLE listings DROP COLUMN community_ids, ADD COLUMN min_duration INT, ADD COLUMN max_duration INT;
+    ALTER TABLE item_requests DROP COLUMN community_ids;
     ALTER TABLE borrow_transactions ADD COLUMN requested_start_date DATE, ADD COLUMN requested_end_date DATE;
   `);
   // Apply the real column constraints to this isolated, pre-migration fixture.
@@ -75,6 +74,31 @@ beforeEach(async () => {
 afterAll(async () => state.db.close());
 
 const chairs = { title: 'Folding chairs', condition: 'good', isFree: true, photos: ['chairs'] };
+
+it('checks the saved text before resuming or broadening a listing and permits correction', async () => {
+  const { rows: [listing] } = await state.db.query(`INSERT INTO listings(owner_id,title,description)
+    VALUES ($1,'Old item','Stolen goods') RETURNING id`, [owner]);
+  const path = '/listings/' + listing.id;
+  await patch(path, { status: 'paused' }).expect(200);
+  for (const changes of [{ status: 'active' }, audience(a, b)]) {
+    const response = await patch(path, changes).expect(422);
+    expect(response.body.code).toBe('CONTENT_NOT_ALLOWED');
+  }
+  await patch(path, { status: 'active', description: '' }).expect(200);
+});
+
+it('checks the saved text before renewing or sharing a legacy Wanted post', async () => {
+  const { rows: [wanted] } = await state.db.query(`INSERT INTO item_requests(user_id,title,expires_at)
+    VALUES ($1,'Stolen goods',NOW()-INTERVAL '1 day') RETURNING id`, [owner]);
+  const path = '/requests/' + wanted.id;
+  const renew = () => request(app).post(path + '/renew').set('x-user', owner).send({ expiresIn: '1w' });
+  expect((await renew().expect(422)).body.code).toBe('CONTENT_NOT_ALLOWED');
+  await patch(path, audience(a, b)).expect(422);
+  expect((await state.db.query('SELECT expires_at < NOW() AS expired FROM item_requests')).rows[0].expired).toBe(true);
+  await patch(path, { title: 'Folding chairs' }).expect(200);
+  await renew().expect(200);
+});
+
 it.each(['giveaway', 'sell'])('publishes a single %s with the same inventory in both neighborhoods', async listingType => {
   const post = { ...chairs, ...audience(a, b), listingType, clientRequestId: randomUUID() };
   if (listingType === 'sell') post.directFee = { unit: 'flat', amount: 20 };

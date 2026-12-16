@@ -1,4 +1,4 @@
-import { screenContent } from '../services/contentPolicy.js';
+import { postWarning, republishesProhibitedPost, screenContent, screenPost } from '../services/contentPolicy.js';
 import { publishOnce } from '../services/publicationReceipts.js';
 import { endorsementSummary } from '../services/endorsements.js';
 import { listingAvailabilitySql } from '../utils/listingAvailability.js';
@@ -365,7 +365,7 @@ router.post('/analyze-image', authenticate,
 // POST /api/listings
 // Create a new listing
 // ============================================
-router.post('/', authenticate, freeListingOnly,
+router.post('/', authenticate, screenPost, freeListingOnly,
   body('clientRequestId').optional().isUUID(),
   body('title').trim().isLength({ min: 3, max: 255 }),
   body('description').optional().isLength({ max: 2000 }),
@@ -522,7 +522,7 @@ router.post('/', authenticate, freeListingOnly,
 // PATCH /api/listings/:id
 // Update listing
 // ============================================
-router.patch('/:id', authenticate, freeListingOnly,
+router.patch('/:id', authenticate, screenPost, freeListingOnly,
   async (req, res) => {
     try {
       if (Array.isArray(req.body.photos)) {
@@ -643,10 +643,13 @@ router.patch('/:id', authenticate, freeListingOnly,
       }
 
       await withTransaction(async client => {
-        const current = (await client.query(`SELECT id, status, is_available, moderation_removed_at, community_id, community_ids, visibility
+        const current = (await client.query(`SELECT id, status, is_available, moderation_removed_at, community_id, community_ids, visibility, title, description
           FROM listings WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
         if (!current) throw Object.assign(new Error('Listing not found.'), { status: 404 });
         if (current.moderation_removed_at) throw Object.assign(new Error('This post was removed by Borrowhood.'), { status: 403 });
+        if (req.body.status !== 'paused' && republishesProhibitedPost(current, req.body)) {
+          throw Object.assign(new Error(postWarning.error), { code: postWarning.code });
+        }
         // A simultaneous edit may have narrowed the audience while we checked membership.
         if (sharing && postNeighborhoodIds(current).join(',') !== postNeighborhoodIds(listing.rows[0]).join(',')) {
           throw Object.assign(new Error('The neighborhoods changed. Refresh this item and try again.'), { status: 409 });
@@ -692,6 +695,7 @@ router.patch('/:id', authenticate, freeListingOnly,
 
       res.json({ success: true });
     } catch (err) {
+      if (err.code === postWarning.code) return res.status(422).json(postWarning);
       console.error('Update listing error:', err);
       res.status(err.status || 500).json({ error: err.status ? err.message : 'Failed to update listing' });
     }

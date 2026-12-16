@@ -5,6 +5,10 @@ import { INCOMING_REQUEST_TYPES, requestQueueCopy } from './requestActivity.js';
 
 // Notification types and their templates
 const NOTIFICATION_TEMPLATES = {
+  post_removed: {
+    title: data => data.postType === 'request' ? 'Your Wanted post was removed' : 'Your listing was removed',
+    body: 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.net.',
+  },
   verification_failed: { title: 'Verification needs another look', body: () => 'Open Stripe to try verification again.' },
   circle_invite: { title: 'You’re invited', body: data => `${data.inviterName || 'A neighbor'} invited you to ${data.circleName || 'a circle'}.` },
   rank_ready: { title: 'Your neighbor rating is ready', body: data => data.body },
@@ -295,7 +299,8 @@ export async function sendNotification(userId, type, data, options = {}) {
     }
 
     let title = data.rejoin && type === 'join_request' ? 'Rejoin request'
-      : data.rejoin && type === 'join_approved' ? 'Welcome back' : template.title;
+      : data.rejoin && type === 'join_approved' ? 'Welcome back'
+      : typeof template.title === 'function' ? template.title(data) : template.title;
     let body = typeof template.body === 'function' ? template.body(data) : template.body;
     let queue = null;
     const listingId = options.listingId || data.listingId;

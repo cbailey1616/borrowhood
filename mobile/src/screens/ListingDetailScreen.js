@@ -35,6 +35,7 @@ import ShimmerImage from '../components/ShimmerImage';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
+import { showPostWarning } from '../components/PostingRules';
 import { haptics } from '../utils/haptics';
 import api from '../services/api';
 import { COLORS, CONDITION_LABELS, SPACING, RADIUS, TYPOGRAPHY, ANIMATION } from '../utils/config';
@@ -248,7 +249,12 @@ export default function ListingDetailScreen({ route, navigation }) {
       if (isCurrent()) showToast(paused ? 'Listing resumed' : 'Listing paused', 'success');
       await fetchListing();
     } catch (error) {
-      if (isCurrent()) showError({ message: error.message || 'Couldn’t update your listing. Please try again.' });
+      if (!isCurrent()) return;
+      if (paused && showPostWarning(error, showError, {
+        action: 'resume',
+        onEdit: () => { if (isCurrent()) navigation.navigate('EditListing', { listing }); },
+      })) return;
+      showError({ message: error.message || 'Couldn’t update your listing. Please try again.' });
     } finally {
       if (statusUpdate.current === isCurrent) {
         statusUpdate.current = null;

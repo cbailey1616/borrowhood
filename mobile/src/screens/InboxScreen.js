@@ -107,7 +107,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const cellWidth = (width - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
   const renderCell = render => info => <View style={columns > 1 ? { width: cellWidth } : undefined}>{render(info)}</View>;
   const { user, requestPushPermission } = useAuth();
-  const { showToast } = useError();
+  const { showToast, showError } = useError();
   const [activeTab, setActiveTab] = useState(route?.params?.tab === 'messages' ? 0 : 1);
   const [loadedNotifications, setNotifications] = useState([]);
   const [loadedConversations, setConversations] = useState([]);
@@ -129,6 +129,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [reading, setReading] = useState(false);
   const [optionsVisible, setOptionsVisible] = useState(false);
+  const [removalNotice, setRemovalNotice] = useState(null);
   const [exchangeCount, setExchangeCount] = useState(undefined);
   const [unconfirmed, setUnconfirmed] = useState([]);
   const [needsYou, setNeedsYou] = useState(undefined);
@@ -169,6 +170,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     setReading(false);
     setHasMore(false);
     setOptionsVisible(false);
+    setRemovalNotice(null);
     setIsLoading(true);
     return () => { rowReads.current = new Map(); };
   }, [user?.id]);
@@ -418,16 +420,31 @@ export default function InboxScreen({ navigation, route, onRead }) {
   };
 
   const handleNotificationPress = (item) => {
-    const destination = item.destination || notificationDestination(item);
-    if (destination) nav.navigate(destination.name, destination.params);
+    if (item.type === 'post_removed') {
+      setRemovalNotice({ id: item.id, title: item.title, body: item.body, userId: user?.id });
+    } else {
+      const destination = item.destination || notificationDestination(item);
+      if (destination) nav.navigate(destination.name, destination.params);
+    }
     if (!item.isRead) markRowRead(item, { silent: true });
+  };
+
+  const requestReview = async () => {
+    if (!removalNotice || accountId.current !== removalNotice.userId) return;
+    const reference = encodeURIComponent(`Borrowhood notice ${removalNotice.id}`);
+    try {
+      await Linking.openURL(`mailto:chris@borrowhood.net?subject=Review%20my%20removed%20post&body=${reference}`);
+    } catch {
+      if (accountId.current !== removalNotice.userId) return;
+      showError({ title: 'Couldn’t open your email app', message: 'To request a review, email chris@borrowhood.net.' });
+    }
   };
 
   const renderNotification = ({ item }) => (
     <InboxRow
       onPress={() => handleNotificationPress(item)}
       onRead={!item.isRead && !reading && !pendingReads.has(`activity:${item.id}`) ? () => markRowRead(item) : undefined}
-      accessibilityLabel={item.exchange ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
+      accessibilityLabel={item.exchange || item.type === 'post_removed' ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
     >
       <View style={styles.iconContainer}>
         {item.exchange ? (
@@ -446,13 +463,13 @@ export default function InboxScreen({ navigation, route, onRead }) {
       </View>
       <View style={styles.content}>
         <View style={styles.rowHeader}>
-          <Text maxFontSizeMultiplier={1.4} style={[styles.activityTitle, !item.isRead && styles.nameUnread]} numberOfLines={2}>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.activityTitle, !item.isRead && styles.nameUnread]} numberOfLines={item.type === 'post_removed' ? undefined : 2}>
             {item.title}
           </Text>
           <Text maxFontSizeMultiplier={1.4} style={styles.time}>{getTimeAgo(item.createdAt)}</Text>
           {!item.isRead && <View style={styles.unreadDot} />}
         </View>
-        <Text style={[styles.lastMessage, item.queueListingId && styles.queueDescription]} numberOfLines={3}>{item.body}</Text>
+        <Text style={[styles.lastMessage, item.queueListingId && styles.queueDescription]} numberOfLines={item.type === 'post_removed' ? undefined : 3}>{item.body}</Text>
         {!!publicReplyRoute(item) && <Text style={styles.listingText}>Comment on a post</Text>}
       </View>
       <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
@@ -535,7 +552,6 @@ export default function InboxScreen({ navigation, route, onRead }) {
           ]}
           selectedIndex={activeTab === 1 ? 0 : 1}
           onIndexChange={index => { tabChosen.current = true; setActiveTab(index === 0 ? 1 : 0); }}
-          style={styles.segmented}
         />
       </WoodlandHeader>
 
@@ -636,6 +652,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
           }
         />
       )}
+      {removalNotice && <ActionSheet isVisible onClose={() => setRemovalNotice(null)} variant="confirmation"
+        title={removalNotice.title} message={removalNotice.body}
+        actions={[{ label: 'Request review', primary: true, onPress: requestReview }]}
+      />}
       <ActionSheet isVisible={optionsVisible} onClose={() => setOptionsVisible(false)} title="Inbox options" variant="options"
         actions={[
           { label: 'Unread only', selected: unreadOnly, icon: <Ionicons name="mail-unread" size={24} color={COLORS.primary} />, onPress: () => {
@@ -661,9 +681,6 @@ const styles = StyleSheet.create({
   titleRow: { marginBottom: SPACING.xs },
   skeletonContainer: {
     padding: SPACING.lg,
-  },
-  segmented: {
-    marginTop: SPACING.sm,
   },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   optionsButton: {

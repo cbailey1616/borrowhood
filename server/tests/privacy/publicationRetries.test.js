@@ -26,6 +26,7 @@ vi.mock('../../src/services/discussionNotifications.js', () => ({ notifyThreadPa
 vi.mock('../../src/services/imageAnalysis.js', () => ({ analyzeItemImage: vi.fn() }));
 import { ensurePublicationSchema, publishOnce } from '../../src/services/publicationReceipts.js';
 import { sendNotification } from '../../src/services/notifications.js';
+import { prohibitedPost } from '../../src/services/contentPolicy.js';
 import { notifyThreadParticipants } from '../../src/services/discussionNotifications.js';
 import listings from '../../src/routes/listings.js';
 import requests from '../../src/routes/requests.js';
@@ -63,6 +64,34 @@ beforeEach(async () => {
   await state.db.query('INSERT INTO users(id) VALUES($1),($2)', [owner, neighbor]);
   await state.db.query("INSERT INTO listings(id,owner_id,title) VALUES($1,$2,'Ladder')", [item, owner]);
   await state.db.query("INSERT INTO item_requests(id,user_id,title) VALUES($1,$2,'Drill')", [wanted, owner]);
+});
+
+it.each([
+  ['post', '/listings', { title: 'Stolen property for sale' }],
+  ['post', '/requests', { title: 'Wanted', description: 'Looking for a gun' }],
+  ['patch', '/listings/' + item, { description: 'Stolen goods' }],
+  ['patch', '/requests/' + wanted, { title: 'Firearms' }],
+])('returns an editable warning before any writes for %s %s', async (method, path, body) => {
+  const response = await request(app)[method](path).set('x-user', owner).send(body).expect(422);
+  expect(response.body).toMatchObject({ code: 'CONTENT_NOT_ALLOWED', error: expect.stringMatching(/posting rules/i) });
+  expect(response.body.error).not.toMatch(/community|neighborhood/i); // Older versions use these words for navigation.
+  expect(await count('publication_receipts')).toBe(0);
+  expect(await count('listings')).toBe(1);
+  expect(await count('item_requests')).toBe(1);
+  expect(sendNotification).not.toHaveBeenCalled();
+});
+
+it.each(['Hot glue gun', 'Nail gun', 'Heat-gun', 'Garden tools', 'Toy water guns', 'Gun safe',
+  'Shotgun microphone', 'Weed trimmer', 'Top Gun DVD'])('allows everyday items such as %s', title => {
+  expect(prohibitedPost(title, 'Needed for the weekend')).toBe(false);
+});
+
+it('can publish the corrected draft with the original photo and request ID', async () => {
+  const draft = { title: 'Stolen property', photos: ['photo-one'], condition: 'good', isFree: true, clientRequestId: randomUUID() };
+  await post('/listings', draft).expect(422);
+  await post('/listings', { ...draft, title: 'Hot glue gun' }).expect(201);
+  expect(await count('publication_receipts')).toBe(1);
+  expect(await count('listing_photos')).toBe(1);
 });
 
 it.each([

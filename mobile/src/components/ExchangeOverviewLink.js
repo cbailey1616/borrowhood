@@ -4,10 +4,12 @@ import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
-export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, testID, flat = false }) {
+export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, testID }) {
   const title = 'Your exchanges';
-  const summary = typeof count === 'number' ? needsYou ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you` : `${count} active` : null;
-  return <HapticPressable testID={testID} onPress={onPress} style={[styles.shortcut, flat && styles.flat]}
+  const needsAction = count > 0 && needsYou > 0;
+  const summary = needsAction ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`
+    : typeof count === 'number' ? `${count} active` : null;
+  return <HapticPressable testID={testID} onPress={onPress} style={[styles.shortcut, needsAction ? styles.highlight : styles.plain]}
     pressedBackgroundColor={COLORS.cardHover}
     accessibilityRole="button" accessibilityLabel={`${title}${summary ? `. ${summary}` : ''}`}>
     <Ionicons name="handshake-outline" size={18} color={COLORS.primary} />
@@ -21,14 +23,14 @@ export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, tes
 
 const styles = StyleSheet.create({
   shortcut: {
-    minHeight: 48, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, gap: SPACING.sm,
-    flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md,
-    backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.md,
+    minHeight: 48, paddingVertical: SPACING.sm, gap: SPACING.sm,
+    flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.sm,
   },
-  flat: {
-    backgroundColor: 'transparent', paddingHorizontal: 0, borderRadius: 0, marginBottom: SPACING.sm,
+  plain: {
+    backgroundColor: 'transparent',
     borderBottomColor: COLORS.separator, borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  highlight: { backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.md, paddingHorizontal: SPACING.md },
   inlineText: {
     flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
     justifyContent: 'space-between', columnGap: SPACING.sm, rowGap: SPACING.xs,

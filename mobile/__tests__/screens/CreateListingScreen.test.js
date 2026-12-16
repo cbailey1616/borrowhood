@@ -1,5 +1,6 @@
 import React from 'react';
-import { Image } from 'react-native';
+import { Image, Linking } from 'react-native';
+import { BASE_URL } from '../../src/utils/config';
 import * as ImagePicker from 'expo-image-picker';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
@@ -38,7 +39,7 @@ describe('CreateListingScreen', () => {
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const params = { initialListingType };
     const screen = render(<Screen navigation={mockNavigation} route={{ params }} />);
-    await screen.findByText('Post to Friends');
+    await screen.findByHintText('Visible to Friends.');
     expect(screen.getByRole('radio', { name: label, checked: true })).toBeTruthy();
     expect(Boolean(screen.queryByLabelText('Sale price'))).toBe(label === 'Sell');
     const changed = label === 'Lend' ? 'Sell' : 'Lend';
@@ -122,7 +123,7 @@ describe('CreateListingScreen', () => {
     ImagePicker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///cropped-camera.jpg' }] }).mockResolvedValueOnce({ canceled: true });
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await screen.findByText('Post to Friends');
+    await screen.findByHintText('Visible to Friends.');
     fireEvent.press(screen.getByLabelText('Add photos'));
     await act(async () => fireEvent.press(screen.getByText('Camera')));
     expect(ImagePicker.launchCameraAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: true }));
@@ -143,7 +144,7 @@ describe('CreateListingScreen', () => {
     expect(screen.queryByLabelText('Only me')).toBeNull();
     expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
     fireEvent.press(screen.getByLabelText('Town'));
-    expect(screen.getByLabelText('Post to Town (Upton)')).toBeEnabled();
+    expect(screen.getByHintText('Visible to Town (Upton).')).toBeEnabled();
     fireEvent.press(screen.getByLabelText('Town'));
     expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
   });
@@ -175,13 +176,13 @@ describe('CreateListingScreen', () => {
     expect(second.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
     expect(second.getByTestId('CreateListing.button.submit')).toBeDisabled();
     fireEvent.press(second.getByLabelText('Friends'));
-    expect(second.getByLabelText('Post to Friends')).toBeEnabled();
+    expect(second.getByHintText('Visible to Friends.')).toBeEnabled();
   });
   it('keeps the form open on a storage error and allows a second save without publishing', async () => {
     saveDraft.mockRejectedValue(new Error('Device full'));
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await screen.findByText('Post to Friends');
+    await screen.findByHintText('Visible to Friends.');
     fireEvent.press(screen.getByLabelText('Add a description'));
     fireEvent.changeText(screen.getByLabelText('Listing description'), 'In the shed');
     await act(async () => fireEvent.press(screen.getByLabelText('Save as draft')));
@@ -197,7 +198,7 @@ describe('CreateListingScreen', () => {
     readDraft.mockResolvedValueOnce({ title: 'My drill', photos: ['file:///tool.jpg'], visibility: [] });
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    await screen.findByText('Post to Friends');
+    await screen.findByHintText('Visible to Friends.');
     fireEvent.press(screen.getByLabelText('Friends'));
     fireEvent.changeText(screen.getByLabelText('Listing title'), '   ');
     expect(screen.getByLabelText('Save as draft')).toBeDisabled();
@@ -220,13 +221,13 @@ describe('CreateListingScreen', () => {
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
 
-    await screen.findByText('Post to Maplewood Estates');
+    await screen.findByHintText('Visible to Maplewood Estates.');
     expect(screen.getByLabelText('Maplewood Estates').props.accessibilityState.checked).toBe(true);
     expect(screen.getByLabelText('Friends').props.accessibilityState.checked).toBe(false);
     expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
     if (optIn) fireEvent.press(screen.getByLabelText('Town'));
     await act(async () => { useFocusEffect.mock.calls[1][0](); });
-    expect(screen.getByLabelText(optIn ? 'Post to Maplewood Estates and Town (Upton)' : 'Post to Maplewood Estates')).toBeEnabled();
+    expect(screen.getByHintText(optIn ? 'Visible to Maplewood Estates and Town (Upton).' : 'Visible to Maplewood Estates.')).toBeEnabled();
     fireEvent.changeText(screen.getByLabelText('Listing title'), 'A ladder');
     fireEvent.press(screen.getByLabelText('Add photos'));
     await act(async () => fireEvent.press(screen.getByText('Camera')));
@@ -253,7 +254,7 @@ describe('CreateListingScreen', () => {
       expect(screen.queryByLabelText('Only me')).toBeNull();
       expect(screen.getByTestId('CreateListing.button.submit')).toBeDisabled();
       fireEvent.press(screen.getByLabelText('Friends'));
-      expect(screen.getByLabelText('Post to Friends')).toBeEnabled();
+      expect(screen.getByHintText('Visible to Friends.')).toBeEnabled();
     }
   });
   it('leaves a relist unshared and saves its prefilled details even before editing', async () => {
@@ -342,8 +343,10 @@ describe('CreateListingScreen', () => {
   it('defaults to sharing a new listing with friends when no wider audience is available', async () => {
     api.getFriends.mockResolvedValue([{ id: 'friend-1' }]);
     const CreateListingScreen = require('../../src/screens/CreateListingScreen').default;
-    const { getByText } = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
-    await waitFor(() => expect(getByText('Post to Friends')).toBeTruthy());
+    const { findByHintText } = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
+    const submit = await findByHintText('Visible to Friends.');
+    expect(submit).toHaveProp('accessibilityLabel', 'Post item');
+    expect(submit).toHaveTextContent(/^Post item$/);
   });
 
   it('validates required fields on submit', async () => {
@@ -356,10 +359,27 @@ describe('CreateListingScreen', () => {
     expect(mockShowError).not.toHaveBeenCalled();
   });
 
-  it('add photo button exists', () => {
+  it('centers the photo prompt and replaces the limit with a count beside thumbnails', async () => {
     const CreateListingScreen = require('../../src/screens/CreateListingScreen').default;
-    const { getByTestId } = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
-    expect(getByTestId('CreateListing.button.addPhoto')).toBeTruthy();
+    const screen = render(<CreateListingScreen navigation={mockNavigation} route={route} />);
+    const addPhotos = () => screen.getByRole('button', { name: 'Add photos' });
+    await waitFor(() => expect(addPhotos()).not.toBeDisabled());
+    expect(addPhotos()).toHaveStyle({ alignItems: 'center', justifyContent: 'center' });
+    expect(screen.getByText('1–10 photos')).toHaveStyle({ textAlign: 'center' });
+
+    const photos = Array.from({ length: 10 }, (_, i) => ({ uri: `file:///photo-${i}.jpg` }));
+    const choose = async assets => {
+      ImagePicker.launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets });
+      fireEvent.press(addPhotos());
+      await act(async () => fireEvent.press(screen.getByText('Gallery')));
+    };
+    await choose(photos.slice(0, 2));
+    expect(screen.queryByText('1–10 photos')).toBeNull();
+    expect(screen.getByText('2 of 10 photos')).toHaveStyle({ textAlign: 'center' });
+    expect(addPhotos()).toHaveStyle({ alignItems: 'center', justifyContent: 'center' });
+    await choose(photos.slice(2));
+    expect(screen.getByText('10 of 10 photos')).toBeTruthy();
+    expect(screen.queryByLabelText('Add photos')).toBeNull();
   });
 
   it('does not show rental fee or deposit controls during the free launch', () => {
@@ -368,6 +388,32 @@ describe('CreateListingScreen', () => {
     expect(queryByTestId('CreateListing.toggle.rentalFee')).toBeNull();
     expect(queryByTestId('CreateListing.toggle.deposit')).toBeNull();
   });
+});
+
+it('links to the posting rules and keeps the draft and photo when publication is blocked', async () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+  const message = 'This item isn’t allowed under the community rules.';
+  api.createListing.mockRejectedValueOnce(Object.assign(new Error(message), { code: 'CONTENT_NOT_ALLOWED', status: 422 }));
+  api.uploadImages.mockResolvedValueOnce(['https://example.com/photo.jpg']);
+  readDraft.mockResolvedValueOnce({ title: 'My item', photos: ['file:///photo.jpg'], visibility: ['close_friends'] });
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);
+  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  await act(async () => fireEvent.press(screen.getByRole('link', { name: /what’s allowed/ })));
+  expect(open).toHaveBeenCalledWith(`${BASE_URL}/terms#prohibited-items`);
+  expect(api.createListing).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(screen.getByTestId('CreateListing.button.submit')));
+  expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'validation', title: 'Post wasn’t published', message, primaryAction: 'Edit post', secondaryAction: 'View posting rules',
+  }));
+  await act(async () => mockShowError.mock.calls[0][0].onSecondaryPress());
+  expect(open).toHaveBeenCalledTimes(2);
+  open.mockRestore();
+  expect(deleteDraft).not.toHaveBeenCalled();
+  expect(mockNavigation.goBack).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue('My item')).toBeTruthy();
+  expect(screen.UNSAFE_getAllByType(Image).some(image => image.props.source?.uri === 'file:///photo.jpg')).toBe(true);
+  expect(screen.getByTestId('CreateListing.button.submit')).toBeEnabled();
 });
 
 it('retries a lost publication response with the original photo and submission ID', async () => {
@@ -407,7 +453,10 @@ it('sends a private offer without publishing to any audience', async () => {
   expect(screen.queryByLabelText('Save as draft')).toBeNull();
   fireEvent.press(screen.getByLabelText('Add photos'));
   await act(async () => fireEvent.press(screen.getByText('Camera')));
-  await act(async () => fireEvent.press(screen.getByLabelText('Send private offer')));
+  const offer = screen.getByLabelText('Send private offer');
+  expect(offer).toHaveTextContent(/^Send private offer$/);
+  expect(offer.props.accessibilityHint).toBeFalsy();
+  await act(async () => fireEvent.press(offer));
   expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
     requestMatchId: 'request-1', visibility: ['private'], townPreviewEnabled: false, communityId: undefined,
   }));
@@ -424,7 +473,7 @@ it('starts in the group being browsed, allows a switch, and links to the posted 
   ImagePicker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///ladder.jpg' }] });
   api.uploadImages.mockResolvedValueOnce(['https://example.com/ladder.jpg']);
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
-  await screen.findByText('Post to Maplewood');
+  await screen.findByHintText('Visible to Maplewood.');
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
   fireEvent.press(screen.getByRole('checkbox', { name: 'Maplewood' }));
   fireEvent.press(screen.getByText('Brookside'));
@@ -433,7 +482,7 @@ it('starts in the group being browsed, allows a switch, and links to the posted 
   fireEvent.press(screen.getByLabelText('Add photos'));
   await act(async () => fireEvent.press(screen.getByText('Camera')));
   expect(screen.getByRole('button', { name: 'Remove photo 1' })).toBeTruthy();
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Brookside')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Brookside.')));
   expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
     communityId: 'brook', communityIds: ['brook'], visibility: ['neighborhood'], townPreviewEnabled: false,
   }));
@@ -448,10 +497,31 @@ it('resumes the named group saved in the draft regardless of feed context or gro
   readDraft.mockResolvedValueOnce({ title: 'Saw', visibility: ['neighborhood'], audienceCommunityId: 'maple' });
   const Screen = require('../../src/screens/CreateListingScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'brook' } }} />);
-  await screen.findByText('Post to Brookside');
+  await screen.findByHintText('Visible to Brookside.');
   fireEvent.press(await screen.findByText('Resume unfinished item'));
-  expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Maplewood.')).toBeEnabled();
   expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+});
+
+it('keeps the action short when sharing with two long neighborhood names, town and friends', async () => {
+  mockUser.city = 'Upton'; mockUser.state = 'MA';
+  const first = 'Maplewood Estates Community Association';
+  const second = 'Brookside Neighbors and Families';
+  api.getCommunities.mockResolvedValue([{ id: 'maple', name: first }, { id: 'brook', name: second }]);
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
+  await screen.findByHintText(`Visible to ${first}.`);
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText(second));
+  fireEvent.press(screen.getByText('Done'));
+  fireEvent.press(screen.getByLabelText('Town'));
+  fireEvent.press(screen.getByLabelText('Friends'));
+
+  expect(screen.getByText(`${first} and ${second}`)).toBeTruthy();
+  const submit = screen.getByHintText(`Visible to ${first}, ${second}, Town (Upton) and Friends.`);
+  expect(submit).toBeEnabled();
+  expect(submit).toHaveProp('accessibilityLabel', 'Post item');
+  expect(submit).toHaveTextContent(/^Post item$/);
 });
 
 it('posts one giveaway to the two chosen neighborhoods, with a single receipt', async () => {
@@ -462,14 +532,14 @@ it('posts one giveaway to the two chosen neighborhoods, with a single receipt', 
   const screen = render(<Screen navigation={mockNavigation} route={{ params: {
     initialCommunityId: 'maple', initialListingType: 'giveaway',
   } }} />);
-  await screen.findByText('Post to Maplewood');
+  await screen.findByHintText('Visible to Maplewood.');
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
   fireEvent.press(screen.getByText('Brookside'));
   fireEvent.press(screen.getByText('Done'));
   fireEvent.changeText(screen.getByLabelText('Listing title'), 'Flower pots');
   fireEvent.press(screen.getByLabelText('Add photos'));
   await act(async () => fireEvent.press(screen.getByText('Camera')));
-  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  await act(async () => fireEvent.press(screen.getByHintText('Visible to Maplewood and Brookside.')));
   expect(api.createListing).toHaveBeenCalledTimes(1);
   expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
     listingType: 'giveaway', communityIds: ['maple', 'brook'], communityId: undefined,
@@ -484,7 +554,7 @@ it('resumes only saved neighborhoods without adding the one being browsed', asyn
   readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
   const Screen = require('../../src/screens/CreateListingScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'pine' } }} />);
-  await screen.findByText('Post to Pine Hill');
+  await screen.findByHintText('Visible to Pine Hill.');
   fireEvent.press(await screen.findByText('Resume unfinished item'));
-  expect(screen.getByLabelText('Post to Maplewood and Brookside')).toBeEnabled();
+  expect(screen.getByHintText('Visible to Maplewood and Brookside.')).toBeEnabled();
 });

@@ -9,7 +9,12 @@ vi.mock('../../src/utils/db.js', () => ({ query: (...args) => state.db.query(...
 vi.mock('../../src/middleware/auth.js', () => ({ authenticate: (req,res,next) => {
   if (!req.headers['x-user']) return res.sendStatus(401); req.user={ id:req.headers['x-user'] }; next();
 } }));
-vi.mock('../../src/services/notifications.js', () => ({ sendNotification: vi.fn() }));
+vi.mock('../../src/services/notifications.js', async () => {
+  const { sendNotification } = await vi.importActual('../../src/services/notifications.js');
+  return { sendNotification: vi.fn((userId, type, ...args) =>
+    type === 'post_removed' ? sendNotification(userId, type, ...args) : undefined) };
+});
+import { ACTIVITY_SQL } from '../../src/services/notificationPreferences.js';
 import { resolveReportContent } from '../../src/services/contentReports.js';
 import safety from '../../src/routes/safety.js';
 import discussions from '../../src/routes/discussions.js';
@@ -23,6 +28,11 @@ beforeAll(async () => {
   state.db=new PGlite();
   await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY, city TEXT DEFAULT 'Upton', state TEXT DEFAULT 'MA', is_verified BOOLEAN DEFAULT false,
     status TEXT DEFAULT 'pending', is_admin BOOLEAN DEFAULT false, first_name TEXT DEFAULT 'Neighbor', last_name TEXT, display_name TEXT, profile_photo_url TEXT);
+    CREATE TABLE notifications(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+      type TEXT, title TEXT, body TEXT, from_user_id UUID, transaction_id UUID, listing_id UUID, request_id UUID,
+      conversation_id UUID, dispute_id UUID, discussion_id UUID, thread_id UUID, circle_id UUID,
+      push_data JSONB DEFAULT '{}', dedupe_key TEXT, is_read BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT NOW());
+    CREATE UNIQUE INDEX notification_dedupe ON notifications(user_id,dedupe_key) WHERE dedupe_key IS NOT NULL;
     CREATE TABLE user_blocks(user_id UUID,blocked_id UUID,PRIMARY KEY(user_id,blocked_id));
     CREATE TABLE listings(id UUID PRIMARY KEY, owner_id UUID, title TEXT DEFAULT 'Ladder',description TEXT DEFAULT 'Borrow me',visibility TEXT DEFAULT 'town',
       community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true, community_ids UUID[]);
@@ -67,17 +77,50 @@ it.each(['other-town','private','self','missing'])('does not allow guessed repor
   const res=await call('post',`/safety/content/listing/${mode==='missing'?randomUUID():item}/report`,mode==='self'?owner:viewer).send({reason:'Harassment'});
   expect(res.status).toBe(404);expect((await state.db.query('SELECT * FROM safety_reports')).rows).toHaveLength(0);
 });
-it('removes the reported post and its photos without deleting exchange records',async()=>{
-  await state.db.query("INSERT INTO listing_photos VALUES($1,'private-photo',0)",[item]);
-  await call('post',`/safety/content/listing/${item}/report`).send({reason:'Inappropriate content'}).expect(200);
-  const [report]=(await state.db.query('SELECT * FROM safety_reports')).rows;
-  const moderator=randomUUID();
-  await state.db.query('INSERT INTO users(id,is_admin) VALUES($1,true)',[moderator]);
-  await reviewSafetyReport(moderator,report.id,{action:'remove_content',note:'Photo violates community rules.',version:0});
-  const [row]=(await state.db.query('SELECT * FROM listings')).rows;
-  expect(row.status).toBe('deleted');expect(row.moderation_removed_at).toBeTruthy();
+// The route rate-limits per member. Use fresh neighbors for each scenario.
+async function neighbors() {
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  await state.db.query('INSERT INTO users(id) VALUES($1),($2),($3)', ids);
+  return ids;
+}
+const flag = (member, kind = 'listing', id = item, reason = 'Unsafe behavior') =>
+  call('post', `/safety/content/${kind}/${id}/report`, member).send({ reason }).expect(200, { ok: true });
+
+async function expectRemovalNotice(kind, id) {
+  const { rows } = await state.db.query(`SELECT *, (${ACTIVITY_SQL}) AS in_activity FROM notifications`);
+  expect(rows).toHaveLength(1);
+  const actions = (await state.db.query("SELECT notice_id FROM safety_review_actions WHERE action='remove_content'")).rows;
+  expect(actions.length).toBeGreaterThan(0);
+  for (const action of actions) expect(action.notice_id).toBe(rows[0].id);
+  expect(rows[0]).toMatchObject({
+    user_id: owner, type: 'post_removed', dedupe_key: `post_removed:${kind}:${id}`,
+    in_activity: true, is_read: false, push_data: null, from_user_id: null,
+    listing_id: null, request_id: null, transaction_id: null, conversation_id: null,
+    discussion_id: null, thread_id: null, circle_id: null, dispute_id: null,
+    title: expect.stringMatching(kind === 'listing' ? /listing/i : /Wanted/i),
+    body: expect.stringMatching(/review/i),
+  });
+  expect(`${rows[0].title} ${rows[0].body}`).not.toMatch(
+    /private-photo|stolen property for sale|buy cocaine|photo violates|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+}
+it.each(['listing', 'request'])('removes a reported %s and its photos on staff review and notifies only the author', async kind => {
+  const [reporter, moderator] = await neighbors();
+  const listing = kind === 'listing';
+  const id = listing ? item : wanted;
+  if (listing) await state.db.query("INSERT INTO listing_photos VALUES($1,'private-photo',0)", [item]);
+  else await state.db.exec("UPDATE item_requests SET photo_url='private-photo'");
+  await flag(reporter, kind, id, 'Inappropriate content');
+  const [report] = (await state.db.query('SELECT * FROM safety_reports')).rows;
+  await state.db.query('UPDATE users SET is_admin=true WHERE id=$1', [moderator]);
+  await reviewSafetyReport(moderator, report.id, { action: 'remove_content', note: 'Photo violates community rules.', version: 0 });
+  const [row] = (await state.db.query(`SELECT * FROM ${listing ? 'listings' : 'item_requests'}`)).rows;
+  expect(row).toMatchObject(listing ? { status: 'deleted' } : { status: 'closed', photo_url: null });
+  expect(row.moderation_removed_at).toBeTruthy();
   expect((await state.db.query('SELECT * FROM listing_photos')).rows).toHaveLength(0);
   expect((await state.db.query('SELECT content_snapshot FROM safety_reports')).rows[0].content_snapshot.photos).toEqual(['private-photo']);
+  expect((await state.db.query('SELECT admin_id, automated FROM safety_review_actions')).rows)
+    .toEqual([{ admin_id: moderator, automated: false }]);
+  await expectRemovalNotice(kind, id);
 });
 it('refuses reports of neighborhood messages predating membership or after removal',async()=>{
   await state.db.query('INSERT INTO communities(id) VALUES($1)',[channel]);
@@ -223,4 +266,119 @@ it('does not expose report status for inaccessible content or another reporter',
  await state.db.query("UPDATE listings SET visibility='private'");
  await call('get',`/safety/content/listing/${item}/report`).expect(404);
  await request(app).get(`/safety/content/listing/${item}/report`).expect(401);
+});
+
+it.each(['listing', 'request'])('removes a prohibited %s after simultaneous reports from two members', async kind => {
+  const [first, second] = await neighbors();
+  const listing = kind === 'listing';
+  const id = listing ? item : wanted;
+  const table = listing ? 'listings' : 'item_requests';
+  if (listing) {
+    await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+    await state.db.query("INSERT INTO listing_photos VALUES($1,'private-photo',0)", [id]);
+  } else {
+    await state.db.exec("UPDATE item_requests SET description='Buy cocaine', photo_url='private-photo'");
+  }
+  await state.db.query(`INSERT INTO listing_discussions(id,${kind}_id,user_id,parent_id)
+    VALUES($1,$2,$3,NULL),($4,$2,$3,$1)`, [root, id, owner, reply]);
+  await Promise.all([flag(first, kind, id), flag(second, kind, id, 'Inappropriate content')]);
+
+  const [post] = (await state.db.query(`SELECT * FROM ${table} WHERE id=$1`, [id])).rows;
+  expect(post.moderation_removed_at).toBeTruthy();
+  expect(post).toMatchObject(listing ? { status: 'deleted', is_available: false } : { status: 'closed', photo_url: null });
+  expect((await state.db.query('SELECT * FROM listing_photos')).rows).toHaveLength(0);
+  expect((await state.db.query('SELECT id FROM listing_discussions WHERE is_hidden AND hidden_at IS NOT NULL')).rows).toHaveLength(2);
+  expect((await state.db.query('SELECT status FROM users WHERE id=$1', [owner])).rows[0].status).toBe('pending');
+
+  const { rows } = await state.db.query(`SELECT r.reporter_id, r.status, r.version, r.content_snapshot, a.action, a.admin_id, a.automated
+    FROM safety_reports r LEFT JOIN safety_review_actions a ON r.id=a.report_id`);
+  expect(rows).toHaveLength(2);
+  expect(rows.map(r => r.reporter_id)).toEqual(expect.arrayContaining([first, second]));
+  for (const row of rows) {
+    expect(row).toMatchObject({ status: 'reviewed', version: 1, action: 'remove_content', admin_id: null, automated: true });
+    expect(row.content_snapshot.photos).toEqual(['private-photo']);
+    expect(row.content_snapshot).toMatchObject(listing ? { title: 'Stolen property for sale' } : { content: 'Buy cocaine' });
+  }
+  await expectRemovalNotice(kind, id);
+});
+
+it('does not count retries by one member or reports already dismissed by staff', async () => {
+  const [first, second, moderator] = await neighbors();
+  await state.db.query('UPDATE users SET is_admin=true WHERE id=$1', [moderator]);
+  await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+  await Promise.all([flag(first), flag(first)]);
+  const reports = (await state.db.query('SELECT * FROM safety_reports')).rows;
+  expect(reports).toHaveLength(1);
+  expect(reports[0].status).toBe('open');
+  await reviewSafetyReport(moderator, reports[0].id, { action: 'dismiss', note: 'Dismissed after review.', version: 0 });
+  await flag(second);
+  expect((await state.db.query('SELECT status, moderation_removed_at FROM listings')).rows[0])
+    .toEqual({ status: 'active', moderation_removed_at: null });
+  expect((await state.db.query('SELECT action FROM safety_review_actions')).rows).toEqual([{ action: 'dismiss' }]);
+  expect((await state.db.query('SELECT id FROM notifications')).rows).toHaveLength(0);
+});
+
+it('counts reports per post, even when a listing and a request have the same ID', async () => {
+  const [first, second, third] = await neighbors();
+  const other = randomUUID();
+  await state.db.query('INSERT INTO listings(id,owner_id) VALUES($1,$2)', [other, owner]);
+  await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+  await state.db.query("UPDATE item_requests SET id=$1, title='Stolen property for sale'", [item]);
+  await flag(first);
+  await flag(second, 'request', item);
+  await flag(third, 'listing', other);
+  expect((await state.db.query("SELECT id FROM safety_reports WHERE status='open'")).rows).toHaveLength(3);
+  expect((await state.db.query('SELECT * FROM safety_review_actions')).rows).toHaveLength(0);
+  expect((await state.db.query('SELECT id FROM notifications')).rows).toHaveLength(0);
+});
+
+it.each(['ordinary', 'corrected'])('keeps the post visible after three reports (%s)', async scenario => {
+  const [first, second, third] = await neighbors();
+  if (scenario === 'corrected') await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+  await flag(first);
+  await state.db.exec("UPDATE listings SET title='Garden tools'");
+  await flag(second);
+  await flag(third);
+  expect((await state.db.query('SELECT title,status,moderation_removed_at FROM listings')).rows[0])
+    .toEqual({ title: 'Garden tools', status: 'active', moderation_removed_at: null });
+  expect((await state.db.query("SELECT id FROM safety_reports WHERE status='open'")).rows).toHaveLength(3);
+  expect((await state.db.query('SELECT * FROM safety_review_actions')).rows).toHaveLength(0);
+  expect((await state.db.query('SELECT id FROM notifications')).rows).toHaveLength(0);
+});
+
+it('counts only reports of the current post text toward removal', async () => {
+  const [first, second, third] = await neighbors();
+  await flag(first);
+  await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+  await flag(second);
+  expect((await state.db.query('SELECT status FROM listings')).rows).toEqual([{ status: 'active' }]);
+  expect((await state.db.query('SELECT id FROM notifications')).rows).toHaveLength(0);
+  await flag(third);
+  expect((await state.db.query('SELECT status FROM listings')).rows).toEqual([{ status: 'deleted' }]);
+  expect((await state.db.query("SELECT reporter_id FROM safety_reports WHERE status='open'")).rows)
+    .toEqual([{ reporter_id: first }]);
+  await expectRemovalNotice('listing', item);
+});
+
+it.each([
+  ['safety_review_actions', "action <> 'remove_content'"],
+  ['notifications', "type <> 'post_removed'"],
+])('rolls back the report, removal and notice if writing to %s fails', async (table, check) => {
+  const [first, second] = await neighbors();
+  await state.db.exec("UPDATE listings SET title='Stolen property for sale'");
+  await flag(first);
+  await state.db.exec(`ALTER TABLE ${table} ADD CONSTRAINT simulate_failure CHECK (${check})`);
+  try {
+    await call('post', `/safety/content/listing/${item}/report`, second).send({ reason: 'Unsafe behavior' }).expect(500);
+    expect((await state.db.query('SELECT status FROM listings')).rows).toEqual([{ status: 'active' }]);
+    expect((await state.db.query('SELECT status FROM safety_reports')).rows).toEqual([{ status: 'open' }]);
+    expect((await state.db.query('SELECT reporter_id FROM content_report_submissions')).rows).toEqual([{ reporter_id: first }]);
+    expect((await state.db.query('SELECT id FROM safety_review_actions')).rows).toHaveLength(0);
+    expect((await state.db.query('SELECT id FROM notifications')).rows).toHaveLength(0);
+  } finally {
+    await state.db.exec(`ALTER TABLE ${table} DROP CONSTRAINT simulate_failure`);
+  }
+  await flag(second);
+  expect((await state.db.query('SELECT status FROM listings')).rows).toEqual([{ status: 'deleted' }]);
+  await expectRemovalNotice('listing', item);
 });

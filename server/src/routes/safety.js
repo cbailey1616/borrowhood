@@ -1,4 +1,5 @@
-import { resolveReportContent } from '../services/contentReports.js';
+import { lockReportedPost, resolveReportContent } from '../services/contentReports.js';
+import { reviewFlaggedPost } from '../services/safetyReview.js';
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { query, withTransaction } from '../utils/db.js';
@@ -28,17 +29,20 @@ router.post('/content/:type/:id/:action', reportLimit, async (req, res) => {
     return res.status(400).json({ error: 'Choose valid content and a reason.' });
   }
   try {
-    const item = await resolveReportContent(type, id, req.user.id);
     if (action === 'block') {
+      const item = await resolveReportContent(type, id, req.user.id);
       await query('INSERT INTO user_blocks(user_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [req.user.id,item.author]);
     } else {
       await withTransaction(async db => {
+        await lockReportedPost(db, type, id);
+        const item = await resolveReportContent(type, id, req.user.id, db);
         const receipt = await db.query(`INSERT INTO content_report_submissions(reporter_id,content_type,content_id)
           VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING reporter_id`, [req.user.id,type,id]);
         if (!receipt.rows.length) return;
         await db.query(`INSERT INTO safety_reports(reporter_id,reported_id,reason,content_type,content_id,content_snapshot)
           VALUES($1,$2,$3,$4,$5,$6::jsonb)`, [req.user.id,item.author,req.body.reason,type,id,
           JSON.stringify({ title:item.title, content:item.content, photos:item.photos })]);
+        await reviewFlaggedPost(db, type, id, item);
       });
     }
     res.json({ ok: true });

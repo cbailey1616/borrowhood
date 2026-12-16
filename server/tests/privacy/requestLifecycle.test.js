@@ -18,6 +18,7 @@ beforeAll(async () => {
     CREATE TABLE communities (id text PRIMARY KEY, is_active BOOLEAN DEFAULT true);
     CREATE TABLE community_memberships (community_id text, user_id text);
     CREATE TABLE item_requests (id text PRIMARY KEY, user_id text, visibility text, community_id text,
+      moderation_removed_at timestamptz,
       status text DEFAULT 'open', expires_at timestamptz, needed_until date, time_zone text DEFAULT 'UTC', town_preview_enabled boolean DEFAULT false, community_ids text[]);
     CREATE TABLE listing_shares (listing_id text, user_id text, request_id text, revoked_at timestamptz, expires_at timestamptz,
       UNIQUE(listing_id,user_id,request_id));
@@ -30,6 +31,14 @@ beforeEach(async () => {
     INSERT INTO users(id,is_verified,city,state) VALUES ('owner',true,'Upton','MA'), ('neighbor',true,' upton ','ma'), ('outsider',true,'Upton','NY');
     INSERT INTO listings(id,owner_id) VALUES ('drill','owner'), ('private-saw','owner');
     INSERT INTO item_requests(id,user_id,visibility) VALUES ('request','neighbor','town');`);
+});
+
+it('keeps closed history accessible but hides a removed Wanted post even from direct links', async () => {
+  await state.db.exec("UPDATE item_requests SET status='closed', town_preview_enabled=true");
+  expect(await canViewRequest('request', 'owner')).toBe(true);
+  await state.db.exec("UPDATE item_requests SET moderation_removed_at=NOW()");
+  expect(await canViewRequest('request', 'owner')).toBe(false);
+  expect(await canViewRequest('request', 'neighbor')).toBe(false);
 });
 
 it('requires Town identity verification only for borrow listings', async () => {
