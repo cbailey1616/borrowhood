@@ -149,6 +149,11 @@ const DRAWINGS = {
     + p('M14 22L18.2 22.9Q20.2 23.3 20.7 22')
     + rect(2, 17, 5.8, 12, 1.5, panel(c))
     + p('M5.2 10.2L7.4 11.3M26.6 11.3L28.8 10.2', 'stroke-width="1.6"'),
+  // Open arcs leave a clear gap around the parcel at shortcut size.
+  exchange: c => p('M2 15C3 2.6 18 -2.4 27.6 7.6M27.6 2V7.6H22M30 17C29 29.4 14 34.4 4.4 24.4M4.4 30V24.4H10', 'stroke-width="2.4"')
+    + p('M8.8 12.2L16 8.4L23.2 12.2V19.8L16 23.6L8.8 19.8Z', panel(c))
+    + p('M16 16L23.2 12.2V19.8L16 23.6Z', accent(c))
+    + p('M8.8 12.2L16 16L23.2 12.2L16 8.4Z', `fill="${COLORS.artwork.honey33}" fill-opacity="${c.opacity}"`),
   handshake: c => p('M7 10L11 8L15 9L21 8L26 12L24 19L19 25C18 26 16 26 15 25L8 19L6 15Z', panel(c))
     + p('M15 9L12 12C10 14 12 17 14 15L17 13L25 19L22 23L18 26L10 20', accent(c))
     + p('M17 18L22 22M14 21L18 25')
@@ -285,6 +290,7 @@ const PALETTES = {
   heart: [COLORS.artwork.clay08, COLORS.artwork.clay03], home: [COLORS.artwork.sage49, COLORS.artwork.clay04],
   grid: [COLORS.artwork.sage49, COLORS.artwork.wood33],
   'helping-hand': [COLORS.artwork.sage13, COLORS.artwork.clay03],
+  exchange: [COLORS.artwork.wood33, COLORS.artwork.wood16],
   handshake: [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'thumbs-up': [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'balance-scale': [COLORS.artwork.sage40, COLORS.artwork.honey04],

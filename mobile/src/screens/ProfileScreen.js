@@ -250,7 +250,7 @@ export default function ProfileScreen({ navigation, route }) {
             onPress={() => navigation.navigate('TransactionHistory')}
           />
           <GroupedListItem
-            icon="handshake-outline"
+            icon="exchange-outline"
             title="Your exchanges"
             onPress={() => navigation.navigate('Exchanges')}
           />
