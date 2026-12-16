@@ -38,6 +38,38 @@ describe('JoinCommunityScreen', () => {
     const { findByText } = render(<Screen navigation={mockNavigation} />);
     await findByText('Downtown Boston');
   });
+  it('keeps existing memberships and joins only the chosen new neighborhood before returning', async () => {
+    api.getCommunities.mockResolvedValue([
+      { id: 'first', name: 'South Hill', isMember: true },
+      { id: 'second', name: 'Oak Lane', isMember: false },
+      { id: 'third', name: 'Cypress Court', isMember: false },
+    ]);
+    let finish;
+    api.joinCommunity.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const Screen = require('../../src/screens/JoinCommunityScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Joined');
+    expect(screen.queryByRole('button', { name: 'Join South Hill' })).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Join Oak Lane' }));
+    expect(screen.getByRole('button', { name: 'Join Cypress Court' })).toBeDisabled();
+    expect(api.joinCommunity).toHaveBeenCalledTimes(1);
+    expect(api.joinCommunity).toHaveBeenCalledWith('second');
+    expect(mockNavigation.goBack).not.toHaveBeenCalled();
+    await act(async () => finish({ success: true }));
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  });
+  it('returns after creating a neighborhood without trying to join twice', async () => {
+    const Screen = require('../../src/screens/JoinCommunityScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.press(await screen.findByText('Create New Neighborhood'));
+    fireEvent.changeText(screen.getByPlaceholderText(/Maple Street/), 'Oak Lane');
+    fireEvent.press(screen.getByText('Create & Join'));
+    await waitFor(() => expect(mockNavigation.goBack).toHaveBeenCalledTimes(1));
+    expect(api.createCommunity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Oak Lane' }));
+    expect(api.joinCommunity).not.toHaveBeenCalled();
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1);
+  });
   it('shows create new neighborhood option', async () => {
     const Screen = require('../../src/screens/JoinCommunityScreen').default;
     const { findByText } = render(<Screen navigation={mockNavigation} />);
@@ -47,6 +79,20 @@ describe('JoinCommunityScreen', () => {
     const Screen = require('../../src/screens/JoinCommunityScreen').default;
     const { findByPlaceholderText } = render(<Screen navigation={mockNavigation} />);
     await findByPlaceholderText(/search/i);
+  });
+  it('lets an existing member clear a search and find a second neighborhood', async () => {
+    api.getCommunities.mockResolvedValue([
+      { id: 'first', name: 'South Hill', isMember: true },
+      { id: 'second', name: 'Oak Lane', isMember: false },
+    ]);
+    const Screen = require('../../src/screens/JoinCommunityScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const search = await screen.findByPlaceholderText(/search/i);
+    fireEvent.changeText(search, 'unknown');
+    expect(screen.getByText('No matching neighborhoods')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Clear search'));
+    expect(screen.getByText('Joined')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Join Oak Lane' })).toBeEnabled();
   });
 });
 

@@ -1,7 +1,9 @@
 import React from 'react';
 import { ThemedAlert as Alert } from '../../../src/components/ThemedAlert';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent } from '@testing-library/react-native';
 import SharingPicker from '../../../src/components/SharingPicker';
+
+jest.mock('../../../src/hooks/useReduceMotion', () => () => true);
 
 const onChange = jest.fn();
 const onVerify = jest.fn();
@@ -59,6 +61,85 @@ it('keeps all three checked when selected sequentially', () => {
   ['Friends', 'Neighborhood', 'Town'].forEach(label => fireEvent.press(getByLabelText(label)));
   ['Friends', 'Neighborhood', 'Town'].forEach(label =>
     expect(getByLabelText(label).props.accessibilityState.checked).toBe(true));
+});
+
+const communities = [{ id: 'south', name: 'South Hill' }, { id: 'north', name: 'North End' }];
+
+it('shares directly with the only available neighborhood when explicitly checked', () => {
+  const screen = render(<SharingPicker value={['private']} onChange={onChange} communities={[communities[0]]} />);
+  fireEvent.press(screen.getByLabelText('Neighborhood'));
+  expect(screen.queryByText('Choose neighborhoods')).toBeNull();
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['neighborhood'], communityIds: ['south'], circleId: null });
+});
+
+it.each([false, true])('adds a second neighborhood without toggling the audience (request=%s)', request => {
+  const visibility = ['close_friends', 'neighborhood'];
+  const screen = render(<SharingPicker request={request} value={visibility} onChange={onChange}
+    communityName="South Hill" communities={communities} selectedCommunityIds={['south']} />);
+
+  expect(screen.getByRole('checkbox', { name: 'South Hill', checked: true })).toBeTruthy();
+  expect(screen.getByText('Neighborhood')).toBeTruthy();
+  expect(screen.getByText('South Hill')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Change neighborhood' }));
+  expect(screen.getByText('Choose neighborhoods')).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: 'South Hill', checked: true })).toBeTruthy();
+  fireEvent.press(screen.getByText('North End'));
+  expect(screen.getByText('2 selected')).toBeTruthy();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByText('Done'));
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith({ visibility, communityIds: ['south', 'north'], circleId: null });
+  expect(screen.queryByText('Choose neighborhoods')).toBeNull();
+
+  screen.rerender(<SharingPicker request={request} value={visibility} onChange={onChange}
+    communityName="South Hill and North End" communities={communities} selectedCommunityIds={['south', 'north']} />);
+  expect(screen.getByText('Neighborhoods')).toBeTruthy();
+  fireEvent.press(screen.getByText('South Hill and North End'));
+  expect(onChange).toHaveBeenLastCalledWith({ visibility: ['close_friends'], circleId: null });
+});
+
+it('starts with no preselection and keeps the existing audiences on confirmation', () => {
+  const screen = render(<SharingPicker value={['circle', 'town']} circleId="circle-1" onChange={onChange}
+    communities={communities} />);
+  fireEvent.press(screen.getByLabelText('Neighborhood'));
+  expect(screen.getAllByRole('checkbox', { checked: false })).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
+  fireEvent.press(screen.getByText('North End'));
+  fireEvent.press(screen.getByText('South Hill'));
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByText('Done'));
+  expect(onChange).toHaveBeenCalledWith({
+    visibility: ['circle', 'town', 'neighborhood'], communityIds: ['north', 'south'], circleId: 'circle-1',
+  });
+});
+
+it('discards unconfirmed changes on Cancel or accessibility escape and allows replacing a selection', () => {
+  const screen = render(<SharingPicker value={['neighborhood']} onChange={onChange}
+    communityName="South Hill" communities={communities} selectedCommunityIds={['south']} />);
+  for (const cancel of [true, false]) {
+    fireEvent.press(screen.getByLabelText('Change neighborhood'));
+    fireEvent.press(screen.getByRole('checkbox', { name: 'North End', checked: false }));
+    if (cancel) fireEvent.press(screen.getByText('Cancel'));
+    else fireEvent(screen.getByRole('checkbox', { name: 'North End' }), 'accessibilityEscape');
+    expect(screen.queryByText('Choose neighborhoods')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  }
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText('South Hill'));
+  expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
+  fireEvent.press(screen.getByText('North End'));
+  fireEvent.press(screen.getByText('Done'));
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['neighborhood'], communityIds: ['north'], circleId: null });
+});
+
+it('never confirms unavailable memberships or chooses a replacement automatically', () => {
+  const screen = render(<SharingPicker value={['neighborhood']} onChange={onChange}
+    communities={[communities[1]]} selectedCommunityIds={['south']} />);
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
+  fireEvent.press(screen.getByText('North End'));
+  fireEvent.press(screen.getByText('Done'));
+  expect(onChange).toHaveBeenCalledWith({ visibility: ['neighborhood'], communityIds: ['north'], circleId: null });
 });
 
 it('lets unverified users select Town without opening verification', () => {

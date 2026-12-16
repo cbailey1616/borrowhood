@@ -30,12 +30,13 @@ beforeAll(async () => {
     CREATE TABLE listings(id TEXT PRIMARY KEY, owner_id TEXT, title TEXT, status TEXT DEFAULT 'active',
       listing_type TEXT DEFAULT 'lend', is_available BOOLEAN DEFAULT false, privacy_version INT DEFAULT 1,
       visibility TEXT DEFAULT 'close_friends', circle_id TEXT, community_id TEXT, category_id TEXT,
-      town_preview_enabled BOOLEAN DEFAULT false);
+      town_preview_enabled BOOLEAN DEFAULT false, community_ids TEXT[]);
     CREATE TABLE categories(id TEXT, name TEXT);
     CREATE TABLE listing_photos(listing_id TEXT, url TEXT, sort_order INT);
     CREATE TABLE user_blocks(user_id TEXT, blocked_id TEXT);
     CREATE TABLE friendships(user_id TEXT, friend_id TEXT, status TEXT);
     CREATE TABLE lending_circle_members(circle_id TEXT, user_id TEXT, status TEXT);
+    CREATE TABLE communities (id TEXT PRIMARY KEY, is_active BOOLEAN DEFAULT true);
     CREATE TABLE community_memberships(community_id TEXT, user_id TEXT);
     CREATE TABLE item_requests(id TEXT, status TEXT, expires_at TIMESTAMPTZ, needed_until DATE, time_zone TEXT);
     CREATE TABLE listing_shares(listing_id TEXT, user_id TEXT, request_id TEXT, revoked_at TIMESTAMPTZ, expires_at TIMESTAMPTZ);

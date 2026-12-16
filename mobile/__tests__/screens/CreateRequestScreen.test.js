@@ -37,7 +37,7 @@ describe('CreateRequestScreen', () => {
     await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
     expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
       visibility: optIn ? ['neighborhood', 'town'] : ['neighborhood'],
-      communityId: 'community-1', townPreviewEnabled: optIn,
+      communityId: 'community-1', communityIds: ['community-1'], townPreviewEnabled: optIn,
     }));
   });
 
@@ -271,11 +271,13 @@ it('uses the group from Home, lets people change it, and links the receipt to th
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
   await screen.findByText('Post to Maplewood');
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByRole('checkbox', { name: 'Maplewood' }));
   fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Done'));
   fireEvent.changeText(screen.getByLabelText('Item'), 'Party tent');
   await act(async () => fireEvent.press(screen.getByLabelText('Post to Brookside')));
   expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
-    visibility: ['neighborhood'], communityId: 'brook', townPreviewEnabled: false,
+    visibility: ['neighborhood'], communityId: 'brook', communityIds: ['brook'], townPreviewEnabled: false,
   }));
   expect(mockShowToast).toHaveBeenCalledWith('Party tent shared with Brookside.', 'success', null,
     expect.objectContaining({ label: 'View request' }));
@@ -300,6 +302,7 @@ it.each([undefined, 'missing'])('does not guess when the starting group is %s', 
   expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
   fireEvent.press(screen.getByLabelText('Neighborhood'));
   fireEvent.press(screen.getByText('Maplewood'));
+  fireEvent.press(screen.getByText('Done'));
   expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
 });
 
@@ -311,3 +314,85 @@ it.each(['d8e8f301-a1c4-44e4-8c64-aad66f50e365', 'local-template:42'])(
     await act(async () => fireEvent.press(screen.getByTestId('CreateRequest.button.submit')));
     expect(api.createRequest.mock.calls[0][0].projectItemId).toBe(projectItemId.startsWith('local') ? undefined : projectItemId);
   });
+
+it('keeps a Wanted post in the selected neighborhoods on refocus and retry', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  api.createRequest.mockRejectedValueOnce(new Error('Connection lost'));
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Choose who can see your post.');
+  fireEvent.press(screen.getByLabelText('Neighborhood'));
+  fireEvent.press(screen.getByText('Maplewood'));
+  fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Done'));
+  fireEvent.changeText(screen.getByLabelText('Item'), 'Picnic blanket');
+  api.getCommunities.mockResolvedValue([{ id: 'pine', name: 'Pine Hill' }, ...groups]);
+  await act(async () => { useFocusEffect.mock.calls[0][0](); });
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  const attempt = api.createRequest.mock.calls[0][0];
+  expect(attempt).toMatchObject({ visibility: ['neighborhood'], communityIds: ['maple', 'brook'], townPreviewEnabled: false });
+  expect(attempt.communityId).toBeUndefined();
+  expect(saveDraft).toHaveBeenCalledWith('user-1.request.new', expect.objectContaining({
+    audienceCommunityIds: ['maple', 'brook'],
+  }));
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  expect(api.createRequest.mock.calls[1][0]).toEqual(attempt);
+});
+
+it('blocks a partial neighborhood match in a draft, including when other audiences are selected', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'old'] });
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText(/A neighborhood you chose is no longer available/);
+  fireEvent.press(screen.getByLabelText('Friends'));
+  expect(screen.getByTestId('CreateRequest.button.submit')).toBeDisabled();
+  expect(api.createRequest).not.toHaveBeenCalled();
+});
+
+it('summarizes larger selections by count without losing their IDs', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue([...groups, { id: 'pine', name: 'Pine Hill' }]);
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'pine', 'brook'] });
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Maplewood, Pine Hill and 1 more');
+  fireEvent.press(screen.getByLabelText('Post to 3 neighborhoods'));
+  await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({
+    visibility: ['neighborhood'], communityIds: ['maple', 'pine', 'brook'], communityId: undefined,
+  })));
+});
+
+it('rebuilds a failed request if one of two neighborhoods is replaced', async () => {
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue([...groups, { id: 'pine', name: 'Pine Hill' }]);
+  api.createRequest.mockRejectedValueOnce(new Error('Connection lost'));
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
+  const screen = render(<Screen navigation={mockNavigation} />);
+  const submit = await screen.findByLabelText('Post to Maplewood and Brookside');
+  await act(async () => fireEvent.press(submit));
+  expect(api.createRequest.mock.calls[0][0].communityIds).toEqual(['maple', 'brook']);
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Pine Hill'));
+  fireEvent.press(screen.getByText('Done'));
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Pine Hill')));
+  expect(api.createRequest.mock.calls[1][0].communityIds).toEqual(['maple', 'pine']);
+});
+
+it('clears every saved neighborhood when switching to Friends and Town', async () => {
+  mockUser.city = 'Upton'; mockUser.state = 'MA';
+  const Screen = require('../../src/screens/CreateRequestScreen').default;
+  api.getCommunities.mockResolvedValue(groups);
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByLabelText('Post to Maplewood and Brookside');
+  fireEvent.press(screen.getByLabelText('Friends'));
+  fireEvent.press(screen.getByLabelText('Town'));
+  expect(screen.getByLabelText('Post to Maplewood, Brookside, Friends and Town (Upton)')).toBeEnabled();
+  fireEvent.press(screen.getByLabelText('Maplewood and Brookside'));
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Friends and Town (Upton)')));
+  const payload = api.createRequest.mock.calls[0][0];
+  expect(payload.visibility).toEqual(['close_friends', 'town']);
+  expect(payload.communityIds).toBeUndefined();
+  expect(payload.communityId).toBeUndefined();
+});

@@ -32,7 +32,28 @@ it('keeps the empty neighborhood profile plain',async()=>{
  api.getCommunities.mockResolvedValue([]);
  const screen=render(<Screen navigation={navigation}/>);
  await screen.findByText('Find your neighborhood');
+ expect(screen.queryByText('Join another neighborhood')).toBeNull();
  expect(screen.UNSAFE_queryAllByType(WoodlandBackdrop)).toHaveLength(0);
+});
+it('allows another join and refreshes memberships without switching the current neighborhood',async()=>{
+ let focused=true;
+ useFocusEffect.mockImplementation(cb=>React.useEffect(focused?cb:()=>{},[cb,focused]));
+ const screen=render(<Screen navigation={navigation}/>);
+ fireEvent.press(await screen.findByRole('button',{name:'Join another neighborhood'}));
+ expect(navigation.navigate).toHaveBeenCalledWith('JoinCommunity');
+ focused=false;
+ screen.rerender(<Screen navigation={navigation}/>);
+ api.getCommunities.mockResolvedValue([{id:'second',name:'Aspen Grove'},community]);
+ focused=true;
+ screen.rerender(<Screen navigation={navigation}/>);
+ const second=await screen.findByRole('button',{name:'Aspen Grove',selected:false});
+ expect(screen.getByRole('button',{name:'Maple Grove',selected:true})).toBeTruthy();
+ expect(screen.getAllByRole('button',{name:'Join another neighborhood'})).toHaveLength(1);
+ fireEvent.press(second);
+ fireEvent.press(screen.getByLabelText('Neighborhood items'));
+ expect(navigation.navigate).toHaveBeenLastCalledWith('Main',{screen:'Feed',params:{
+  neighborhoodItems:{id:'second',name:'Aspen Grove',requestId:expect.any(String)},
+ }});
 });
 it('reloads a failed cover with a fresh membership response',async()=>{
  api.getCommunities.mockResolvedValueOnce([{...community,bannerUrl:'https://example.com/expired'}])

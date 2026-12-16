@@ -51,7 +51,7 @@ export default function MyCommunityScreen({ navigation, route }) {
   const coverKey = `${user?.id}:${communityId}:${community?.bannerUrl}`;
 
   useLayoutEffect(() => {
-    navigation.setOptions?.({ header: props => <BackHeader navigation={props.navigation} title="My Neighborhood"
+    navigation.setOptions?.({ header: props => <BackHeader navigation={props.navigation} title="My neighborhoods"
       rightElement={canManage ? <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.manage} accessibilityRole="button" accessibilityLabel="Manage neighborhood"
         onPress={() => navigation.navigate('CommunitySettings', { id: communityId })}>
         <Text maxFontSizeMultiplier={1.4} style={styles.manageText}>Manage</Text>
@@ -164,6 +164,12 @@ export default function MyCommunityScreen({ navigation, route }) {
         <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
       </HapticPressable>
       </LayeredCard>
+      <HapticPressable accessibilityRole="button" accessibilityLabel="Join another neighborhood"
+        style={styles.joinAnother} pressedBackgroundColor={COLORS.cardHover}
+        onPress={() => navigation.navigate('JoinCommunity')}>
+        <Ionicons name="add-circle-outline" size={22} color={COLORS.primary} />
+        <Text style={styles.joinText}>Join another neighborhood</Text>
+      </HapticPressable>
       {!!community.announcement?.trim() && <LayeredCard style={styles.announcement} radius={RADIUS.lg}>
         <Text maxFontSizeMultiplier={1.4} style={styles.announcementTitle} accessibilityRole="header">Announcement</Text>
         <Text style={styles.announcementBody}>{community.announcement}</Text>
@@ -188,7 +194,7 @@ const styles = StyleSheet.create({
   stateButtonText: { ...TYPOGRAPHY.button, color: COLORS.surface, textAlign: 'center', flexShrink: 1 , },
   refreshError: { paddingHorizontal: SPACING.lg, paddingVertical: 12, minHeight: 44 },
   selector: { padding: SPACING.md, gap: 8 },
-  chip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.full, backgroundColor: COLORS.surface },
+  chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.full, backgroundColor: COLORS.surface },
   selected: { backgroundColor: COLORS.primary },
   hero: { paddingHorizontal: SPACING.lg, paddingTop: 36, overflow: 'hidden' },
   heroContent: { ...CARD_SURFACE, backgroundColor: COLORS.surface, borderRadius: RADIUS.lg, padding: SPACING.lg },
@@ -209,6 +215,9 @@ const styles = StyleSheet.create({
   },
   shortcutText: { flex: 1, minWidth: 0, gap: SPACING.xs },
   shortcutTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
+  joinAnother: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: SPACING.md, gap: SPACING.sm, borderRadius: RADIUS.md },
+  joinText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flexShrink: 1 },
   unread: { minWidth: 24, minHeight: 24, paddingHorizontal: 6, borderRadius: 12, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
   unreadText: { ...TYPOGRAPHY.caption1, color: COLORS.surface },
   announcement: { padding: SPACING.lg, gap: SPACING.sm },

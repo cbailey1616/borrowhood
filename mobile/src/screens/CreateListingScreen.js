@@ -145,7 +145,7 @@ export default function CreateListingScreen({ navigation, route }) {
   const audience = usePostAudiences({ user, navigation, formData, setFormData, draft,
     initialCommunityId: route?.params?.initialCommunityId,
     keepPrivate: Boolean(requestMatchId || route?.params?.relistFrom) });
-  const { communityId } = audience;
+  const { communityId, communityIds } = audience;
   const submitLabel = requestMatchId ? 'Send private offer' : audience.label;
   const busy = isSubmitting || isSavingDraft || !draft.ready;
   const disabled = busy || (!requestMatchId && Boolean(audience.problem));
@@ -323,6 +323,7 @@ export default function CreateListingScreen({ navigation, route }) {
           listingType,
           photos: photoUrls.length > 0 ? photoUrls : undefined,
           communityId: requestMatchId ? undefined : communityId || undefined,
+          communityIds: requestMatchId ? undefined : communityIds,
           requestMatchId: requestMatchId || undefined,
         };
       });

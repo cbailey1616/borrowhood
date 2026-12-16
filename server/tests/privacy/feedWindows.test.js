@@ -160,6 +160,7 @@ it('keeps cross-town grants and rejects hidden authors when narrowing the feed b
   [reader, local, distant, blocked, suspended]);
   await state.db.query('INSERT INTO user_blocks VALUES ($1, $2)', [blocked, reader]);
   await state.db.query("INSERT INTO friendships VALUES ($1, $2, 'accepted')", [distant, reader]);
+  await state.db.query('INSERT INTO communities(id) VALUES ($1)', [group]);
   await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES ($1,$2),($1,$3)', [group, reader, distant]);
   await state.db.query("INSERT INTO lending_circle_members VALUES ($1,$2,'active'),($1,$3,'active')", [circle, reader, distant]);
   await state.db.query(`INSERT INTO listings(owner_id, title, visibility, community_id, circle_id, town_preview_enabled) VALUES

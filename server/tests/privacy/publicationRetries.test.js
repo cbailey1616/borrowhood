@@ -18,7 +18,7 @@ vi.mock('../../src/middleware/auth.js', () => ({
 }));
 vi.mock('../../src/services/listingAccess.js', () => ({
   canViewListing: async () => state.allowed, canViewRequest: async () => state.allowed,
-  validateSharing: async () => ({ scopes: ['private'], circleId: null }), offerListing: vi.fn(),
+  validateSharing: async () => ({ scopes: ['private'], circleId: null, communityId: null, communityIds: [] }), offerListing: vi.fn(),
 }));
 vi.mock('../../src/services/privatePhotos.js', () => ({ ownedPhotoReferences: async photos => photos, readOwnedPhoto: vi.fn() }));
 vi.mock('../../src/services/notifications.js', () => ({ sendNotification: vi.fn(), sendBulkNotification: vi.fn() }));
@@ -44,11 +44,11 @@ beforeAll(async () => {
     CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_id UUID, title TEXT, description TEXT, condition TEXT,
       community_id UUID, category_id UUID, is_free BOOLEAN, price_per_day NUMERIC, deposit_amount NUMERIC, min_duration INT, max_duration INT,
       visibility TEXT, listing_type TEXT, privacy_version INT, circle_id UUID, direct_fee JSONB, town_preview_enabled BOOLEAN,
-      status TEXT DEFAULT 'active');
+      status TEXT DEFAULT 'active', community_ids UUID[]);
     CREATE TABLE listing_photos(listing_id UUID REFERENCES listings(id), url TEXT, sort_order INT);
     CREATE TABLE item_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID, title TEXT, description TEXT, community_id UUID,
       category_id UUID, needed_from DATE, needed_until DATE, visibility TEXT, status TEXT DEFAULT 'open', expires_at TIMESTAMPTZ,
-      type TEXT, time_zone TEXT, photo_url TEXT, town_preview_enabled BOOLEAN);
+      type TEXT, time_zone TEXT, photo_url TEXT, town_preview_enabled BOOLEAN, community_ids UUID[]);
     CREATE TABLE listing_discussions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), listing_id UUID, request_id UUID,
       user_id UUID, parent_id UUID, content TEXT, is_hidden BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT NOW());`);
   await ensurePublicationSchema();

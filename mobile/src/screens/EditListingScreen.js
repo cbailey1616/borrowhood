@@ -82,7 +82,8 @@ export default function EditListingScreen({ navigation, route }) {
     fetchCategories();
   }, []);
 
-  const audience = usePostAudiences({ user, navigation, formData, setFormData, originalCommunityId: listing.communityId });
+  const audience = usePostAudiences({ user, navigation, formData, setFormData,
+    originalCommunityId: listing.communityId, originalCommunityIds: listing.communityIds });
 
   const updateField = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -213,6 +214,7 @@ export default function EditListingScreen({ navigation, route }) {
         giveawayMode: listing.listingType === 'giveaway' ? 'free' : undefined,
         circleId: formData.circleId || undefined,
         communityId: audience.communityId || undefined,
+        communityIds: audience.communityIds,
         isFree: !ENABLE_PAYMENTS || formData.isFree,
         pricePerDay: !ENABLE_PAYMENTS || formData.isFree ? null : parseFloat(formData.pricePerDay) || 0,
         depositAmount: ENABLE_PAYMENTS && formData.requireDeposit ? parseFloat(formData.depositAmount) || 0 : 0,

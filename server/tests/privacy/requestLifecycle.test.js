@@ -11,13 +11,14 @@ beforeAll(async () => {
   await state.db.exec(`
     CREATE TABLE users (id text PRIMARY KEY, is_verified boolean, city text, state text, status text DEFAULT 'active');
     CREATE TABLE listings (id text PRIMARY KEY, owner_id text, visibility text DEFAULT 'private', privacy_version int DEFAULT 1,
-      status text DEFAULT 'active', is_available boolean DEFAULT true, circle_id text, community_id text, listing_type text DEFAULT 'lend', town_preview_enabled boolean DEFAULT false);
+      status text DEFAULT 'active', is_available boolean DEFAULT true, circle_id text, community_id text, listing_type text DEFAULT 'lend', town_preview_enabled boolean DEFAULT false, community_ids text[]);
     CREATE TABLE user_blocks(user_id TEXT, blocked_id TEXT);
     CREATE TABLE friendships (user_id text, friend_id text, status text);
     CREATE TABLE lending_circle_members (circle_id text, user_id text, status text);
+    CREATE TABLE communities (id text PRIMARY KEY, is_active BOOLEAN DEFAULT true);
     CREATE TABLE community_memberships (community_id text, user_id text);
     CREATE TABLE item_requests (id text PRIMARY KEY, user_id text, visibility text, community_id text,
-      status text DEFAULT 'open', expires_at timestamptz, needed_until date, time_zone text DEFAULT 'UTC', town_preview_enabled boolean DEFAULT false);
+      status text DEFAULT 'open', expires_at timestamptz, needed_until date, time_zone text DEFAULT 'UTC', town_preview_enabled boolean DEFAULT false, community_ids text[]);
     CREATE TABLE listing_shares (listing_id text, user_id text, request_id text, revoked_at timestamptz, expires_at timestamptz,
       UNIQUE(listing_id,user_id,request_id));
     CREATE TABLE borrow_transactions (listing_id text, borrower_id text, status text);

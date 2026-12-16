@@ -1,5 +1,6 @@
 import { listingAvailabilitySql } from '../utils/listingAvailability.js';
 import { townPreviewSql, townListingPreview, townRequestPreview } from '../services/townPreview.js';
+import { communityFilterSql } from '../utils/postNeighborhoods.js';
 import { listingAccessSql, requestAccessSql } from '../utils/sharingPolicy.js';
 import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/constants.js';
 import { Router } from 'express';
@@ -166,6 +167,7 @@ router.get('/', authenticate, async (req, res) => {
       if (!summary) listingQuery = listingQuery.replace('SELECT', `SELECT ${fullAccess} AS full_access,`);
       listingQuery += ' AND ' + feedAccess('l', 'owner_id', '$' + (listingParams.length + 1), fullAccess);
       listingParams.push(req.user.id);
+      const listingViewer = '$' + listingParams.length;
       listingQuery += ` AND l.owner_id != $${listingParams.length}`;
       if (visibilityFilters.length) {
         listingQuery += " AND string_to_array(l.visibility::text, ',') && $" + (listingParams.length + 1) + '::text[]';
@@ -173,7 +175,7 @@ router.get('/', authenticate, async (req, res) => {
       }
       if (communityId) {
         listingParams.push(communityId);
-        listingQuery += ` AND l.community_id = $${listingParams.length} AND 'neighborhood' = ANY(string_to_array(l.visibility::text, ','))`;
+        listingQuery += ' AND ' + communityFilterSql('l', '$' + listingParams.length, listingViewer);
       }
       // Private inventory belongs in My Items, not the discovery feed.
       listingQuery += " AND l.privacy_version = 1 AND l.visibility != 'private'";
@@ -225,7 +227,7 @@ router.get('/', authenticate, async (req, res) => {
       }
       if (communityId) {
         requestParams.push(communityId);
-        requestQuery += ` AND r.community_id = $${requestParams.length} AND 'neighborhood' = ANY(string_to_array(r.visibility::text, ','))`;
+        requestQuery += ' AND ' + communityFilterSql('r', '$' + requestParams.length, '$1');
       }
 
       if (categoryIds.length) {

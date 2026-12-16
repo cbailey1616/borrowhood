@@ -9,11 +9,13 @@ beforeAll(async () => {
   await state.db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY, city TEXT, state TEXT, is_verified BOOLEAN, status TEXT DEFAULT 'active');
     CREATE TABLE listings(id TEXT PRIMARY KEY, owner_id TEXT, visibility TEXT, community_id TEXT, circle_id TEXT,
       status TEXT DEFAULT 'active', listing_type TEXT DEFAULT 'lend', privacy_version INT DEFAULT 1,
-      town_preview_enabled BOOLEAN DEFAULT true, is_available BOOLEAN DEFAULT true);
+      town_preview_enabled BOOLEAN DEFAULT true, is_available BOOLEAN DEFAULT true, community_ids TEXT[]);
     CREATE TABLE item_requests(id TEXT PRIMARY KEY, user_id TEXT, visibility TEXT DEFAULT 'town', community_id TEXT,
-      status TEXT DEFAULT 'open', expires_at TIMESTAMPTZ, needed_until DATE, time_zone TEXT DEFAULT 'UTC', town_preview_enabled BOOLEAN DEFAULT false);
+      status TEXT DEFAULT 'open', expires_at TIMESTAMPTZ, needed_until DATE, time_zone TEXT DEFAULT 'UTC', town_preview_enabled BOOLEAN DEFAULT false, community_ids TEXT[]);
     CREATE TABLE user_blocks(user_id TEXT, blocked_id TEXT);
     CREATE TABLE friendships(user_id TEXT, friend_id TEXT, status TEXT);
+    CREATE TABLE communities (id TEXT PRIMARY KEY, is_active BOOLEAN DEFAULT true);
+    INSERT INTO communities(id) VALUES ('block'),('other-block');
     CREATE TABLE community_memberships(community_id TEXT, user_id TEXT);
     CREATE TABLE lending_circle_members(circle_id TEXT, user_id TEXT, status TEXT);
     CREATE TABLE listing_shares(listing_id TEXT, user_id TEXT, request_id TEXT, revoked_at TIMESTAMPTZ, expires_at TIMESTAMPTZ,

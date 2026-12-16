@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { ensureDiscussionReactionSchema } from '../services/publicReactions.js';
 import { ensureProjectSchema } from '../services/projects.js';
 import { ensureAppleSignInSchema } from '../services/appleSignInTokens.js';
@@ -732,6 +733,13 @@ export async function runMigrations() {
     logger.error('Migration error:', err);
     // Legacy upgrades may log non-critical errors. Still require the columns
     // used by every chat, plan and exchange read before accepting traffic.
+  }
+  // Every audience check depends on both columns, including upgrades where
+  // the numbered migrations aren't applied separately. Build indexes online.
+  await query(await readFile(new URL('../../migrations/027_post_neighborhoods.sql', import.meta.url), 'utf8'));
+  for (const table of ['listings', 'item_requests']) {
+    await query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_${table}_community_ids
+      ON ${table} USING GIN (community_ids) WHERE community_ids IS NOT NULL`);
   }
   await query(`SELECT seen.message_id, seen.user_id, item.wanted_request_id,
       report.transaction_id, report.response_due_at

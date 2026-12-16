@@ -53,6 +53,22 @@ describe('EditListingScreen', () => {
     expect(api.updateListing).toHaveBeenCalled();
   });
 
+  it('keeps both neighborhoods on a title edit without including other memberships', async () => {
+    api.getCommunities.mockResolvedValueOnce([
+      { id: 'pine', name: 'Pine Hill' }, { id: 'brook', name: 'Brookside' }, { id: 'maple', name: 'Maplewood' },
+    ]);
+    const Screen = require('../../src/screens/EditListingScreen').default;
+    const item = { ...listing, visibility: 'neighborhood', communityIds: ['maple', 'brook'] };
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { listing: item } }} />);
+    const save = await screen.findByLabelText('Save changes · Maplewood and Brookside');
+    expect(usePreventRemove).toHaveBeenLastCalledWith(false, expect.any(Function));
+    fireEvent.changeText(screen.getByDisplayValue('My Drill'), 'Updated drill');
+    await act(async () => fireEvent.press(save));
+    expect(api.updateListing).toHaveBeenCalledWith(item.id, expect.objectContaining({
+      visibility: ['neighborhood'], communityIds: ['maple', 'brook'], communityId: undefined,
+    }));
+  });
+
   it('preserves an existing Town-only audience when saving another edit', async () => {
     api.getCommunities.mockResolvedValueOnce([{ id: 'community-1' }]);
     const Screen = require('../../src/screens/EditListingScreen').default;

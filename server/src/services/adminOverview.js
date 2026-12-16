@@ -54,7 +54,7 @@ const overviewSql = `WITH members AS (
   FROM activity GROUP BY GROUPING SETS ((recent, day), (recent))
   HAVING GROUPING(day) = 1 OR day >= CURRENT_DATE - ($1::int - 1)
 ), active_listings AS (
-  SELECT community_id, is_available FROM listings
+  SELECT id, community_id, community_ids, is_available FROM listings
   WHERE status = 'active' AND ${shared}
 ), largest AS (
   SELECT c.id, c.name, count(*) AS members
@@ -62,8 +62,8 @@ const overviewSql = `WITH members AS (
   WHERE c.is_active
   GROUP BY c.id, c.name ORDER BY members DESC, c.name, c.id LIMIT 5
 ), neighborhoods AS (
-  SELECT c.id, c.name, c.members, count(l.community_id) AS listings
-  FROM largest c LEFT JOIN active_listings l ON l.community_id = c.id
+  SELECT c.id, c.name, c.members, count(l.id) AS listings
+  FROM largest c LEFT JOIN active_listings l ON (l.community_id = c.id OR l.community_ids @> ARRAY[c.id])
   GROUP BY c.id, c.name, c.members
 )
 SELECT NOW() AS "asOf",

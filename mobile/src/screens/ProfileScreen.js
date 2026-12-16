@@ -241,7 +241,7 @@ export default function ProfileScreen({ navigation, route }) {
           />
           <GroupedListItem
             icon="home-outline"
-            title="My neighborhood"
+            title="My neighborhoods"
             onPress={() => navigation.navigate('MyCommunity')}
           />
           <GroupedListItem

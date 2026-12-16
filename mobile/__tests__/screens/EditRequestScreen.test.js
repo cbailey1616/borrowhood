@@ -81,3 +81,35 @@ it('keeps the saved neighborhood when the server did not return its ID', async (
     visibility: ['neighborhood'], communityId: undefined,
   }));
 });
+
+it('saves exactly the remaining neighborhood when one is removed', async () => {
+  api.getCommunities.mockResolvedValueOnce([{ id: 'brook', name: 'Brookside' }, { id: 'maple', name: 'Maplewood' }]);
+  const Screen = require('../../src/screens/EditRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {
+    request: { id: 'req-1', title: 'Picnic blanket', visibility: 'neighborhood', communityIds: ['maple', 'brook'] },
+  } }} />);
+  await screen.findByLabelText('Save changes · Maplewood and Brookside');
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByRole('checkbox', { name: 'Maplewood' }));
+  fireEvent.press(screen.getByText('Done'));
+  await act(async () => fireEvent.press(screen.getByLabelText('Save changes · Brookside')));
+  expect(api.updateRequest).toHaveBeenCalledWith('req-1', expect.objectContaining({
+    visibility: ['neighborhood'], communityId: 'brook', communityIds: ['brook'],
+  }));
+});
+
+it('extends a legacy single-neighborhood request only after explicitly adding another', async () => {
+  api.getCommunities.mockResolvedValueOnce([{ id: 'brook', name: 'Brookside' }, { id: 'maple', name: 'Maplewood' }]);
+  const Screen = require('../../src/screens/EditRequestScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {
+    request: { id: 'req-1', title: 'Camping cot', visibility: 'neighborhood', communityId: 'maple' },
+  } }} />);
+  await screen.findByLabelText('Save changes · Maplewood');
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Done'));
+  await act(async () => fireEvent.press(screen.getByLabelText('Save changes · Maplewood and Brookside')));
+  expect(api.updateRequest).toHaveBeenCalledWith('req-1', expect.objectContaining({
+    visibility: ['neighborhood'], communityIds: ['maple', 'brook'], communityId: undefined,
+  }));
+});

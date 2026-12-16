@@ -2,7 +2,7 @@ import { useContentDimensions as useWindowDimensions } from '../context/MainView
 import { runWhenIdle } from '../utils/runWhenIdle';
 import useNavigationTask from '../hooks/useNavigationTask';
 import useTabReselect from '../hooks/useTabReselect';
-import { audienceNames } from '../utils/sharingAudiences';
+import { audienceNames, neighborhoodCountLabel, sameNeighborhoods } from '../utils/sharingAudiences';
 import { listingIcon } from '../utils/listingPresentation';
 import ListingTypeIcon from '../components/ListingTypeIcon';
 import RequestTypeIcon from '../components/RequestTypeIcon';
@@ -59,7 +59,7 @@ function quickAudience(item) {
   if (!scopes.every(scope => ['close_friends', 'neighborhood', 'town'].includes(scope))) return '';
   const state = listingAvailability(item).state;
   if (state !== (item.status === 'active' ? 'available' : 'paused')) return '';
-  return audienceNames(scopes);
+  return audienceNames(scopes, neighborhoodCountLabel(item));
 }
 
 function rowAccessibility(actions) {
@@ -241,7 +241,7 @@ function Inventory({ navigation, user, openSaved }) {
         } else {
           const audience = quickAudience(listing);
           if (listing.status !== 'paused' || !audience || audience !== quickAudience(item) ||
-              listing.communityId !== item.communityId) {
+              !sameNeighborhoods(listing, item)) {
             throw new Error('This listing changed. Open the item to review it before resuming.');
           }
           setConfirmation({ item: listing, type: 'resume', audience });

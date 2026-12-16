@@ -37,7 +37,9 @@ function sharingAudienceSql(alias, ownerColumn, viewer, { circle = false, town =
     (${scope('neighborhood')} AND EXISTS (
       SELECT 1 FROM community_memberships sm
       JOIN community_memberships so ON so.community_id = sm.community_id
-      WHERE sm.community_id = ${alias}.community_id AND sm.user_id = ${viewer}
+      JOIN communities ac ON ac.id = sm.community_id AND ac.is_active
+      WHERE (sm.community_id = ${alias}.community_id OR sm.community_id = ANY(${alias}.community_ids))
+        AND sm.user_id = ${viewer}
         AND so.user_id = ${owner})) OR
     ${town ? `(${scope('town')} AND EXISTS (
       SELECT 1 FROM users sv JOIN users so ON so.id = ${owner}

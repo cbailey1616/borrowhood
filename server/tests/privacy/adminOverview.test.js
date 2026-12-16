@@ -121,6 +121,22 @@ it('separates available inventory, current needs, overdue loans, and pending rev
   expect(JSON.stringify(result)).not.toContain('secret');
 });
 
+it('counts a shared item once overall and once in each selected neighborhood', async () => {
+  const second = randomUUID();
+  await state.db.exec(`
+    INSERT INTO users(id) VALUES ('${a}');
+    INSERT INTO communities(id,name) VALUES ('${home}', 'Oak Street'), ('${second}', 'South Hill');
+    INSERT INTO community_memberships(community_id,user_id) VALUES ('${home}', '${a}'), ('${second}', '${a}');
+    INSERT INTO listings(owner_id,visibility,community_ids)
+      VALUES ('${a}', 'neighborhood', ARRAY['${home}', '${second}']::uuid[]);`);
+  const result = await getAdminOverview(7);
+  expect(result.totals.listings).toBe(1);
+  expect(result.topCommunities).toEqual([
+    { name: 'Oak Street', members: 1, listings: 1 },
+    { name: 'South Hill', members: 1, listings: 1 },
+  ]);
+});
+
 it('coalesces concurrent snapshots, never caches failures and expires each period independently', async () => {
   state.transact.mockRejectedValueOnce(new Error('database busy'));
   await expect(getAdminOverview(7)).rejects.toThrow('database busy');

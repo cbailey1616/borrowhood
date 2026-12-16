@@ -6,6 +6,7 @@ import { townPreviewSql, canPreviewTownPost, townListingPreview } from '../servi
 import { ownedPhotoReferences, readOwnedPhoto } from '../services/privatePhotos.js';
 import { normalizeDirectFee } from '../utils/directFee.js';
 import { listingAccessSql } from '../utils/sharingPolicy.js';
+import { communityFilterSql, postNeighborhoodIds } from '../utils/postNeighborhoods.js';
 import { canViewListing, canViewRequest, validateSharing, offerListing } from '../services/listingAccess.js';
 import { freeListingOnly } from '../middleware/freeLaunch.js';
 import { ENABLE_PAYMENTS, REQUIRE_IDENTITY_VERIFICATION } from '../utils/constants.js';
@@ -13,11 +14,22 @@ import { Router } from 'express';
 import { query, withTransaction } from '../utils/db.js';
 import { authenticate, requireVerified, ENABLE_PAID_TIERS } from '../middleware/auth.js';
 import { body, validationResult } from 'express-validator';
+import { validate as isUUID } from 'uuid';
 import { sendNotification } from '../services/notifications.js';
 import { analyzeItemImage } from '../services/imageAnalysis.js';
 
 const router = Router();
 router.use(screenContent());
+
+function ownerAudience(row) {
+  if (row.privacy_version !== 1) return { circleId: null, communityId: null, communityIds: [] };
+  const communityIds = postNeighborhoodIds(row);
+  return {
+    circleId: row.circle_id,
+    communityId: communityIds.length === 1 ? communityIds[0] : null,
+    communityIds,
+  };
+}
 
 // ============================================
 // GET /api/listings
@@ -31,12 +43,13 @@ router.get('/', authenticate, async (req, res) => {
     let whereConditions = [`l.status = 'active'`, `l.is_available = true`];
     if (!ENABLE_PAYMENTS) whereConditions.push('l.is_free = true AND COALESCE(l.price_per_day, 0) = 0 AND COALESCE(l.deposit_amount, 0) = 0');
     let selectExtra = '';
-    let params = [];
-    let paramIndex = 1;
+    const params = [req.user.id];
+    let paramIndex = 2;
 
     // Community filter
     if (communityId) {
-      whereConditions.push(`l.community_id = $${paramIndex++}`);
+      if (!isUUID(communityId)) return res.status(400).json({ error: 'Invalid neighborhood' });
+      whereConditions.push(communityFilterSql('l', '$' + paramIndex++, '$1'));
       params.push(communityId);
     }
 
@@ -52,14 +65,12 @@ router.get('/', authenticate, async (req, res) => {
       params.push(search);
     }
 
-    const fullAccess = listingAccessSql('l', '$' + paramIndex, { discovery: true });
+    const fullAccess = listingAccessSql('l', '$1', { discovery: true });
     selectExtra = `, ${fullAccess} AS full_access`;
-    whereConditions.push('(' + fullAccess + ' OR ' + townPreviewSql('l', 'owner_id', '$' + paramIndex++, { listing: true }) + ')');
-    params.push(req.user.id);
+    whereConditions.push('(' + fullAccess + ' OR ' + townPreviewSql('l', 'owner_id', '$1', { listing: true }) + ')');
 
     // Don't show user's own listings in browse
-    whereConditions.push(`l.owner_id != $${paramIndex++}`);
-    params.push(req.user.id);
+    whereConditions.push('l.owner_id != $1');
 
     params.push(limit, offset);
 
@@ -103,7 +114,6 @@ router.get('/', authenticate, async (req, res) => {
         listingType: l.listing_type || 'lend',
         visibility: l.privacy_version === 1 ? l.visibility : 'private',
         sharingReviewRequired: l.privacy_version !== 1,
-        circleId: l.circle_id,
         photoUrl: l.photo_url,
         category: l.category_name,
         distanceMiles: l.distance_miles ? parseFloat(l.distance_miles).toFixed(1) : null,
@@ -178,8 +188,7 @@ router.get('/mine', authenticate, async (req, res) => {
       activeOffers: parseInt(l.active_offers) || 0,
       visibility: l.privacy_version === 1 ? l.visibility : 'private',
       sharingReviewRequired: l.privacy_version !== 1,
-      circleId: l.circle_id,
-      communityId: l.community_id,
+      ...ownerAudience(l),
       createdAt: l.created_at,
     })));
   } catch (err) {
@@ -275,9 +284,8 @@ router.get('/:id', authenticate, async (req, res) => {
       minDuration: l.min_duration,
       maxDuration: l.max_duration,
       visibility: l.privacy_version === 1 ? l.visibility : 'private',
-        sharingReviewRequired: l.privacy_version !== 1,
-        circleId: l.circle_id,
-      communityId: l.community_id,
+      sharingReviewRequired: l.privacy_version !== 1,
+      ...(l.owner_id === req.user.id && ownerAudience(l)),
       isAvailable: l.is_available,
       availabilityStatus: l.availability_status,
       status: l.status,
@@ -362,7 +370,7 @@ router.post('/', authenticate, freeListingOnly,
   body('title').trim().isLength({ min: 3, max: 255 }),
   body('description').optional().isLength({ max: 2000 }),
   body('condition').isIn(['like_new', 'good', 'fair', 'worn']),
-  body('communityId').optional().isUUID(),
+  body('communityId').optional({ nullable: true }).isUUID(),
   body('categoryId').optional({ nullable: true }).isUUID(),
   body('isFree').isBoolean(),
   body('pricePerDay').optional().isFloat({ min: 5 }).withMessage('Minimum borrow fee is $5/day'),
@@ -381,9 +389,9 @@ router.post('/', authenticate, freeListingOnly,
     }
 
     const {
-      title, description, condition, communityId, categoryId,
+      title, description, condition, categoryId,
       isFree: _isFree, pricePerDay: _pricePerDay, depositAmount, minDuration, maxDuration,
-      visibility, photos, requestMatchId, listingType: _listingType
+      photos, requestMatchId, listingType: _listingType
     } = req.body;
     if (_listingType && !['lend', 'giveaway', 'sell'].includes(_listingType)) return res.status(400).json({ error: 'Choose Lend, Giveaway, or Sell.' });
     const listingType = _listingType || 'lend';
@@ -393,13 +401,13 @@ router.post('/', authenticate, freeListingOnly,
     try { directFee = normalizeDirectFee(req.body.directFee, listingType); }
     catch (error) { return res.status(400).json({ error: error.message }); }
 
-    // Normalize visibility to array
-    let visibilityArray;
-
     try {
       const sharing = await validateSharing(req.body, req.user.id);
-      if (sharing.error) return res.status(400).json({ error: sharing.error });
-      visibilityArray = sharing.scopes;
+      if (sharing.error) return res.status(sharing.status || 400).json({ error: sharing.error });
+      const visibilityArray = sharing.scopes;
+      if (requestMatchId && !visibilityArray.includes('private')) {
+        return res.status(400).json({ error: 'Send this offer privately to the requester.' });
+      }
       if (requestMatchId && !await canViewRequest(requestMatchId, req.user.id)) return res.status(404).json({ error: 'Request not found' });
       let storedPhotos = photos || [];
       try { storedPhotos = await ownedPhotoReferences(storedPhotos, req.user.id); }
@@ -447,14 +455,15 @@ router.post('/', authenticate, freeListingOnly,
         const result = await client.query(
           `INSERT INTO listings (
             owner_id, community_id, category_id, title, description, condition,
-            is_free, price_per_day, deposit_amount, min_duration, max_duration, visibility, listing_type, privacy_version, circle_id, direct_fee
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15)
+            is_free, price_per_day, deposit_amount, min_duration, max_duration, visibility, listing_type, privacy_version, circle_id, direct_fee, community_ids
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15, $16)
           RETURNING id`,
           [
-            req.user.id, communityId || null, categoryId || null, title, description, condition,
+            req.user.id, sharing.communityId, categoryId || null, title, description, condition,
             isFree, isFree ? null : pricePerDay, isGiveaway ? 0 : (depositAmount || 0),
             isGiveaway ? null : (minDuration || 1), isGiveaway ? null : (maxDuration || 14),
-            primaryVisibility, listingType, sharing.circleId, directFee
+            primaryVisibility, listingType, sharing.circleId, directFee,
+            sharing.communityIds.length > 1 ? sharing.communityIds : null
           ]
         );
 
@@ -522,7 +531,8 @@ router.patch('/:id', authenticate, freeListingOnly,
       }
       // Verify ownership
       const listing = await query(
-        'SELECT owner_id, community_id, listing_type, direct_fee, moderation_removed_at FROM listings WHERE id = $1',
+        `SELECT owner_id, community_id, community_ids, visibility, privacy_version, listing_type, direct_fee, moderation_removed_at
+           FROM listings WHERE id = $1`,
         [req.params.id]
       );
 
@@ -550,13 +560,13 @@ router.patch('/:id', authenticate, freeListingOnly,
 
       let sharing;
       if (req.body.visibility !== undefined) {
-        // Editing uses the item's stored neighborhood, never an unvalidated replacement.
-        sharing = await validateSharing({
-          ...req.body,
-          communityId: req.body.communityId || listing.rows[0].community_id,
-        }, req.user.id);
-        if (sharing.error) return res.status(400).json({ error: sharing.error });
+        // Legacy inventory has no confirmed neighborhood to carry forward.
+        const previous = listing.rows[0].privacy_version === 1 ? listing.rows[0] : undefined;
+        sharing = await validateSharing(req.body, req.user.id, previous);
+        if (sharing.error) return res.status(sharing.status || 400).json({ error: sharing.error });
         req.body.visibility = sharing.scopes;
+      } else if (req.body.communityIds !== undefined || req.body.communityId !== undefined) {
+        return res.status(400).json({ error: 'Confirm who can see this item when changing neighborhoods.' });
       }
 
       // Enforce minimum price of $5/day
@@ -621,6 +631,8 @@ router.patch('/:id', authenticate, freeListingOnly,
         values.push(sharing.circleId);
         updates.push('community_id = $' + paramIndex++);
         values.push(sharing.communityId);
+        updates.push('community_ids = $' + paramIndex++);
+        values.push(sharing.communityIds.length > 1 ? sharing.communityIds : null);
       }
 
       // Handle photo updates separately (not a column on listings table)
@@ -631,9 +643,14 @@ router.patch('/:id', authenticate, freeListingOnly,
       }
 
       await withTransaction(async client => {
-        const current = (await client.query('SELECT id, status, is_available, moderation_removed_at FROM listings WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
+        const current = (await client.query(`SELECT id, status, is_available, moderation_removed_at, community_id, community_ids, visibility
+          FROM listings WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
         if (!current) throw Object.assign(new Error('Listing not found.'), { status: 404 });
         if (current.moderation_removed_at) throw Object.assign(new Error('This post was removed by Borrowhood.'), { status: 403 });
+        // A simultaneous edit may have narrowed the audience while we checked membership.
+        if (sharing && postNeighborhoodIds(current).join(',') !== postNeighborhoodIds(listing.rows[0]).join(',')) {
+          throw Object.assign(new Error('The neighborhoods changed. Refresh this item and try again.'), { status: 409 });
+        }
         // A stale owner screen must never reopen a deleted or handed-off item.
         if (req.body.status !== undefined && !validStatuses.includes(current.status)) {
           throw Object.assign(new Error('This listing has ended. Refresh your items.'), { status: 409 });

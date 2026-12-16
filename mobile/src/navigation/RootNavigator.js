@@ -289,7 +289,7 @@ export default function RootNavigator({ navigationRef }) {
           <Stack.Screen
             name="MyCommunity"
             component={readableScreens.MyCommunity}
-            options={{ ...sharedScreenOptions, title: 'My neighborhood' }}
+            options={{ ...sharedScreenOptions, title: 'My neighborhoods' }}
           />
           <Stack.Screen
             name="CommunityChat"
@@ -330,7 +330,7 @@ export default function RootNavigator({ navigationRef }) {
             component={readableScreens.JoinCommunity}
             options={({ route }) => route.params?.fromPosting
               ? modalScreenOptions('Find your neighborhood')
-              : { ...sharedScreenOptions, title: 'Find Your Neighborhood' }}
+              : { ...sharedScreenOptions, title: 'Find your neighborhood' }}
           />
           <Stack.Screen
             name="InviteMembers"

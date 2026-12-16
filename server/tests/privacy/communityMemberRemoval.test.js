@@ -37,7 +37,7 @@ beforeAll(async () => {
       banner_url TEXT, is_active BOOLEAN DEFAULT true, community_type TEXT DEFAULT 'neighborhood');
     CREATE TABLE community_memberships(community_id UUID REFERENCES communities, user_id UUID REFERENCES users, role TEXT DEFAULT 'member',
       joined_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(community_id,user_id));
-    CREATE TABLE listings(id UUID, owner_id UUID, community_id UUID, status TEXT, privacy_version INT, visibility TEXT);
+    CREATE TABLE listings(id UUID, owner_id UUID, community_id UUID, status TEXT, privacy_version INT, visibility TEXT, community_ids UUID[]);
     CREATE TABLE borrow_transactions(listing_id UUID, borrower_id UUID, lender_id UUID, status TEXT);
     CREATE TABLE user_blocks(user_id UUID, blocked_id UUID);
     CREATE TABLE notices(user_id UUID, type TEXT, data JSONB);`);

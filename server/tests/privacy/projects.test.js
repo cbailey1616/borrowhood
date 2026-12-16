@@ -18,11 +18,12 @@ beforeAll(async()=> {
  state.db=new PGlite();await state.db.exec(`CREATE TABLE users(id UUID PRIMARY KEY,city TEXT DEFAULT 'Upton',state TEXT DEFAULT 'MA',is_verified BOOLEAN DEFAULT true,status TEXT DEFAULT 'active');
  ALTER TABLE users ADD COLUMN first_name TEXT, ADD COLUMN display_name TEXT;
  CREATE TABLE item_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID REFERENCES users(id),title TEXT,description TEXT,community_id UUID,
-   category_id UUID,needed_from DATE,needed_until DATE,visibility TEXT,status TEXT,expires_at TIMESTAMPTZ,type TEXT,time_zone TEXT);
- CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),owner_id UUID,title TEXT,visibility TEXT DEFAULT 'town',community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true,is_free BOOLEAN DEFAULT true,price_per_day NUMERIC DEFAULT 0,deposit_amount NUMERIC DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW());
+   category_id UUID,needed_from DATE,needed_until DATE,visibility TEXT,status TEXT,expires_at TIMESTAMPTZ,type TEXT,time_zone TEXT, community_ids UUID[]);
+ CREATE TABLE listings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),owner_id UUID,title TEXT,visibility TEXT DEFAULT 'town',community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true,is_free BOOLEAN DEFAULT true,price_per_day NUMERIC DEFAULT 0,deposit_amount NUMERIC DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW(), community_ids UUID[]);
  CREATE TABLE listing_photos(listing_id UUID,url TEXT,sort_order INT);
  CREATE TABLE friendships(user_id UUID,friend_id UUID,status TEXT);
- CREATE TABLE community_memberships(community_id UUID,user_id UUID);
+ CREATE TABLE communities (id UUID PRIMARY KEY, is_active BOOLEAN DEFAULT true);
+    CREATE TABLE community_memberships(community_id UUID,user_id UUID);
  CREATE TABLE lending_circle_members(circle_id UUID,user_id UUID,status TEXT);
  CREATE TABLE user_blocks(user_id UUID,blocked_id UUID);
  CREATE TABLE borrow_transactions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),listing_id UUID,borrower_id UUID,status TEXT,requested_end_date DATE);`);

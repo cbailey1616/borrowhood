@@ -25,10 +25,10 @@ beforeAll(async () => {
     status TEXT DEFAULT 'pending', is_admin BOOLEAN DEFAULT false, first_name TEXT DEFAULT 'Neighbor', last_name TEXT, display_name TEXT, profile_photo_url TEXT);
     CREATE TABLE user_blocks(user_id UUID,blocked_id UUID,PRIMARY KEY(user_id,blocked_id));
     CREATE TABLE listings(id UUID PRIMARY KEY, owner_id UUID, title TEXT DEFAULT 'Ladder',description TEXT DEFAULT 'Borrow me',visibility TEXT DEFAULT 'town',
-      community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true);
+      community_id UUID,circle_id UUID,status TEXT DEFAULT 'active',listing_type TEXT DEFAULT 'lend',privacy_version INT DEFAULT 1,town_preview_enabled BOOLEAN DEFAULT true,is_available BOOLEAN DEFAULT true, community_ids UUID[]);
     CREATE TABLE listing_photos(listing_id UUID,url TEXT,sort_order INT);
     CREATE TABLE item_requests(id UUID PRIMARY KEY,user_id UUID,title TEXT DEFAULT 'Wanted drill',description TEXT,photo_url TEXT,visibility TEXT DEFAULT 'town',community_id UUID,
-      status TEXT DEFAULT 'open',expires_at TIMESTAMPTZ,needed_until DATE,time_zone TEXT DEFAULT 'UTC',town_preview_enabled BOOLEAN DEFAULT true);
+      status TEXT DEFAULT 'open',expires_at TIMESTAMPTZ,needed_until DATE,time_zone TEXT DEFAULT 'UTC',town_preview_enabled BOOLEAN DEFAULT true, community_ids UUID[]);
     CREATE TABLE friendships(user_id UUID,friend_id UUID,status TEXT);
     CREATE TABLE community_memberships(community_id UUID,user_id UUID,joined_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE communities(id UUID PRIMARY KEY,is_active BOOLEAN DEFAULT true);
