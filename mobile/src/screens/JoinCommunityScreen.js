@@ -21,8 +21,6 @@ import HapticPressable from '../components/HapticPressable';
 import { haptics } from '../utils/haptics';
 import useNavigationTask from '../hooks/useNavigationTask';
 
-const NEEDS_LOCATION_MESSAGE = 'Set your location in your profile to discover neighborhoods nearby.';
-
 export default function JoinCommunityScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
   const startNavigationTask = useNavigationTask(navigation);
@@ -97,11 +95,11 @@ export default function JoinCommunityScreen({ navigation, route }) {
 
     setIsCreating(true);
     try {
-      const result = await api.createCommunity({
+      // Creating a neighborhood already adds its organizer as a member.
+      await api.createCommunity({
         name: newName.trim(),
         description: newDescription.trim() || undefined,
       });
-      await api.joinCommunity(result.id);
       await refreshUser();
       setShowCreateModal(false);
       if (isCurrent()) navigation.goBack();
@@ -126,9 +124,10 @@ export default function JoinCommunityScreen({ navigation, route }) {
     }
   };
 
+  const query = searchQuery.trim().toLowerCase();
   const filteredNeighborhoods = neighborhoods.filter(c =>
-    c.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    c.description?.toLowerCase().includes(searchQuery.toLowerCase())
+    c.name?.toLowerCase().includes(query) ||
+    c.description?.toLowerCase().includes(query)
   );
 
   const renderNeighborhood = ({ item }) => (
@@ -145,7 +144,7 @@ export default function JoinCommunityScreen({ navigation, route }) {
           <View style={styles.neighborhoodInfo}>
             <Text style={styles.neighborhoodName}>{item.name}</Text>
             <Text style={styles.neighborhoodStats}>
-              {item.memberCount || 0} neighbors{item.distanceMiles ? ` • ${item.distanceMiles} mi away` : ''}
+              {item.memberCount || 0} {item.memberCount === 1 ? 'neighbor' : 'neighbors'}{item.distanceMiles ? ` • ${item.distanceMiles} mi away` : ''}
             </Text>
           </View>
         </View>
@@ -173,7 +172,8 @@ export default function JoinCommunityScreen({ navigation, route }) {
           <HapticPressable scaleDown={0.97}
             style={styles.joinButton}
             onPress={() => handleJoin(item)}
-            disabled={joiningId === item.id}
+            accessibilityLabel={item.rejoinStatus === 'removed' ? `Request to rejoin ${item.name}` : `Join ${item.name}`}
+            disabled={joiningId !== null}
             haptic={null}
           >
             {joiningId === item.id ? (
@@ -208,7 +208,7 @@ export default function JoinCommunityScreen({ navigation, route }) {
           placeholderTextColor={COLORS.textSecondary}
         />
         {searchQuery.length > 0 && (
-          <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={() => setSearchQuery('')} haptic={null}>
+          <HapticPressable accessibilityLabel="Clear search" pressedBackgroundColor={COLORS.cardHover} onPress={() => setSearchQuery('')} haptic={null}>
             <Ionicons name="close-circle" size={20} color={COLORS.textSecondary} />
           </HapticPressable>
         )}
@@ -218,7 +218,7 @@ export default function JoinCommunityScreen({ navigation, route }) {
       <View style={styles.infoCard}>
         <Ionicons name="information-circle-outline" size={20} color={COLORS.primary} />
         <Text style={styles.infoText}>
-          Join your neighborhood to share items with nearby neighbors. Don't see yours? Create it!
+          You can join more than one neighborhood in your town. You choose who sees each post.
         </Text>
       </View>
 
@@ -226,6 +226,7 @@ export default function JoinCommunityScreen({ navigation, route }) {
       <HapticPressable scaleDown={0.97}
         style={styles.createButton}
         onPress={() => setShowCreateModal(true)}
+        disabled={joiningId !== null}
         haptic={null}
       >
         <Ionicons name="add-circle-outline" size={22} color={COLORS.primary} />
@@ -235,6 +236,7 @@ export default function JoinCommunityScreen({ navigation, route }) {
       {/* Neighborhoods List */}
       <FlatList
         data={filteredNeighborhoods}
+        keyboardShouldPersistTaps="handled"
         renderItem={renderNeighborhood}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
@@ -242,12 +244,12 @@ export default function JoinCommunityScreen({ navigation, route }) {
           <View style={styles.emptyContainer}>
             <Ionicons name={needsLocation ? "location-outline" : "home-outline"} size={48} color={COLORS.gray[600]} />
             <Text style={styles.emptyText}>
-              {needsLocation ? 'Location Required' : 'No neighborhoods nearby'}
+              {needsLocation ? 'Location Required' : query ? 'No matching neighborhoods' : 'No neighborhoods nearby'}
             </Text>
             <Text style={styles.emptySubtext}>
               {needsLocation
-                ? 'Set your location in your profile to discover neighborhoods within 1 mile.'
-                : 'Be the first to create a neighborhood in your area!'}
+                ? 'Set your town in your profile to find neighborhoods.'
+                : query ? 'Try a shorter name or clear your search.' : 'Be the first to create a neighborhood in your area!'}
             </Text>
             {needsLocation && (
               <HapticPressable scaleDown={0.97}

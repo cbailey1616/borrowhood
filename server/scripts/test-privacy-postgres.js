@@ -26,12 +26,14 @@ try {
   await client.query("SET LOCAL search_path TO pg_temp; SET LOCAL statement_timeout = '5s'");
   await client.query(`
     CREATE TEMP TABLE users (id text, is_verified boolean, city text, state text, status text DEFAULT 'pending');
-    CREATE TEMP TABLE listings (id text, owner_id text, visibility text, privacy_version integer, status text, circle_id text, community_id text, listing_type text DEFAULT 'lend', town_preview_enabled boolean DEFAULT false);
+    CREATE TEMP TABLE listings (id text, owner_id text, visibility text, privacy_version integer, status text, circle_id text, community_id text, listing_type text DEFAULT 'lend', town_preview_enabled boolean DEFAULT false, community_ids text[]);
     CREATE TEMP TABLE user_blocks (user_id text, blocked_id text);
     CREATE TEMP TABLE friendships (user_id text, friend_id text, status text);
     CREATE TEMP TABLE lending_circle_members (circle_id text, user_id text, status text);
+    CREATE TEMP TABLE communities (id text PRIMARY KEY, is_active BOOLEAN DEFAULT true);
+    INSERT INTO communities(id) VALUES ('block'),('other-block');
     CREATE TEMP TABLE community_memberships (community_id text, user_id text);
-    CREATE TEMP TABLE item_requests (id text, user_id text, visibility text, community_id text, status text, expires_at timestamptz, needed_until date, time_zone text DEFAULT 'UTC', town_preview_enabled boolean DEFAULT false);
+    CREATE TEMP TABLE item_requests (id text, user_id text, visibility text, community_id text, status text, expires_at timestamptz, needed_until date, time_zone text DEFAULT 'UTC', town_preview_enabled boolean DEFAULT false, community_ids text[]);
     CREATE TEMP TABLE listing_shares (listing_id text, user_id text, request_id text, revoked_at timestamptz, expires_at timestamptz);
     CREATE TEMP TABLE borrow_transactions (listing_id text, borrower_id text, status text);
     INSERT INTO users (id, is_verified, city, state) VALUES ('owner', true, 'Upton', 'MA'), ('neighbor', true, ' upton ', 'ma'),

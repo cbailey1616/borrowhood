@@ -110,6 +110,12 @@ describe('ProfileScreen', () => {
     expect(queryByTestId('Profile.menu.subscription')).toBeNull();
   });
 
+  it('opens My neighborhoods from the profile', () => {
+    const ProfileScreen = require('../../src/screens/ProfileScreen').default;
+    const screen = render(<ProfileScreen navigation={mockNavigation} />);
+    fireEvent.press(screen.getByText('My neighborhoods'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('MyCommunity');
+  });
   it('Edit profile menu item navigates', () => {
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const { getByText } = render(<ProfileScreen navigation={mockNavigation} />);

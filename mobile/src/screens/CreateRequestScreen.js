@@ -63,7 +63,7 @@ export default function CreateRequestScreen({ navigation, route }) {
   const [rangePicker, setRangePicker] = useState(null);
   const audience = usePostAudiences({ user, navigation, formData, setFormData, draft, request: true,
     initialCommunityId: route?.params?.initialCommunityId });
-  const { communityId } = audience;
+  const { communityId, communityIds } = audience;
   const [categories, setCategories] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({ title: false, categoryId: false });
@@ -140,7 +140,8 @@ export default function CreateRequestScreen({ navigation, route }) {
           neededFrom: formData.neededFrom || undefined,
           neededUntil: formData.neededUntil || undefined,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          communityId,
+          communityId: communityId || undefined,
+          communityIds,
         };
 
         if (formData.expiresIn === 'never') {

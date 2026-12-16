@@ -304,6 +304,22 @@ describe('MyItemsScreen', () => {
     expect(api.deleteListing).not.toHaveBeenCalled();
   });
 
+  it('accepts reordered neighborhoods but stops a resume if one was replaced', async () => {
+    const paused = { ...post, status: 'paused', visibility: 'neighborhood', communityIds: ['brook', 'maple'] };
+    api.getMyListings.mockResolvedValue([paused]);
+    api.getListing.mockResolvedValueOnce({ ...paused, isOwner: true, communityIds: ['maple', 'pine'] })
+      .mockResolvedValueOnce({ ...paused, isOwner: true, communityIds: ['maple', 'brook'] });
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('2 neighborhoods');
+    fireEvent.press(screen.getByLabelText('Resume Camp chair'));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalled());
+    expect(screen.queryByText('Resume listing')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Resume Camp chair'));
+    expect(await screen.findByText('“Camp chair” will be visible again to 2 neighborhoods.')).toBeTruthy();
+    expect(api.updateListing).not.toHaveBeenCalled();
+  });
+
   it('rejects a stale resume if a post became private', async () => {
     const paused = { ...post, status: 'paused' };
     api.getMyListings.mockResolvedValue([paused]);

@@ -83,9 +83,11 @@ export async function leaveCommunity(communityId, userId, successorId) {
     // A lost response may be retried. A non-member cannot promote or archive.
     if (!current.rows.length) return { success: true };
     const active = await client.query(`SELECT
-      (SELECT COUNT(*) FROM listings WHERE owner_id = $1 AND community_id = $2 AND status = 'active') AS listings,
+      (SELECT COUNT(*) FROM listings WHERE owner_id = $1 AND status = 'active'
+        AND (community_id = $2 OR community_ids @> ARRAY[$2::uuid])) AS listings,
       (SELECT COUNT(*) FROM borrow_transactions t JOIN listings l ON t.listing_id = l.id
-        WHERE (t.borrower_id = $1 OR t.lender_id = $1) AND l.community_id = $2
+        WHERE (t.borrower_id = $1 OR t.lender_id = $1)
+        AND (l.community_id = $2 OR l.community_ids @> ARRAY[$2::uuid])
         AND t.status NOT IN ('completed', 'cancelled')) AS transactions`, [userId, communityId]);
     if (Number(active.rows[0].listings) > 0) {
       fail(400, 'Delete or pause your active listings in this neighborhood before leaving.', 'ACTIVE_NEIGHBORHOOD_LISTINGS');

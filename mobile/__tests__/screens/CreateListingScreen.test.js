@@ -233,7 +233,7 @@ describe('CreateListingScreen', () => {
     await act(async () => fireEvent.press(screen.getByTestId('CreateListing.button.submit')));
     expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
       visibility: optIn ? ['neighborhood', 'town'] : ['neighborhood'],
-      communityId: 'community-1', sharingConfirmed: true, townPreviewEnabled: optIn,
+      communityId: 'community-1', communityIds: ['community-1'], sharingConfirmed: true, townPreviewEnabled: optIn,
     }));
   });
   it.each([['town'], ['private'], ['close_friends']])('preserves a restored %s draft with every audience available', async scope => {
@@ -426,14 +426,16 @@ it('starts in the group being browsed, allows a switch, and links to the posted 
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'maple' } }} />);
   await screen.findByText('Post to Maplewood');
   fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByRole('checkbox', { name: 'Maplewood' }));
   fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Done'));
   fireEvent.changeText(screen.getByLabelText('Listing title'), 'Ladder');
   fireEvent.press(screen.getByLabelText('Add photos'));
   await act(async () => fireEvent.press(screen.getByText('Camera')));
   expect(screen.getByRole('button', { name: 'Remove photo 1' })).toBeTruthy();
   await act(async () => fireEvent.press(screen.getByLabelText('Post to Brookside')));
   expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
-    communityId: 'brook', visibility: ['neighborhood'], townPreviewEnabled: false,
+    communityId: 'brook', communityIds: ['brook'], visibility: ['neighborhood'], townPreviewEnabled: false,
   }));
   expect(mockShowToast).toHaveBeenCalledWith('Ladder shared with Brookside.', 'success', null,
     expect.objectContaining({ label: 'View item' }));
@@ -450,4 +452,39 @@ it('resumes the named group saved in the draft regardless of feed context or gro
   fireEvent.press(await screen.findByText('Resume unfinished item'));
   expect(screen.getByLabelText('Post to Maplewood')).toBeEnabled();
   expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
+});
+
+it('posts one giveaway to the two chosen neighborhoods, with a single receipt', async () => {
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  api.getCommunities.mockResolvedValue([...groups, { id: 'pine', name: 'Pine Hill' }]);
+  ImagePicker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///pots.jpg' }] });
+  api.uploadImages.mockResolvedValueOnce(['https://example.com/pots.jpg']);
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: {
+    initialCommunityId: 'maple', initialListingType: 'giveaway',
+  } }} />);
+  await screen.findByText('Post to Maplewood');
+  fireEvent.press(screen.getByLabelText('Change neighborhood'));
+  fireEvent.press(screen.getByText('Brookside'));
+  fireEvent.press(screen.getByText('Done'));
+  fireEvent.changeText(screen.getByLabelText('Listing title'), 'Flower pots');
+  fireEvent.press(screen.getByLabelText('Add photos'));
+  await act(async () => fireEvent.press(screen.getByText('Camera')));
+  await act(async () => fireEvent.press(screen.getByLabelText('Post to Maplewood and Brookside')));
+  expect(api.createListing).toHaveBeenCalledTimes(1);
+  expect(api.createListing).toHaveBeenCalledWith(expect.objectContaining({
+    listingType: 'giveaway', communityIds: ['maple', 'brook'], communityId: undefined,
+    visibility: ['neighborhood'], townPreviewEnabled: false,
+  }));
+  expect(mockShowToast).toHaveBeenCalledWith('Flower pots shared with Maplewood and Brookside.', 'success', null,
+    expect.objectContaining({ label: 'View item' }));
+});
+
+it('resumes only saved neighborhoods without adding the one being browsed', async () => {
+  api.getCommunities.mockResolvedValue([...groups, { id: 'pine', name: 'Pine Hill' }]);
+  readDraft.mockResolvedValueOnce({ title: 'Tent', visibility: ['neighborhood'], audienceCommunityIds: ['maple', 'brook'] });
+  const Screen = require('../../src/screens/CreateListingScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'pine' } }} />);
+  await screen.findByText('Post to Pine Hill');
+  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  expect(screen.getByLabelText('Post to Maplewood and Brookside')).toBeEnabled();
 });

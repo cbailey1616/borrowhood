@@ -1,3 +1,4 @@
+import { neighborhoodCountLabel } from './sharingAudiences';
 import { exchangeIsActive } from './homeAction';
 import { isTransferListing } from './directFee';
 
@@ -12,7 +13,7 @@ export function activeLendingExchange(listing, exchanges, userId) {
 export function listingSharingDetails(listing) {
   if (listing.sharingReviewRequired) return { icon: 'lock-closed', label: 'Private · review sharing' };
   const scopes = Array.isArray(listing.visibility) ? listing.visibility : (listing.visibility || 'private').split(',');
-  const labels = [['close_friends', 'Friends'], ['neighborhood', 'Neighborhood'], ['town', 'Town']]
+  const labels = [['close_friends', 'Friends'], ['neighborhood', neighborhoodCountLabel(listing)], ['town', 'Town']]
     .filter(([scope]) => scopes.includes(scope)).map(([, label]) => label);
   if (scopes.includes('private') || !labels.length) return { icon: 'lock-closed', label: scopes.includes('circle') ? 'Review sharing' : 'Only you' };
   return { icon: scopes.includes('town') ? 'location' : scopes.includes('neighborhood') ? 'home' : 'people', label: labels.join(' · ') };

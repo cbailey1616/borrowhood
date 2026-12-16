@@ -1,5 +1,6 @@
 import { query } from '../utils/db.js';
 import { listingAccessSql, requestAccessSql, normalizeSharing } from '../utils/sharingPolicy.js';
+import { resolvePostNeighborhoods } from '../utils/postNeighborhoods.js';
 import { requestActiveSql } from '../utils/requestState.js';
 
 export async function canViewListing(listingId, userId, options, db = { query }) {
@@ -14,7 +15,7 @@ export async function canViewRequest(requestId, userId, db = { query }) {
   return result.rows.length > 0;
 }
 
-export async function validateSharing(body, userId) {
+export async function validateSharing(body, userId, previousRow) {
   let scopes;
   try { scopes = normalizeSharing(body.visibility); }
   catch (error) { return { error: error.message }; }
@@ -26,12 +27,8 @@ export async function validateSharing(body, userId) {
       AND NULLIF(TRIM(city), '') IS NOT NULL AND NULLIF(TRIM(state), '') IS NOT NULL`, [userId]);
     if (!town.rows.length) return { error: 'Add your town and state to your profile before posting to Town.' };
   }
-  if (scopes.includes('neighborhood')) {
-    if (!body.communityId) return { error: 'Join a neighborhood before sharing with neighbors.' };
-    const member = await query(`SELECT 1 FROM community_memberships
-      WHERE community_id = $1 AND user_id = $2`, [body.communityId, userId]);
-    if (!member.rows.length) return { error: 'Choose a neighborhood you belong to.' };
-  }
+  const neighborhoods = await resolvePostNeighborhoods(body, userId, scopes, previousRow);
+  if (neighborhoods.error) return neighborhoods;
   if (scopes.includes('circle')) {
     if (!body.circleId) return { error: 'Choose the invite-only group that can see this item.' };
     const member = await query(`SELECT 1 FROM lending_circle_members
@@ -41,7 +38,7 @@ export async function validateSharing(body, userId) {
   return {
     scopes,
     circleId: scopes.includes('circle') ? body.circleId : null,
-    communityId: scopes.includes('neighborhood') ? body.communityId : null,
+    ...neighborhoods,
   };
 }
 

@@ -50,7 +50,7 @@ export default function EditRequestScreen({ navigation, route }) {
     neededUntil: formatDate(request.neededUntil),
   });
   const audience = usePostAudiences({ user, navigation, formData, setFormData, request: true,
-    originalCommunityId: request.communityId });
+    originalCommunityId: request.communityId, originalCommunityIds: request.communityIds });
   const [categories, setCategories] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({ title: false, categoryId: false });
@@ -115,6 +115,7 @@ export default function EditRequestScreen({ navigation, route }) {
         visibility: formData.visibility,
         townPreviewEnabled: formData.visibility.includes('town'),
         communityId: audience.communityId || undefined,
+        communityIds: audience.communityIds,
         neededFrom: formData.neededFrom || null,
         neededUntil: formData.neededUntil || null,
         timeZone: request.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',

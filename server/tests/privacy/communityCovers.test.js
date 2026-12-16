@@ -30,7 +30,7 @@ beforeAll(async () => {
     CREATE TABLE communities(id UUID PRIMARY KEY,name TEXT,slug TEXT,description TEXT,city TEXT,state TEXT,banner_url TEXT,
       announcement TEXT,announcement_at TIMESTAMPTZ,announcement_by UUID,requires_approval BOOLEAN,is_active BOOLEAN DEFAULT true);
     CREATE TABLE community_memberships(community_id UUID REFERENCES communities,user_id UUID,role TEXT);
-    CREATE TABLE listings(community_id UUID,status TEXT,privacy_version INTEGER,visibility TEXT);`);
+    CREATE TABLE listings(community_id UUID,status TEXT,privacy_version INTEGER,visibility TEXT, community_ids UUID[]);`);
   await ensureCommunityMembershipSchema();
   await state.db.query("INSERT INTO users(id,first_name) VALUES($1,'Owner'),($2,'Member')", [owner, member]);
 }, 20000);
