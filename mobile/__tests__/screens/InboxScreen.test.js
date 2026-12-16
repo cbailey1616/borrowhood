@@ -74,6 +74,66 @@ const readAction = (screen, name) => {
 };
 
 describe('InboxScreen', () => {
+  it('highlights exactly the unread Activity rows, including grouped exchanges and individual alerts', async () => {
+    api.getTransactions.mockResolvedValue([{ id: 'exchange', status: 'approved', isBorrower: true, listing: { title: 'Ladder' } }]);
+    api.getNotifications.mockResolvedValue({ notifications: [
+      { id: 'pickup', transactionId: 'exchange', notificationIds: ['approved', 'pickup'], type: 'request_approved', isRead: false },
+      { id: 'friend', title: 'New friend request', body: 'Sam wants to connect.', type: 'friend_request', isRead: false },
+      { id: 'older', title: 'Alex accepted', type: 'friend_accepted', isRead: true },
+    ], unreadCount: 2 });
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Activity (2)');
+    const bold = { fontFamily: 'DMSans_700Bold', fontWeight: '700' };
+    expect(screen.getByText('Ladder')).toHaveStyle(bold);
+    expect(screen.getByText('New friend request')).toHaveStyle(bold);
+    expect(screen.getByText('Sam wants to connect.')).toHaveStyle({ fontWeight: '500', color: COLORS.text });
+    expect(screen.getByText('Alex accepted')).toHaveStyle({ fontWeight: '400' });
+    expect(screen.getAllByTestId('Inbox.activityUnreadDot')).toHaveLength(2);
+    const exchange = screen.getByRole('button', { name: 'Ladder. Ready for pickup', value: { text: 'Unread' } });
+    expect(screen.getByRole('button', { name: 'New friend request. Sam wants to connect.', value: { text: 'Unread' } })).toBeTruthy();
+
+    await act(async () => fireEvent(exchange, 'accessibilityAction', { nativeEvent: { actionName: 'markRead' } }));
+    expect(api.markNotificationRead).toHaveBeenCalledWith('pickup', ['approved', 'pickup']);
+    expect(screen.getByText('Activity (1)')).toBeTruthy();
+    expect(screen.getByText('Ladder')).toHaveStyle({ fontWeight: '400' });
+    expect(screen.getByRole('button', { name: 'Ladder. Ready for pickup' }).props.accessibilityValue?.text).toBeUndefined();
+    expect(screen.getByText('New friend request')).toHaveStyle(bold);
+    expect(screen.getAllByTestId('Inbox.activityUnreadDot')).toHaveLength(1);
+  });
+
+  it('ignores a stale unread total when the complete Activity list is already read', async () => {
+    api.getNotifications.mockResolvedValue({ notifications: [
+      { id: 'old', title: 'Alex accepted', type: 'friend_accepted', isRead: true },
+    ], unreadCount: 2 });
+    api.getConversations.mockResolvedValue([{ id: 'chat', otherUser: { firstName: 'Sam' }, unreadCount: 1 }]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByRole('tab', { name: 'Messages (1)', selected: true });
+    fireEvent.press(screen.getByRole('tab', { name: 'Activity' }));
+    expect(screen.getByText('Alex accepted')).toBeTruthy();
+    expect(screen.queryByTestId('Inbox.activityUnreadDot')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show unread only' })).toBeNull();
+  });
+
+  it.each([1.4, 2])('keeps a compact, accessible unread filter at 320 pt and %s× text', async fontScale => {
+    const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+      .mockReturnValue({ width: 320, height: 568, scale: 2, fontScale });
+    try {
+      api.getNotifications.mockResolvedValue({ notifications: [
+        { id: 'new', title: 'Alex accepted', type: 'friend_accepted', isRead: false },
+      ], unreadCount: 1 });
+      const Screen = require('../../src/screens/InboxScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const filter = await screen.findByRole('button', { name: 'Show unread only' });
+      expect(screen.queryByText('Unread only')).toBeNull();
+      if (fontScale === 1.4) expect(screen.getByText('Unread')).toBeTruthy();
+      else expect(filter).toHaveStyle({ width: 44, height: 44 });
+      const menu = openOptions(screen);
+      expect(menu.props.actions.map(action => action.label)).toEqual(['Mark all as read']);
+    } finally { dimensions.mockRestore(); }
+  });
+
   it('marks a whole request group read from the row, keeping the queue and other alerts untouched', async () => {
     const notice = { id: 'latest', type: 'borrow_request', queueListingId: 'drill', listingTitle: 'Drill',
       notificationIds: ['first', 'latest'], requestCount: 2, isRead: false };
@@ -108,8 +168,7 @@ describe('InboxScreen', () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Maple Grove');
-    openOptions(screen);
-    await act(async () => chooseAction(screen, 'Unread only'));
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Show unread only' })));
     let fail;
     api.markConversationRead.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     const row = screen.getByRole('button', { name: /Unread. Maple Grove/ });
@@ -406,15 +465,16 @@ describe('InboxScreen', () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Activity (1)');
-    openOptions(screen);
-    chooseAction(screen, 'Unread only');
+    fireEvent.press(screen.getByRole('button', { name: 'Show unread only' }));
     expect(visibleMenu(screen)).toBeUndefined();
     await screen.findByText('An older friend request');
+    expect(screen.getByText('An older friend request')).toHaveStyle({ fontWeight: '700' });
     expect(api.getNotifications).toHaveBeenLastCalledWith({ page: 1, limit: 50, unreadOnly: 'true' });
     expect(screen.queryByText('Read update 0')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show all inbox items' })).toBeTruthy();
-    expect(openOptions(screen).props.actions[0]).toEqual(expect.objectContaining({ label: 'Unread only', selected: true }));
-    chooseAction(screen, 'Unread only');
+    const menu = openOptions(screen);
+    expect(menu.props.actions.map(action => action.label)).toEqual(['Mark all as read']);
+    act(() => menu.props.onClose());
+    fireEvent.press(screen.getByRole('button', { name: 'Show all inbox items' }));
     await screen.findByText('Read update 0');
     expect(screen.queryByRole('button', { name: 'Show all inbox items' })).toBeNull();
     expect(api.markAllNotificationsRead).not.toHaveBeenCalled();
@@ -431,8 +491,7 @@ describe('InboxScreen', () => {
     const Screen = require('../../src/screens/InboxScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Alex accepted');
-    openOptions(screen);
-    chooseAction(screen, 'Unread only');
+    fireEvent.press(screen.getByRole('button', { name: 'Show unread only' }));
     await waitFor(() => expect(api.getNotifications).toHaveBeenLastCalledWith({ page: 1, limit: 50, unreadOnly: 'true' }));
     fireEvent.press(screen.getByRole('tab', { name: 'Messages (1)' }));
     expect(screen.getByText('New message')).toBeTruthy();

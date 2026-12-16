@@ -5,7 +5,7 @@ import useTabReselect from '../hooks/useTabReselect';
 import { audienceNames, neighborhoodCountLabel, sameNeighborhoods } from '../utils/sharingAudiences';
 import { listingIcon } from '../utils/listingPresentation';
 import ListingTypeIcon from '../components/ListingTypeIcon';
-import RequestTypeIcon from '../components/RequestTypeIcon';
+import WantedDrawing from '../components/WantedDrawing';
 import { activeLendingExchange, listingSharingDetails, lendingDetails } from '../utils/ownerListingSummary';
 import { randomUUID } from 'expo-crypto';
 import { listingAvailability } from '../utils/listingAvailability';
@@ -398,7 +398,7 @@ function Inventory({ navigation, user, openSaved }) {
               <View style={styles.requestHeader}>
                 <View style={styles.requestTitleRow}>
                   <View style={styles.requestIconPanel}>
-                    <RequestTypeIcon type={item.type} size={22} />
+                    <WantedDrawing item={item} size={26} />
                   </View>
                   <Text style={styles.requestTitle} numberOfLines={2}>{item.title}</Text>
                 </View>

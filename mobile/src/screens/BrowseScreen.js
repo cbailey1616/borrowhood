@@ -2,6 +2,7 @@ import RefreshControl from '../components/HapticRefreshControl';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import { listingIcon } from '../utils/listingPresentation';
 import RequestTypeIcon from '../components/RequestTypeIcon';
+import WantedDrawing from '../components/WantedDrawing';
 import { requestPresentation } from '../utils/requestPresentation';
 import TextInput from '../components/AppTextInput';
 import ListingOffer from '../components/ListingOffer';
@@ -167,7 +168,7 @@ export default function BrowseScreen({ navigation }) {
           <Text style={styles.requestTitle}>{item.title}</Text>
           {!!item.photoUrl && <Image source={{ uri: item.photoUrl }} accessibilityLabel="Wanted item photo" resizeMode="contain" style={{ width: '100%', height: 180, marginBottom: SPACING.md }} />}
           <View style={styles.requestTypeBadge}>
-            <RequestTypeIcon type={item.type} size={18} />
+            <WantedDrawing item={item} size={22} />
             <Text maxFontSizeMultiplier={1.4} style={[
               styles.requestTypeBadgeText,
               item.type === 'service' && { color: COLORS.primary },

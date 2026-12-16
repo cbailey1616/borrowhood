@@ -203,11 +203,13 @@ it('filters listings, Wanted and summaries by the same single or multiple catego
   const single = await get({categoryId:tools, search:'Filter'}, readerToken);
   expect(single.status).toBe(200);
   expect(single.body.items.map(row => row.title).sort()).toEqual(['Filter drill','Filter saw']);
+  expect(single.body.items.find(row => row.type === 'request')).toMatchObject({ categoryId: tools });
   const categoryId = [tools,kitchen,...Array.from({length:12}, () => randomUUID())].join(',');
   const result = await get({categoryId,layout:'sections',session:randomUUID()}, readerToken);
   expect(result.status).toBe(200);
   expect(result.body.items.map(row => row.title).sort()).toEqual(['Filter drill','Filter mixer']);
   expect(result.body.requests.map(row => row.title).sort()).toEqual(['Filter saw','Filter toaster']);
+  expect(result.body.requests.find(row => row.title === 'Filter toaster')).toMatchObject({ categoryId: kitchen });
   const summary = await get({categoryId:randomUUID(), summary:'true'}, readerToken);
   expect(summary.status).toBe(200);
   expect(summary.body.latestPostAt).toBeNull();
@@ -218,4 +220,38 @@ it('rejects malformed and excessive category lists before running feed queries',
   for (const categoryId of ['abc', id + ',', id + ',abc', [id,id], Array(41).fill(id).join(',')]) {
     expect((await get({categoryId})).status).toBe(400);
   }
+});
+
+it('pages active requests by the viewer into Wanted only and rechecks moderation on refresh', async () => {
+  const reader = randomUUID(), neighbor = randomUUID(), blocked = randomUUID();
+  const readerToken = jwt.sign({ userId: reader }, process.env.JWT_SECRET);
+  const neighborToken = jwt.sign({ userId: neighbor }, process.env.JWT_SECRET);
+  await state.db.query('INSERT INTO users(id) VALUES ($1),($2),($3)', [reader, neighbor, blocked]);
+  await state.db.query('INSERT INTO user_blocks VALUES ($1,$2)', [blocked, reader]);
+  await state.db.query(`INSERT INTO item_requests(user_id,title,visibility,status,expires_at,needed_until,moderation_removed_at) VALUES
+    ($1,'Spare chairs','close_friends','open',NULL,NULL,NULL),
+    ($1,'Spare expired','town','open',NOW() - INTERVAL '1 hour',NULL,NULL),
+    ($1,'Spare past date','town','open',NULL,CURRENT_DATE - 1,NULL),
+    ($1,'Spare closed','town','closed',NULL,NULL,NULL),
+    ($1,'Spare removed','town','open',NULL,NULL,NOW()),
+    ($2,'Spare table','town','open',NULL,NULL,NULL),
+    ($3,'Spare blocked','town','open',NULL,NULL,NULL)`, [reader, neighbor, blocked]);
+
+  const wanted = { type: 'requests', layout: 'sections', search: 'Spare', session: randomUUID(), limit: 1 };
+  const first = await get(wanted, readerToken).expect(200);
+  const next = await get({ ...wanted, page: 2 }, readerToken).expect(200);
+  expect(first.body.hasMore).toBe(true);
+  expect(next.body.hasMore).toBe(false);
+  const posts = [...first.body.items, ...next.body.items];
+  expect(posts.map(post => post.title).sort()).toEqual(['Spare chairs', 'Spare table']);
+  expect(posts.find(post => post.isOwner)).toMatchObject({ title: 'Spare chairs', user: { id: reader } });
+
+  const own = { ...wanted, search: 'Spare chairs' };
+  expect((await get(own, neighborToken).expect(200)).body.items).toEqual([]);
+  expect((await get({ ...own, visibility: 'town' }, readerToken).expect(200)).body.items).toEqual([]);
+  expect((await get({ ...own, summary: 'true' }, readerToken).expect(200)).body.latestPostAt).toBeNull();
+  expect((await get({ search: own.search }, readerToken).expect(200)).body.items).toEqual([]);
+  expect((await get(own, readerToken).expect(200)).body).toMatchObject({ items: [{ isOwner: true }], latestPostAt: null });
+  await state.db.query("UPDATE item_requests SET status='closed', moderation_removed_at=NOW() WHERE user_id=$1", [reader]);
+  expect((await get(own, readerToken).expect(200)).body.items).toEqual([]);
 });

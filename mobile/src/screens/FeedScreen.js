@@ -3,11 +3,11 @@ import { useContentDimensions as useWindowDimensions } from '../context/MainView
 import { runWhenIdle } from '../utils/runWhenIdle';
 import useReduceMotion from '../hooks/useReduceMotion';
 import { listingIcon } from '../utils/listingPresentation';
-import RequestTypeIcon from '../components/RequestTypeIcon';
 import { listingAvailability } from '../utils/listingAvailability';
 import ActionButton from '../components/ActionButton';
 import FeedEmptyState from '../components/FeedEmptyState';
 import { requestPresentation } from '../utils/requestPresentation';
+import WantedDrawing from '../components/WantedDrawing';
 import ListingOffer from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
@@ -36,6 +36,7 @@ import NeighborRankBadge from '../components/NeighborRankBadge';
 import RankInfoSheet from '../components/RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
 import { takeWelcomeNeighborhood } from '../utils/welcomeNeighborhood';
+import { subscribeWantedChanges } from '../utils/wantedUpdates';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import useSavedListings from '../hooks/useSavedListings';
@@ -74,11 +75,23 @@ const FEED = {
 
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
 
-// Older servers may still include the viewer's posts or unavailable items.
-const visibleOnHome = (item, userId) => {
-  const authorId = item.user?.id ?? item.owner?.id ?? item.requester?.id ?? item.ownerId ?? item.userId;
-  return !(userId && authorId === userId) && (item.type !== 'listing' || listingAvailability(item).available);
-};
+// Only the dedicated Wanted tab includes the member's own open requests.
+// Older servers may omit isOwner or include unavailable posts.
+function visibleOnHome(items, userId, type) {
+  const visible = [];
+  for (const item of items) {
+    const authorId = item.user?.id ?? item.owner?.id ?? item.requester?.id ?? item.ownerId ?? item.userId;
+    if (item.isOwner || (userId && authorId === userId)) {
+      if (type === 'requests' && item.type === 'request' && !isPreview(item) &&
+          !item.isExpired && (!item.status || item.status === 'open')) {
+        visible.push({ ...item, isOwner: true });
+      }
+    } else if (item.type !== 'listing' || listingAvailability(item).available) {
+      visible.push(item);
+    }
+  }
+  return visible;
+}
 
 // Mounted only for an empty, unfiltered Home. An empty feed alone doesn't
 // tell us whether this person already belongs to a neighborhood.
@@ -216,16 +229,18 @@ export default function FeedScreen({ navigation, route }) {
   const onViewableItemsChanged = useRef(({ viewableItems }) => {
     const events = [];
     for (const { item: row, isViewable } of viewableItems) {
-      const item = row.type === 'request-summary' ? row.request : row;
-      const key = `${item.type}:${item.id}`;
-      if (!['listing', 'request'].includes(item.type) || !isViewable || impressions.current.has(key)) continue;
-      impressions.current.add(key);
-      events.push({ id: item.id, type: item.type, event: 'seen' });
+      if (!isViewable) continue;
+      for (const item of row.type === 'request-summary' ? row.requests : [row]) {
+        const key = `${item.type}:${item.id}`;
+        if (item.isOwner || !['listing', 'request'].includes(item.type) || impressions.current.has(key)) continue;
+        impressions.current.add(key);
+        events.push({ id: item.id, type: item.type, event: 'seen' });
+      }
     }
     if (events.length) api.recordFeedEvents(events.slice(0, 30)).catch(() => {});
   }).current;
   const openFeedItem = item => {
-    api.recordFeedEvents([{ id: item.id, type: item.type, event: 'click' }]).catch(() => {});
+    if (!item.isOwner) api.recordFeedEvents([{ id: item.id, type: item.type, event: 'click' }]).catch(() => {});
     navigation.navigate(item.type === 'request' ? 'RequestDetail' : 'ListingDetail', { id: item.id });
   };
   const extraFilterCount = visibilityFilters.length + categoryFilters.length;
@@ -258,7 +273,7 @@ export default function FeedScreen({ navigation, route }) {
         data = await api.getFeed({ ...params, page: resolvedPage });
         if (requestId !== feedRequest.current) return;
         if (data.requests) nextRequests = data.requests;
-        nextItems = (data.items || []).filter(item => visibleOnHome(item, user?.id));
+        nextItems = visibleOnHome(data.items || [], user?.id, params.type);
         resolvedPage = Math.max(resolvedPage, Number(data.page) || resolvedPage);
         if (nextItems.length || !data.hasMore || attempt === 2) break;
         resolvedPage += 1;
@@ -269,7 +284,7 @@ export default function FeedScreen({ navigation, route }) {
         // shortening it, except during native pull-to-refresh: the list is
         // already at the top and must finish its own settling animation.
         if (resetScroll) listRef.current?.scrollToOffset({ offset: 0, animated: false });
-        setRequestCards(nextRequests.filter(item => visibleOnHome(item, user?.id)));
+        setRequestCards(visibleOnHome(nextRequests, user?.id));
       }
       if (append) {
         setFeed(prev => [...prev, ...nextItems.filter(item => !prev.some(existing => existing.id === item.id && existing.type === item.type))]);
@@ -300,7 +315,11 @@ export default function FeedScreen({ navigation, route }) {
     }
   }, [search, activeFilters, visibilityFilters, categoryFilters, neighborhood, navigation, markFeedSeen, user?.id]);
 
-
+  // Returning from the composer or an edit keeps the same filters. Refresh
+  // only when a change was committed, so ordinary back navigation stays put.
+  useEffect(() => {
+    if (postType === 'requests') return subscribeWantedChanges(() => fetchFeed());
+  }, [postType, fetchFeed]);
 
   useEffect(() => {
     fetchFeed();
@@ -510,7 +529,7 @@ export default function FeedScreen({ navigation, route }) {
             </View>}
         <View style={styles.authorNameAndBadge}>
           <View style={[styles.byline, inlineTime && styles.inlineByline]}>
-            <Text style={styles.tileFooterText} numberOfLines={1}>{name}</Text>
+            <Text style={styles.tileFooterText} numberOfLines={1}>{item.isOwner ? 'Your post' : name}</Text>
             {!!time && <Text maxFontSizeMultiplier={1.4} style={styles.tileTimeText}>{inlineTime ? `· ${time}` : time}</Text>}
           </View>
           {author.isVerified === true && <VerifiedBadge size={16} interactive />}
@@ -586,26 +605,39 @@ export default function FeedScreen({ navigation, route }) {
     <HapticPressable accessibilityRole="button" accessibilityLabel="See all Wanted posts"
       style={styles.seeAll} haptic="selection" onPress={() => setActiveFilters(['requests'])}>
       <Text style={styles.seeAllText}>See all</Text>
+      <Ionicons name="chevron-forward" size={16} color={COLORS.primary} />
     </HapticPressable>
   );
 
-  const renderRequestSummary = item => {
-    const masked = isPreview(item);
-    const photo = !masked && item.user?.profilePhotoUrl;
+  const renderRequestSummary = requests => {
+    const stacked = (feedWidth - SPACING.lg * 2 - SPACING.sm) / 2 < 132 * fontScale;
     return (
       <View style={styles.wantedSummary}>
-        <HapticPressable style={styles.wantedLink} testID={`Feed.request.${item.id}`}
-          accessibilityRole="button" accessibilityLabel={`Wanted: ${item.title}`} onPress={() => openFeedItem(item)}>
-          {photo
-            ? <ShimmerImage source={{ uri: photo }} placeholderIcon="person" style={styles.sellerAvatar} />
-            : <RequestTypeIcon type={item.requestType} size={32} />}
-          <View style={styles.wantedCopy}>
-            <Text style={styles.wantedLabel}>{masked ? 'Wanted · Identity hidden' : 'Wanted'}</Text>
-            <Text style={styles.wantedTitle} numberOfLines={fontScale > 1.2 ? 2 : 1}>{item.title}</Text>
-          </View>
-          {carouselRequests.length === 1 && <Ionicons name="chevron-forward" size={18} color={COLORS.primary} />}
-        </HapticPressable>
-        {carouselRequests.length > 1 && renderSeeAll()}
+        <View style={styles.wantedHeader}>
+          <Text accessibilityRole="header" style={styles.wantedHeading}>Wanted nearby</Text>
+          {requests.length > 1 && renderSeeAll()}
+        </View>
+        <View testID="Feed.wantedCards" style={[styles.wantedCards, stacked && styles.stackedCards]}>
+          {requests.map(item => {
+            const masked = isPreview(item);
+            const author = masked ? 'Identity hidden' : item.user?.firstName || 'Neighbor';
+            const time = !masked && formatTimeAgo(item.createdAt);
+            return (
+              <HapticPressable key={item.id} style={[styles.wantedLink, !stacked && styles.wantedColumn]}
+                pressedBackgroundColor={COLORS.cardHover} testID={`Feed.request.${item.id}`}
+                accessibilityLabel={`Wanted: ${item.title}`} accessibilityValue={{ text: [author, time].filter(Boolean).join(', ') }}
+                onPress={() => openFeedItem(item)}>
+                <WantedDrawing item={item} categories={categories} />
+                <View style={styles.wantedCopy}>
+                  <Text style={styles.wantedTitle} numberOfLines={2}>{item.title}</Text>
+                  <Text style={styles.wantedByline} numberOfLines={masked ? 2 : 1}>
+                    {author}{time ? ` · ${time.replace(/ ago$/, '')}` : ''}
+                  </Text>
+                </View>
+              </HapticPressable>
+            );
+          })}
+        </View>
       </View>
     );
   };
@@ -617,7 +649,7 @@ export default function FeedScreen({ navigation, route }) {
           style={[styles.tile, styles.ribbonContent]} testID={`Feed.request.${item.id}`}>
           <View style={styles.ribbonCopy}>
             <View style={styles.ribbonLabel}>
-              <RequestTypeIcon type={item.requestType} />
+              <WantedDrawing item={item} categories={categories} size={24} />
               <Text maxFontSizeMultiplier={1.4} style={styles.ribbonLabelText}>{requestPresentation(item.requestType).label}</Text>
               <Text maxFontSizeMultiplier={1.4} style={styles.tileTimeText}>{formatTimeAgo(item.createdAt)}</Text>
             </View>
@@ -643,7 +675,7 @@ export default function FeedScreen({ navigation, route }) {
         <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.tile} testID={`Feed.request.${item.id}`}>
           <View style={styles.tileContent}>
             <View style={styles.requestLabel}>
-              <View style={styles.requestIcon}><RequestTypeIcon type={item.requestType} size={28} /></View>
+              <View style={styles.requestIcon}><WantedDrawing item={item} categories={categories} /></View>
               <Text maxFontSizeMultiplier={1.4} style={styles.requestLabelText}>{requestPresentation(item.requestType).label}</Text>
             </View>
             <Text style={[styles.tileTitle, styles.requestTitle]} numberOfLines={2}>{item.title}</Text>
@@ -689,7 +721,7 @@ export default function FeedScreen({ navigation, route }) {
   const compactWanted = !!(verticalFeed.length && carouselRequests.length);
   const belowFirst = compactWanted && columns === 1 && (height - tabBarHeight < 650 || fontScale > 1.3);
   const wantedRow = compactWanted
-    ? { id: carouselRequests[0].id, type: 'request-summary', request: carouselRequests[0] }
+    ? { id: 'wanted-nearby', type: 'request-summary', requests: carouselRequests.slice(0, 2) }
     : { id: 'request-carousel', type: 'request-carousel' };
   const leadingRows = [
     ...(featuredExchange && hasPosts ? [{ id: 'banners', type: 'feed-banners' }] : []),
@@ -699,7 +731,7 @@ export default function FeedScreen({ navigation, route }) {
   if (belowFirst) displayFeed.splice(leadingRows.length + 1, 0, wantedRow);
   // Attach the explanation to the first visible preview instead of pushing
   // all photos down for a masked item farther down the feed.
-  const firstPreview = displayFeed.find(item => isPreview(item) || isPreview(item.request) ||
+  const firstPreview = displayFeed.find(item => isPreview(item) || item.requests?.some(isPreview) ||
     (item.type === 'request-carousel' && carouselRequests.some(isPreview)));
   const renderTownNote = () => (
     <HapticPressable style={styles.townNote} accessibilityRole="button"
@@ -712,10 +744,10 @@ export default function FeedScreen({ navigation, route }) {
     </HapticPressable>
   );
   const renderRow = item => {
-    if (item.type === 'request-summary') return renderRequestSummary(item.request);
+    if (item.type === 'request-summary') return renderRequestSummary(item.requests);
     if (item.type === 'request-carousel') return <View style={{ marginBottom: SPACING.lg }}>
       <View style={{ flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:SPACING.sm }}>
-        <Text accessibilityRole="header" style={styles.wantedHeading}>Neighbors are looking for</Text>
+        <Text accessibilityRole="header" style={styles.wantedHeading}>Wanted nearby</Text>
         {carouselRequests.length > 1 && renderSeeAll()}
       </View>
       <FlatList horizontal testID="Feed.requests.carousel" data={carouselRequests} keyExtractor={request => request.id}
@@ -1044,13 +1076,20 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryMuted, borderRadius: RADIUS.md },
   joinedAction: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.md, padding: SPACING.md },
   joinedClose: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  wantedSummary: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, gap: SPACING.sm },
-  wantedLink: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: SPACING.sm },
-  wantedCopy: { flex: 1, gap: 1 },
-  wantedLabel: { ...TYPOGRAPHY.caption1, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.accent },
-  wantedTitle: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text },
-  wantedHeading: { ...TYPOGRAPHY.title3, color: COLORS.primary, flex: 1 },
-  seeAll: { minHeight: 44, minWidth: 52, justifyContent: 'center', alignItems: 'center' },
+  wantedSummary: { marginBottom: SPACING.lg },
+  wantedHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: SPACING.sm },
+  wantedCards: { flexDirection: 'row', gap: SPACING.sm },
+  stackedCards: { flexDirection: 'column' },
+  wantedColumn: { flex: 1 },
+  wantedLink: {
+    flexDirection: 'row', alignItems: 'center', minHeight: 64, minWidth: 0, gap: SPACING.sm,
+    padding: SPACING.sm, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md,
+  },
+  wantedCopy: { flex: 1, minWidth: 0, gap: 2 },
+  wantedByline: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
+  wantedTitle: { ...TYPOGRAPHY.buttonSmall, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text },
+  wantedHeading: { ...TYPOGRAPHY.headline, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text, flex: 1 },
+  seeAll: { flexDirection: 'row', minHeight: 44, minWidth: 52, justifyContent: 'center', alignItems: 'center' },
   seeAllText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
   ribbonContent: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.sm, gap: SPACING.md },
   ribbonCopy: { flex: 1, gap: SPACING.sm },

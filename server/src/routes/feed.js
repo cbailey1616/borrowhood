@@ -188,12 +188,16 @@ router.get('/', authenticate, async (req, res) => {
 
     // Get requests if applicable
     if (wantRequests) {
+      // The dedicated Wanted tab includes the viewer's active posts. Keep
+      // discovery, the Home ribbon and the new-post indicator neighbor-only.
+      const includeOwnRequests = type === 'requests' && !summary;
       let requestQuery = `
         SELECT ${summary ? 'r.created_at AS latest_post_at' : `
           ${sections ? 'COUNT(*) OVER()::int AS request_count,' : ''}
           r.id,
           'request' as type,
           r.type as request_type,
+          r.category_id AS request_category_id,
           r.title,
           r.description,
           r.photo_url,
@@ -212,9 +216,9 @@ router.get('/', authenticate, async (req, res) => {
           u.is_verified`}
         FROM item_requests r
         ${feedAuthor('r.user_id')}
-        WHERE r.status = 'open'
-          AND r.user_id != $1
-          AND ${requestActiveSql('r')}`;
+        WHERE ${requestActiveSql('r')}
+          AND r.moderation_removed_at IS NULL
+          ${includeOwnRequests ? '' : 'AND r.user_id != $1'}`;
 
       const requestParams = [req.user.id];
 
@@ -311,7 +315,9 @@ router.get('/', authenticate, async (req, res) => {
     const requests = requestsResult.rows.map(r => r.full_access === false ? townRequestPreview(r, true) : ({
       id: r.id,
       type: 'request',
+      ...(r.user_id === req.user.id && { isOwner: true }),
       requestType: r.request_type,
+      categoryId: r.request_category_id ?? null,
       photoUrl: r.photo_url || null,
       title: r.title,
       description: r.description,
