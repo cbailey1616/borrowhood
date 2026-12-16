@@ -22,5 +22,9 @@ export function memberReputation(user) {
   const isNew = Number.isFinite(completedCount) && completedCount >= 0 && completedCount < RATING_UNLOCK_EXCHANGES;
   const rank = isNew ? NEW_NEIGHBOR_RANK
     : Number.isFinite(endorsement?.score) ? reputationRank(endorsement.score) : null;
-  return { completedCount, isNew, rank };
+  // A rank score is not a feedback percentage. Older responses may omit either count.
+  const ratingCount = Number.isInteger(endorsement?.count) && endorsement.count >= 0 ? endorsement.count : null;
+  const percent = endorsement?.percent;
+  const positivePercent = ratingCount > 0 && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
+  return { completedCount, isNew, rank, ratingCount, positivePercent };
 }

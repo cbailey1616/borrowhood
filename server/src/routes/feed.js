@@ -97,7 +97,11 @@ router.get('/', authenticate, async (req, res) => {
     const wantListings = typeFilters.length === 0 || selectedListingTypes.length > 0 || typeFilters.includes('free');
     const wantRequests = typeFilters.length === 0 || typeFilters.includes('requests');
 
-    // Get listings if applicable
+    // The dedicated tabs include your matching posts. Discovery, mixed
+    // filters, the Home ribbon and the new-post indicator stay neighbor-only.
+    const includeOwnListings = !summary && ['listings', 'giveaway', 'sell'].includes(type);
+    const includeOwnRequests = !summary && type === 'requests';
+
     if (wantListings) {
       let listingQuery = `
         SELECT ${summary ? 'l.created_at AS latest_post_at' : `
@@ -135,6 +139,7 @@ router.get('/', authenticate, async (req, res) => {
         ${feedAuthor('l.owner_id')}
         LEFT JOIN categories cat ON l.category_id = cat.id
         WHERE l.status = 'active'
+          AND l.moderation_removed_at IS NULL
           ${!ENABLE_PAYMENTS ? 'AND l.is_free = true AND (l.price_per_day IS NULL OR l.price_per_day = 0) AND (l.deposit_amount IS NULL OR l.deposit_amount = 0)' : ''}
           AND l.is_available = true
           AND NOT EXISTS (SELECT 1 FROM borrow_transactions active_exchange
@@ -168,7 +173,7 @@ router.get('/', authenticate, async (req, res) => {
       listingQuery += ' AND ' + feedAccess('l', 'owner_id', '$' + (listingParams.length + 1), fullAccess);
       listingParams.push(req.user.id);
       const listingViewer = '$' + listingParams.length;
-      listingQuery += ` AND l.owner_id != $${listingParams.length}`;
+      if (!includeOwnListings) listingQuery += ` AND l.owner_id != ${listingViewer}`;
       if (visibilityFilters.length) {
         listingQuery += " AND string_to_array(l.visibility::text, ',') && $" + (listingParams.length + 1) + '::text[]';
         listingParams.push(visibilityFilters);
@@ -188,9 +193,6 @@ router.get('/', authenticate, async (req, res) => {
 
     // Get requests if applicable
     if (wantRequests) {
-      // The dedicated Wanted tab includes the viewer's active posts. Keep
-      // discovery, the Home ribbon and the new-post indicator neighbor-only.
-      const includeOwnRequests = type === 'requests' && !summary;
       let requestQuery = `
         SELECT ${summary ? 'r.created_at AS latest_post_at' : `
           ${sections ? 'COUNT(*) OVER()::int AS request_count,' : ''}
@@ -281,6 +283,7 @@ router.get('/', authenticate, async (req, res) => {
       return {
         id: l.id,
         type: 'listing',
+        ...(l.owner_id === req.user.id && { isOwner: true }),
         title: l.title,
         description: l.description,
         condition: l.condition,

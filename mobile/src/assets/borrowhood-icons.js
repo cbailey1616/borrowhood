@@ -142,6 +142,13 @@ const DRAWINGS = {
     + p('M9 18H23C23 28 9 28 9 18Z', accent(c)),
   surprised: c => circle(16, 16, 13, panel(c)) + dot(11, 12, c, 1.3) + dot(21, 12, c, 1.3) + circle(16, 22, 3.5, accent(c)),
   hammer: c => p('M6 4H16L22 10L17 15L11 10H6Z', panel(c)) + p('M17 14L25 23C28 26 24 30 21 27L13 17Z', accent(c)),
+  // Open palm, turned cuff and a floating heart stay distinct at 18–36 pt.
+  'helping-hand': c => p('M17 14C15 12.4 10.5 9.6 10.5 6.2C10.5 2 15 1.1 17 4.4C19 1.1 23.5 2 23.5 6.2C23.5 9.6 19 12.4 17 14Z', accent(c))
+    + p('M7 19Q10 15.8 14.1 17.3L19.6 19.2Q21.4 19.9 20.7 22L26.7 18.3C29.8 16.6 31.8 20.1 29 22.2L20.6 28Q18.5 29.4 15.2 28.4L7 26Z',
+      `fill="${COLORS.artwork.honey33}" fill-opacity="${c.opacity}"`)
+    + p('M14 22L18.2 22.9Q20.2 23.3 20.7 22')
+    + rect(2, 17, 5.8, 12, 1.5, panel(c))
+    + p('M5.2 10.2L7.4 11.3M26.6 11.3L28.8 10.2', 'stroke-width="1.6"'),
   handshake: c => p('M7 10L11 8L15 9L21 8L26 12L24 19L19 25C18 26 16 26 15 25L8 19L6 15Z', panel(c))
     + p('M15 9L12 12C10 14 12 17 14 15L17 13L25 19L22 23L18 26L10 20', accent(c))
     + p('M17 18L22 22M14 21L18 25')
@@ -277,6 +284,7 @@ const PALETTES = {
   tree: [COLORS.artwork.sage13, COLORS.artwork.wood15],
   heart: [COLORS.artwork.clay08, COLORS.artwork.clay03], home: [COLORS.artwork.sage49, COLORS.artwork.clay04],
   grid: [COLORS.artwork.sage49, COLORS.artwork.wood33],
+  'helping-hand': [COLORS.artwork.sage13, COLORS.artwork.clay03],
   handshake: [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'thumbs-up': [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'balance-scale': [COLORS.artwork.sage40, COLORS.artwork.honey04],

@@ -4,28 +4,26 @@ import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
 import NeighborRankBadge from './NeighborRankBadge';
 import RankInfoSheet from './RankInfoSheet';
-import { memberReputation, RATING_UNLOCK_EXCHANGES } from '../utils/reputation';
-import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
+import { memberReputation } from '../utils/reputation';
+import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
-function profileFeedback({ count, percent }) {
-  if (!Number.isInteger(count) || count <= 0) return null;
+function profileFeedback({ ratingCount: count, positivePercent: percent }) {
+  if (!count) return null;
   const ratings = `${count} ${count === 1 ? 'rating' : 'ratings'}`;
-  return Number.isFinite(percent) && percent >= 0 && percent <= 100
+  return percent != null
     ? `${percent}% positive · ${ratings}` : ratings;
 }
 
-export default function MemberSummary({ user, children, centered = false, openRating = false, onRatingClose, profileHeader = false, profileMeta, showRankProgress = false, showExchangeCount = true, compact = false, badgeSize = 16 }) {
+export default function MemberSummary({ user, children, centered = false, openRating = false, onRatingClose, profileHeader = false, profileMeta, isOwnProfile = false, showExchangeCount = true, compact = false, badgeSize = 16 }) {
   const [showRanks, setShowRanks] = useState(false);
-  const { completedCount, isNew, rank } = memberReputation(user);
-  const remaining = RATING_UNLOCK_EXCHANGES - completedCount;
-  const progress = showRankProgress && isNew && Number.isInteger(remaining)
-    ? `${remaining} more ${remaining === 1 ? 'exchange' : 'exchanges'} until your first rank` : null;
+  const reputation = memberReputation(user);
+  const { completedCount, isNew, rank } = reputation;
   const exchangeLabel = Number.isInteger(completedCount) && completedCount >= 0
     ? `${completedCount} completed ${completedCount === 1 ? 'exchange' : 'exchanges'}`
     : 'Exchange count unavailable';
   const ratingLabel = rank ? `Neighbor rating: ${isNew ? rank.label : `${rank.tone}, ${rank.label}`}` : null;
 
-  const feedbackLabel = profileHeader ? profileFeedback(user.endorsement ?? {}) : null;
+  const feedbackLabel = profileHeader ? profileFeedback(reputation) : null;
 
   return <View style={[styles.summary, centered && styles.centered]}>
     <View testID="MemberSummary.identity" style={[styles.identityRow, centered && styles.identityCentered, profileHeader && styles.profileIdentity, compact && { gap: 4, flexWrap: 'nowrap' }]}>
@@ -37,20 +35,19 @@ export default function MemberSummary({ user, children, centered = false, openRa
       {profileMeta}
       <HapticPressable style={styles.exchanges} onPress={() => setShowRanks(true)}
         pressedBackgroundColor={COLORS.cardHover}
-        accessibilityLabel={[rank && (isNew ? rank.label : `Neighbor rank: ${rank.label}`), exchangeLabel, feedbackLabel, progress].filter(Boolean).join('. ')}
+        accessibilityLabel={[rank && (isNew ? rank.label : `Neighbor rank: ${rank.label}`), exchangeLabel, feedbackLabel].filter(Boolean).join('. ')}
         accessibilityHint="Shows how neighbor ranks work">
-        {rank && <Ionicons name={rank.icon} size={34} illustrated color={COLORS.primary} />}
+        {rank && <View style={styles.emblem}><Ionicons name={rank.icon} size={32} illustrated color={COLORS.primary} /></View>}
         <View style={styles.exchangeInfo}>
           {rank && <Text style={styles.rankName}>{rank.label}</Text>}
           <Text style={rank ? styles.secondary : styles.exchangeLabel}>{exchangeLabel}</Text>
-          {progress && <Text style={styles.secondary}>{progress}</Text>}
           {feedbackLabel && <Text style={styles.secondary}>{feedbackLabel}</Text>}
         </View>
         <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
       </HapticPressable>
     </>}
     {!profileHeader && showExchangeCount && <Text style={[styles.secondary, centered && styles.textCentered]}>{exchangeLabel}</Text>}
-    {(showRanks || openRating) && <RankInfoSheet isVisible onClose={() => { setShowRanks(false); onRatingClose?.(); }} currentRank={rank} isNew={isNew} />}
+    {(showRanks || openRating) && <RankInfoSheet isVisible onClose={() => { setShowRanks(false); onRatingClose?.(); }} reputation={reputation} isOwnProfile={isOwnProfile} />}
   </View>;
 }
 
@@ -64,9 +61,10 @@ const styles = StyleSheet.create({
   exchanges: {
     flexDirection: 'row', alignItems: 'center', width: '100%', minHeight: 52,
     borderTopWidth: 1, borderBottomWidth: 1, borderColor: COLORS.borderLight,
-    paddingVertical: SPACING.lg, marginTop: SPACING.lg, gap: SPACING.sm,
+    paddingVertical: SPACING.lg, marginTop: SPACING.lg, gap: SPACING.md,
   },
-  exchangeInfo: { flex: 1, gap: SPACING.xs },
+  emblem: { width: 52, height: 52, borderRadius: RADIUS.full, backgroundColor: COLORS.requestSurface, alignItems: 'center', justifyContent: 'center' },
+  exchangeInfo: { flex: 1, gap: 2 },
   rankName: { ...TYPOGRAPHY.headline, color: COLORS.primary },
   exchangeLabel: { ...TYPOGRAPHY.headline, color: COLORS.text },
   secondary: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },

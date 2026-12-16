@@ -26,7 +26,7 @@ it('shows New neighbor once alongside the actual completed count', () => {
   expect(screen.getByText('1 completed exchange')).toBeTruthy();
   expect(screen.getByText('New neighbor')).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'New neighbor. 1 completed exchange' }));
-  expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
+  expect(screen.getByText('Getting started')).toBeTruthy();
 });
 
 it.each([false, true])('keeps verification by the name and shows the rank directly on the exchange row (centered: %s)', centered => {
@@ -43,7 +43,7 @@ it.each([false, true])('keeps verification by the name and shows the rank direct
   fireEvent.press(screen.getByLabelText('Neighbor rank: Archer. 6 completed exchanges'));
   const row = within(screen.getByTestId('RankInfo.level.Archer'));
   expect(row.getByText('Archer')).toBeTruthy();
-  expect(row.getByText('Good')).toBeTruthy();
+  expect(screen.getByLabelText('Archer, Good, Current')).toBeTruthy();
 });
 
 it.each([false, true])('keeps profile names clear until a real rank is available (centered: %s)', centered => {
@@ -60,7 +60,7 @@ it.each([false, true])('keeps profile names clear until a real rank is available
     <Text>Chris Bailey</Text><VerifiedBadge />
   </MemberSummary>);
   fireEvent.press(screen.getByRole('button', { name: 'Neighbor rank: Archer. 6 completed exchanges' }));
-  expect(within(screen.getByTestId('RankInfo.level.Archer')).getByText('Current')).toBeTruthy();
+  expect(screen.getByLabelText('Archer, Good, Current')).toBeTruthy();
 });
 
 it.each([
@@ -70,7 +70,7 @@ it.each([
   const row = screen.getByRole('button', { name: `Neighbor rank: ${name}. 3 completed exchanges` });
   expect(within(row).getByText(name)).toBeTruthy();
   fireEvent.press(row);
-  expect(within(screen.getByTestId(`RankInfo.level.${name}`)).getByText('Current')).toBeTruthy();
+  expect(screen.getByTestId(`RankInfo.level.${name}`).props.accessibilityLabel).toMatch(/, Current$/);
 });
 
 it.each([
@@ -112,10 +112,10 @@ it('shows a temporary New neighbor state, not a sixth tier or a hidden score', (
   expect(screen.getByText('2 completed exchanges')).toBeTruthy();
   expect(screen.queryByText(/100%|Endorsed/)).toBeNull();
   fireEvent.press(screen.getByLabelText('Neighbor rating: New neighbor'));
-  expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
+  expect(screen.getByText('Getting started')).toBeTruthy();
   expect(screen.getAllByTestId(/^RankInfo.level\./)).toHaveLength(5);
   expect(screen.queryByTestId('RankInfo.level.New neighbor')).toBeNull();
-  expect(screen.queryByText('Current')).toBeNull();
+  expect(screen.queryByLabelText(/, Current$/)).toBeNull();
   expect(screen.queryByLabelText(/Rating level:/)).toBeNull();
 });
 
@@ -129,10 +129,11 @@ it('replaces New neighbor with the qualitative rating and highlights only its ti
   expect(screen.queryByText('78')).toBeNull();
   fireEvent.press(screen.getByLabelText('Neighbor rating: Good, Archer'));
   expect(screen.getByLabelText('Rating level: Good')).toBeTruthy();
-  expect(within(screen.getByTestId('RankInfo.level.Archer')).getByText('Current')).toBeTruthy();
-  expect(screen.getAllByText('Current')).toHaveLength(1);
+  expect(screen.getByLabelText('Archer, Good, Current')).toBeTruthy();
+  expect(screen.getAllByLabelText(/, Current$/)).toHaveLength(1);
   expect(screen.queryByText(/0\s*[-\u2013]\s*59|97\s*[-\u2013]\s*100|out of 100/)).toBeNull();
-  expect(screen.getByText('Build your rank with positive exchanges.')).toBeTruthy();
+  expect(screen.getByText('How neighbor ratings work')).toBeTruthy();
+  expect(screen.queryByText('Your neighbor journey')).toBeNull();
   fireEvent.press(screen.getByLabelText('Close rank explanation'));
   expect(screen.queryByText('Rating levels')).toBeNull();
 });
@@ -144,7 +145,7 @@ it('keeps missing rating data distinct from being a new member', () => {
   expect(screen.queryByText('New neighbor')).toBeNull();
   expect(screen.queryByText('100%')).toBeNull();
   expect(screen.queryByText('Rating levels')).toBeNull();
-  expect(screen.queryByText('Current')).toBeNull();
+  expect(screen.queryByLabelText(/, Current$/)).toBeNull();
 });
 
 it.each([false, true])('keeps the name, verification, and tappable rank together (centered: %s)', centered => {
@@ -163,4 +164,54 @@ it.each([false, true])('keeps the name, verification, and tappable rank together
   fireEvent.press(badge, { stopPropagation });
   expect(stopPropagation).toHaveBeenCalledTimes(1);
   expect(screen.getByText('Neighbor rating')).toBeTruthy();
+});
+
+it('separates actual feedback from the hidden rank and explains it on demand', () => {
+  const user = { endorsement: { completedCount: 24, score: 89, count: 6, percent: 83 } };
+  const screen = render(<MemberSummary user={user} profileHeader isOwnProfile />);
+  const open = () => fireEvent.press(screen.getByLabelText('Neighbor rank: Archer. 24 completed exchanges. 83% positive · 6 ratings'));
+  open();
+  const sheet = within(screen.getByTestId('RankInfo.sheet'));
+  for (const text of ['24', 'Exchanges', '83%', 'Positive', '6', 'Ratings', 'Good standing', 'Your neighbor journey']) {
+    expect(sheet.getByText(text)).toBeTruthy();
+  }
+  expect(sheet.getByLabelText('Archer, Good, Current')).toBeTruthy();
+  const help = sheet.getByRole('button', { name: 'How neighbor ratings work', expanded: false });
+  expect(sheet.queryByText(/Neutral feedback/)).toBeNull();
+  fireEvent.press(help);
+  expect(sheet.getByRole('button', { name: 'How neighbor ratings work', expanded: true })).toBeTruthy();
+  expect(sheet.getByText(/Neutral feedback/)).toBeTruthy();
+  expect(sheet.queryByText(/89|75%|85%|95%|points|more ratings until/i)).toBeNull();
+  fireEvent.press(help);
+  expect(sheet.queryByText(/Neutral feedback/)).toBeNull();
+  fireEvent.press(help);
+  const backdrop = screen.getByTestId('RankInfo.backdrop', { includeHiddenElements: true });
+  expect(StyleSheet.flatten(backdrop.props.style)).toMatchObject({ position: 'absolute', bottom: 0, top: 0, left: 0, right: 0 });
+  fireEvent.press(backdrop);
+  expect(screen.queryByTestId('RankInfo.sheet')).toBeNull();
+  open();
+  expect(screen.queryByText(/Neutral feedback/)).toBeNull();
+  fireEvent(screen.getByTestId('RankInfo.sheet'), 'accessibilityEscape');
+  expect(screen.queryByTestId('RankInfo.sheet')).toBeNull();
+});
+
+it.each([
+  [{ count: 0, percent: 100 }, '0 ratings', 'Positive unavailable'],
+  [{ count: 1, percent: 0 }, '1 rating', '0% positive'],
+  [{ count: 2, percent: null }, '2 ratings', 'Positive unavailable'],
+  [{ count: 3, percent: 101 }, '3 ratings', 'Positive unavailable'],
+  [{ percent: 90 }, 'Ratings unavailable', 'Positive unavailable'],
+])('keeps absent feedback distinct from zero in the card for %j', (feedback, countLabel, positiveLabel) => {
+  const screen = render(<MemberSummary openRating user={{ endorsement: { completedCount: 9, score: 70, ...feedback } }} />);
+  const sheet = within(screen.getByTestId('RankInfo.sheet'));
+  expect(sheet.getByLabelText(countLabel)).toBeTruthy();
+  expect(sheet.getByLabelText(positiveLabel)).toBeTruthy();
+  expect(sheet.queryByText('70%')).toBeNull();
+});
+
+it('never invents an exchange count or an active rank for an incomplete notification', () => {
+  const screen = render(<MemberSummary user={{}} openRating />);
+  expect(screen.getByLabelText('Exchanges unavailable')).toBeTruthy();
+  expect(screen.getByText('Rank unavailable')).toBeTruthy();
+  expect(screen.queryByLabelText(/, Current$/)).toBeNull();
 });

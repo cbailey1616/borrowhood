@@ -83,6 +83,14 @@ it('keeps avatars out of the decoded listing cache', () => {
   const screen = render(<ShimmerImage source={{ uri }} style={style} placeholderIcon="person" />);
   expect(loadDecodedImage).not.toHaveBeenCalled();
   expect(screen.getByTestId('native-photo').props.source).toBe(uri);
+  expect(screen.getByTestId('native-photo').props.contentFit).toBe('cover');
+});
+
+it.each([[900, 1200], [1080, 1080], [1920, 1080]])('preserves the feed fit for decoded %i by %i photos', async (width, height) => {
+  const screen = render(<ShimmerImage source={{ uri }} style={style} contentFit="contain" />);
+  const decoded = { ...ref, width, height };
+  await act(async () => finish(decoded));
+  expect(screen.getByTestId('native-photo').props).toMatchObject({ source: decoded, contentFit: 'contain' });
 });
 
 it('uses one loading path: it never starts a URL load while decoding the same photo', async () => {
@@ -197,8 +205,8 @@ it('isolates a changed photo from native recycling and previous load callbacks',
 
 it('falls back to the URL only if decoding fails', async () => {
   loadDecodedImage.mockRejectedValueOnce(new Error('decode failed'));
-  const screen = render(<ShimmerImage source={{ uri }} style={style} />);
+  const screen = render(<ShimmerImage source={{ uri }} style={style} contentFit="contain" />);
   await act(async () => {});
   expect(Image.sources).toEqual([null, uri]);
-  expect(screen.getByTestId('native-photo').props.source).toBe(uri);
+  expect(screen.getByTestId('native-photo').props).toMatchObject({ source: uri, contentFit: 'contain' });
 });

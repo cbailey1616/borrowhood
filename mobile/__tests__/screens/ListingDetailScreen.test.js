@@ -265,12 +265,14 @@ describe('ListingDetailScreen', () => {
     expect(api.saveListing).not.toHaveBeenCalled();
   });
 
-  it('owner sees edit/delete actions instead of borrow', async () => {
-    api.getListing.mockResolvedValue({ ...mockListing, isOwner: true, owner: { ...mockListing.owner, id: 'user-1' } });
+  it('owners can share their town listing but cannot save or borrow it', async () => {
+    api.getListing.mockResolvedValue({ ...mockListing, visibility: 'town', isOwner: true, owner: { ...mockListing.owner, id: 'user-1' } });
     const ListingDetailScreen = require('../../src/screens/ListingDetailScreen').default;
-    const { findByText, queryByText } = render(<ListingDetailScreen navigation={mockNavigation} route={route} />);
+    const { findByText, queryByText, getByLabelText, queryByTestId } = render(<ListingDetailScreen navigation={mockNavigation} route={route} />);
     await findByText('Camping Tent');
     expect(queryByText('Request to Borrow')).toBeNull();
+    expect(queryByTestId('ListingDetail.button.save')).toBeNull();
+    expect(getByLabelText('Share listing')).toBeTruthy();
   });
 
   it.each([

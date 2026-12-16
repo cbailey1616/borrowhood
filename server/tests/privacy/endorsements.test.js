@@ -7,7 +7,7 @@ vi.mock('../../src/utils/db.js', () => ({
   query: (...args) => state.db.query(...args),
   withTransaction: async fn => { await state.db.exec('BEGIN');try { const result=await fn({query:(...args)=>state.db.query(...args)});await state.db.exec('COMMIT');return result; } catch(error) { await state.db.exec('ROLLBACK');throw error; } },
 }));
-import { endorsementState, endorsementSummary, endorsementSummaries, submitEndorsement } from '../../src/services/endorsements.js';
+import { endorsementState, endorsementSummary, endorsementSummaries, submitEndorsement, neighborRanks } from '../../src/services/endorsements.js';
 const owner='10000000-0000-4000-8000-000000000001', borrower='10000000-0000-4000-8000-000000000002', stranger='10000000-0000-4000-8000-000000000003';
 const exchange='20000000-0000-4000-8000-000000000001';
 beforeAll(async () => {
@@ -68,15 +68,23 @@ it('records neutral feedback without changing either side of the percentage', as
   expect(await endorsementSummary(borrower)).toEqual(before);
   expect(await endorsementState(id,borrower)).toMatchObject({submitted:true,positive:null});
 });
-it.each([[2,0,null],[3,0,84],[5,0,90],[8,0,99],[9,0,100],[3,3,75],[0,3,66],[0,5,60],[0,6,57],[0,30,0]])('scores %i positive and %i negative exchanges as %s',async(positive,negative,score)=>{
+it.each([
+  // Sample size, exact cutoffs, and ratios that round up to a cutoff in the UI.
+  [0, 3, 'Outlaw'], [28, 47, 'Outlaw'], [3, 5, 'Jester'],
+  [4, 4, 'Jester'], [38, 51, 'Jester'], [4, 5, 'Archer'], [6, 8, 'Archer'],
+  [14, 14, 'Archer'], [39, 46, 'Archer'], [13, 15, 'Ranger'], [17, 20, 'Ranger'],
+  [29, 29, 'Ranger'], [36, 38, 'Ranger'], [29, 30, 'Robin'], [38, 40, 'Robin'],
+])('assigns %i positive votes out of %i to %s', async (positive, total, rank) => {
   const member=randomUUID();
   await state.db.query('INSERT INTO users(id) VALUES($1)',[member]);
   await state.db.query(`WITH exchanges AS (
     INSERT INTO borrow_transactions(id,borrower_id,lender_id,status,endorsement_started_at)
     SELECT gen_random_uuid(),$1,$2,'completed',NOW() FROM generate_series(1,$3::int) RETURNING id
   ) INSERT INTO exchange_endorsements(transaction_id,rater_id,ratee_id,positive)
-    SELECT id,$2,$1,ROW_NUMBER() OVER() <= $4::int FROM exchanges`,[member,owner,positive+negative,positive]);
-  expect(await endorsementSummary(member)).toMatchObject({count:positive+negative,score,completedCount:positive+negative});
+    SELECT id,$2,$1,ROW_NUMBER() OVER() <= $4::int FROM exchanges`,[member,owner,total,positive]);
+  const summary = await endorsementSummary(member);
+  expect(summary).toMatchObject({ count: total, completedCount: total, percent: Math.round(100 * positive / total) });
+  expect(neighborRanks.findLast(tier => summary.score >= tier.min).name).toBe(rank);
 });
 
 async function completedHistory(count, role = 'borrower') {
@@ -88,23 +96,29 @@ async function completedHistory(count, role = 'borrower') {
   return { member, ids: rows.map(row => row.id) };
 }
 
-it.each([[0,null],[1,null],[2,null],[3,78],[4,79],[14,89],[40,89]])
-  ('unlocks after three completed exchanges and caps %i unrated exchanges at Good', async (count, score) => {
+it.each([[0,null],[1,null],[2,null],[3,74],[4,74],[14,74],[40,74]])
+  ('unlocks after three completed exchanges and caps %i unrated exchanges at Jester', async (count, score) => {
     const { member } = await completedHistory(count);
     expect(await endorsementSummary(member)).toEqual({ percent: null, count: 0, score, completedCount: count });
   });
 
-it.each(['borrower','lender'])('replaces the initial activity point with +3 or -3 for the %s', async role => {
+it.each(['borrower','lender'])('keeps the %s at Jester until three non-neutral ratings arrive', async role => {
   const { member, ids } = await completedHistory(3, role);
-  expect((await endorsementSummary(member)).score).toBe(78);
-  expect(await submitEndorsement(ids[0], owner, true)).toEqual({ success: true });
-  expect((await endorsementSummary(member)).score).toBe(80);
+  expect(await submitEndorsement(ids[0], owner, false)).toEqual({ success: true });
+  expect((await endorsementSummary(member)).score).toBe(74);
   expect(await submitEndorsement(ids[1], owner, false)).toEqual({ success: true });
-  expect((await endorsementSummary(member)).score).toBe(76);
+  expect((await endorsementSummary(member)).score).toBe(70);
   expect(await submitEndorsement(ids[2], owner, null)).toEqual({ success: true });
-  expect((await endorsementSummary(member)).score).toBe(76);
   expect(await submitEndorsement(ids[1], owner, false)).toEqual({ success: true });
-  expect((await endorsementSummary(member)).score).toBe(76);
+  expect(await endorsementSummary(member)).toEqual({ percent: 0, count: 2, completedCount: 3, score: 70 });
+});
+
+it('keeps five positive ratings out of six at Archer even with 24 completed exchanges', async () => {
+  const { member, ids } = await completedHistory(24);
+  for (const id of ids.slice(0, 5)) await submitEndorsement(id, owner, true);
+  await submitEndorsement(ids[5], owner, false);
+  await submitEndorsement(ids[6], owner, null);
+  expect(await endorsementSummary(member)).toEqual({ completedCount: 24, count: 6, percent: 83, score: 89 });
 });
 
 it('does not award extra points for the other participant submitting feedback', async () => {
@@ -125,20 +139,20 @@ it('counts returned and completed once, never pending, disputed, cancelled, or p
   await state.db.query("UPDATE borrow_transactions SET status='returned',payment_status='authorized' WHERE id=$1", [id]);
   expect(await endorsementSummary(member)).toMatchObject({ score: null, completedCount: 2 });
   await state.db.query('UPDATE borrow_transactions SET payment_status=NULL WHERE id=$1', [id]);
-  expect(await endorsementSummary(member)).toMatchObject({ score: 78, completedCount: 3 });
+  expect(await endorsementSummary(member)).toMatchObject({ score: 74, completedCount: 3 });
   await state.db.query("UPDATE borrow_transactions SET status='completed' WHERE id=$1", [id]);
-  expect(await endorsementSummary(member)).toMatchObject({ score: 78, completedCount: 3 });
+  expect(await endorsementSummary(member)).toMatchObject({ score: 74, completedCount: 3 });
   await submitEndorsement(ids[0], owner, true);
-  expect(await endorsementSummary(member)).toMatchObject({ score: 80, completedCount: 3 });
+  expect(await endorsementSummary(member)).toMatchObject({ score: 74, completedCount: 3 });
 });
 
-it('preserves accepted-cancellation feedback without awarding completion points or advancing graduation', async () => {
-  const { member } = await completedHistory(3);
+it('preserves accepted-cancellation feedback without advancing graduation', async () => {
+  const { member } = await completedHistory(2);
   const id = randomUUID();
   await state.db.query("INSERT INTO borrow_transactions(id,borrower_id,lender_id,status,accepted_at,endorsement_started_at) VALUES($1,$2,$3,'cancelled',NOW(),NOW())", [id, member, owner]);
-  expect(await endorsementSummary(member)).toMatchObject({ score: 78, completedCount: 3 });
+  expect(await endorsementSummary(member)).toMatchObject({ score: null, completedCount: 2 });
   await submitEndorsement(id, owner, false);
-  expect(await endorsementSummary(member)).toMatchObject({ score: 75, completedCount: 3 });
+  expect(await endorsementSummary(member)).toEqual({ score: null, completedCount: 2, count: 1, percent: 0 });
 });
 
 it('never rewards an exchange with oneself or a vote from a nonparticipant', async () => {
@@ -162,8 +176,8 @@ it('batches distinct feed authors and matches their profile summaries, including
   const summaries = await endorsementSummaries([first.member, second.member, first.member, newcomer], runQuery);
   expect(runQuery).toHaveBeenCalledTimes(1);
   expect(summaries.size).toBe(3);
-  expect(summaries.get(first.member)).toEqual({ percent: 0, count: 1, score: 75, completedCount: 4 });
-  expect(summaries.get(second.member)).toEqual({ percent: 100, count: 1, score: 80, completedCount: 3 });
+  expect(summaries.get(first.member)).toEqual({ percent: 0, count: 1, score: 74, completedCount: 4 });
+  expect(summaries.get(second.member)).toEqual({ percent: 100, count: 1, score: 74, completedCount: 3 });
   expect(summaries.get(newcomer)).toEqual({ percent: null, count: 0, score: null, completedCount: 0 });
   for (const [id, summary] of summaries) expect(summary).toEqual(await endorsementSummary(id));
 });

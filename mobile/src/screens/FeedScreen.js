@@ -36,7 +36,7 @@ import NeighborRankBadge from '../components/NeighborRankBadge';
 import RankInfoSheet from '../components/RankInfoSheet';
 import { memberReputation } from '../utils/reputation';
 import { takeWelcomeNeighborhood } from '../utils/welcomeNeighborhood';
-import { subscribeWantedChanges } from '../utils/wantedUpdates';
+import { subscribeListingChanges, subscribeWantedChanges } from '../utils/postUpdates';
 import { nextHomeAction } from '../utils/homeAction';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import useSavedListings from '../hooks/useSavedListings';
@@ -74,18 +74,23 @@ const FEED = {
 };
 
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
+const LISTING_TABS = { listings: 'lend', giveaway: 'giveaway', sell: 'sell' };
 
-// Only the dedicated Wanted tab includes the member's own open requests.
+// Only dedicated tabs include your own posts. A free loan is not a giveaway.
 // Older servers may omit isOwner or include unavailable posts.
 function visibleOnHome(items, userId, type) {
   const visible = [];
+  const listingType = LISTING_TABS[type];
   for (const item of items) {
     const authorId = item.user?.id ?? item.owner?.id ?? item.requester?.id ?? item.ownerId ?? item.userId;
     if (item.isOwner || (userId && authorId === userId)) {
-      if (type === 'requests' && item.type === 'request' && !isPreview(item) &&
-          !item.isExpired && (!item.status || item.status === 'open')) {
-        visible.push({ ...item, isOwner: true });
-      }
+      if (isPreview(item)) continue;
+      const openRequest = type === 'requests' && item.type === 'request' &&
+        !item.isExpired && (!item.status || item.status === 'open');
+      const sharedListing = listingType && item.type === 'listing' && (item.listingType || 'lend') === listingType &&
+        (!item.status || item.status === 'active') && !item.sharingReviewRequired &&
+        !String(item.visibility).split(',').includes('private') && listingAvailability(item).available;
+      if (openRequest || sharedListing) visible.push({ ...item, isOwner: true });
     } else if (item.type !== 'listing' || listingAvailability(item).available) {
       visible.push(item);
     }
@@ -319,6 +324,11 @@ export default function FeedScreen({ navigation, route }) {
   // only when a change was committed, so ordinary back navigation stays put.
   useEffect(() => {
     if (postType === 'requests') return subscribeWantedChanges(() => fetchFeed());
+    const listingType = LISTING_TABS[postType];
+    if (listingType) return subscribeListingChanges(changedType => {
+      // Edits and removals only return a success flag.
+      if (!changedType || changedType === listingType) fetchFeed();
+    });
   }, [postType, fetchFeed]);
 
   useEffect(() => {
@@ -570,8 +580,10 @@ export default function FeedScreen({ navigation, route }) {
     <View style={styles.listingTile}>
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
         <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
-          <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null} placeholderIcon={listingIcon(item)} style={styles.tileThumbImage} sharedTransitionTag={`listing-photo-${item.id}`} />
-          {!isPreview(item) && (
+          <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null}
+            placeholderIcon={listingIcon(item)} contentFit="contain" style={styles.tileThumbImage}
+            sharedTransitionTag={`listing-photo-${item.id}`} />
+          {!isPreview(item) && !item.isOwner && (
             <HapticPressable
               testID={`Feed.save.${item.id}`}
               accessibilityRole="button"
@@ -656,7 +668,7 @@ export default function FeedScreen({ navigation, route }) {
             <Text maxFontSizeMultiplier={1.4} style={styles.ribbonTitle} numberOfLines={2}>{item.title}</Text>
           </View>
           {!!item.photoUrl && <ShimmerImage category={item.category} title={item.title} source={{ uri: item.photoUrl }} accessibilityLabel="Wanted item photo"
-            contentFit="cover" style={styles.ribbonPhoto} />}
+            contentFit="contain" style={styles.ribbonPhoto} />}
         </HapticPressable>
         <View style={styles.ribbonFooter}>
           <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={1}
@@ -969,7 +981,7 @@ export default function FeedScreen({ navigation, route }) {
         )}
       </View>
 
-      {selectedRank && <RankInfoSheet isVisible currentRank={selectedRank.rank} isNew={selectedRank.isNew}
+      {selectedRank && <RankInfoSheet isVisible reputation={selectedRank}
         onClose={() => setSelectedRank(null)} />}
 
       <ActionSheet
@@ -1096,7 +1108,7 @@ const styles = StyleSheet.create({
   ribbonLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 24 },
   ribbonLabelText: { ...TYPOGRAPHY.footnote, color: COLORS.primary, flex: 1, fontWeight: '500', fontFamily: 'DMSans_500Medium', },
   ribbonTitle: { ...TYPOGRAPHY.headline, color: COLORS.text },
-  ribbonPhoto: { width: 64, height: 64, borderRadius: RADIUS.sm },
+  ribbonPhoto: { width: 64, height: 64, borderRadius: RADIUS.sm, backgroundColor: COLORS.surfaceElevated },
   ribbonFooter: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 48, marginHorizontal: SPACING.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
   ribbonAuthor: { flex: 1, minWidth: 0, marginTop: 0 },
   ribbonAuthorButton: { flex: 1, minWidth: 0, minHeight: 48, justifyContent: 'center' },
@@ -1322,7 +1334,6 @@ const styles = StyleSheet.create({
     width: '100%', aspectRatio: 1.45, alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
   },
   tileThumbImage: {
-    ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
   },

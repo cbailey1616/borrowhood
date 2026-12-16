@@ -1,6 +1,7 @@
 import { wantedArtwork } from '../../src/assets/wanted-artwork';
 import { projectItemSvg } from '../../src/assets/project-item-scenes';
-import { iconSvg } from '../../src/assets/borrowhood-icons';
+import { requestPresentation } from '../../src/utils/requestPresentation';
+import { hasBorrowhoodIcon, iconSvg } from '../../src/assets/borrowhood-icons';
 import { CATEGORY_ICONS } from '../../src/utils/config';
 
 it.each([
@@ -47,7 +48,19 @@ it('respects the selected category and keeps vague or conflicting requests neutr
   expect(wantedArtwork('Computer keyboard')).toBe(wantedArtwork('USB hub'));
   expect(wantedArtwork('Tennis or camping gear')).toBe(wantedArtwork('Mystery'));
   expect(wantedArtwork('Competing', 'other')).toBe(wantedArtwork('Mystery'));
-  expect(wantedArtwork('Can someone help?', null, 'service')).toBe(iconSvg('handshake', { illustrated: true }));
+});
+
+it('uses the helping hand for general service requests and keeps specialized artwork', () => {
+  const { icon, label } = requestPresentation('service');
+  expect(label).toBe('Help wanted');
+  expect(icon).toBe('helping-hand');
+  expect(hasBorrowhoodIcon(icon)).toBe(true);
+  const hand = iconSvg(icon, { illustrated: true });
+  expect(hand).not.toBe(iconSvg('handshake', { illustrated: true }));
+  expect(wantedArtwork('Can someone help?', null, 'service')).toBe(hand);
+  expect(wantedArtwork('Can someone help?', 'other', 'service')).toBe(hand);
+  expect(wantedArtwork('Plumber', null, 'service')).not.toBe(hand);
+  expect(wantedArtwork('Can someone help?', null, 'item')).not.toBe(hand);
 });
 
 it('recognizes pets, home, automotive, school and music as additional visual groups', () => {

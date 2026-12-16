@@ -8,7 +8,7 @@ import { COLORS } from '../../src/utils/config';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import { setWelcomeNeighborhood } from '../../src/utils/welcomeNeighborhood';
-import { notifyWantedChanged } from '../../src/utils/wantedUpdates';
+import { notifyListingChanged, notifyWantedChanged } from '../../src/utils/postUpdates';
 import { wantedArtwork } from '../../src/assets/wanted-artwork';
 import { svgDataUri } from '../../src/utils/svgSource';
 import { FeedSeenContext, FeedUpdateContext } from '../../src/hooks/useInboxBadges';
@@ -166,7 +166,7 @@ describe('FeedScreen', () => {
     fireEvent.press(badge, { stopPropagation });
     expect(stopPropagation).toHaveBeenCalledTimes(1);
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
-    expect(within(screen.getByTestId('RankInfo.level.Ranger')).getByText('Current')).toBeTruthy();
+    expect(screen.getByLabelText('Ranger, Great, Current')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Close rank explanation'));
     expect(screen.queryByText('Rating levels')).toBeNull();
     expect(api.getFeed).toHaveBeenCalledTimes(1);
@@ -182,8 +182,8 @@ describe('FeedScreen', () => {
     const badge = await screen.findByLabelText('Neighbor rank: New neighbor');
     expect(screen.getAllByLabelText(/Neighbor rank:/)).toHaveLength(1);
     fireEvent.press(badge);
-    expect(screen.getByText('Rating after 3 completed exchanges')).toBeTruthy();
-    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.getByText('Getting started')).toBeTruthy();
+    expect(screen.queryByLabelText(/, Current$/)).toBeNull();
   });
 
   it.each(['ownerMasked', 'previewOnly'])('does not show rank data on a %s preview', async flag => {
@@ -632,7 +632,7 @@ describe('FeedScreen', () => {
     expect(createBtns.length).toBeGreaterThan(0);
   });
 
-  it('tap listing navigates to ListingDetail', async () => {
+  it('fits the full listing photo in the Home card and opens ListingDetail on tap', async () => {
     api.getFeed.mockResolvedValue({
       items: [{
         id: 'listing-1', type: 'listing', title: 'Camera', isFree: true, pricePerDay: 0,
@@ -643,8 +643,10 @@ describe('FeedScreen', () => {
       hasMore: false,
     });
     const FeedScreen = require('../../src/screens/FeedScreen').default;
-    const { findByText } = render(<FeedScreen navigation={mockNavigation} />);
-    const listing = await findByText('Camera');
+    const screen = render(<FeedScreen navigation={mockNavigation} />);
+    const listing = await screen.findByText('Camera');
+    const photo = within(screen.getByTestId('Feed.photo.listing-1')).UNSAFE_getByType(ShimmerImage);
+    expect(photo.props.contentFit).toBe('contain');
     fireEvent.press(listing);
     expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDetail', expect.objectContaining({ id: 'listing-1' }));
   });
@@ -762,6 +764,7 @@ it('aligns ribbon cards with photos and long text with cards that have neither',
  const screen=render(<Screen navigation={mockNavigation}/>);
  const photo=await screen.findByTestId('Feed.ribbon.card.photo');
  const plain=screen.getByTestId('Feed.ribbon.card.plain');
+ expect(within(photo).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
  const {StyleSheet}=require('react-native');
  expect(StyleSheet.flatten(photo.props.style).height).toBe(StyleSheet.flatten(plain.props.style).height);
  fireEvent.press(screen.getByTestId('Feed.request.photo'));
@@ -865,6 +868,70 @@ it('shows your own open requests in Wanted only and opens them without counting 
   expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'own-request' });
   expect(api.recordFeedEvents).toHaveBeenCalledTimes(1);
   expect(api.recordFeedEvents).toHaveBeenCalledWith([{ id: 'their-request', type: 'request', event: 'seen' }]);
+});
+
+it.each([
+  ['giveaway', 'giveaway', 'AirPods', { isOwner: true }],
+  ['listings', 'lend', 'My ladder', { owner: { id: mockUser.id } }],
+  ['sell', 'sell', 'My stroller', { user: mockUser }],
+])('shows an available owner listing only in its matching %s tab, without self-save or engagement', async (tab, listingType, title, owner) => {
+  const mine = { id: 'mine', type: 'listing', listingType, title, isFree: true, ...owner };
+  const neighbor = { id: 'other', type: 'listing', listingType, title: 'Neighbor item', user: { id: 'other-user', firstName: 'Sam' } };
+  api.getFeed.mockResolvedValue({ items: [mine, neighbor,
+    { ...mine, id: 'different', title: 'Other listing type', listingType: listingType === 'lend' ? 'giveaway' : 'lend' },
+    { ...mine, id: 'paused', title: 'Paused', status: 'paused' },
+    { ...mine, id: 'unavailable', title: 'In use', isAvailable: false },
+    { ...mine, id: 'reserved', title: 'Reserved', availabilityStatus: 'reserved' },
+    { ...mine, id: 'private', title: 'Private offer', visibility: ['private'] },
+    { ...mine, id: 'review', title: 'Needs review', sharingReviewRequired: true },
+    { ...mine, id: 'preview', title: 'Preview only', previewOnly: true },
+  ], hasMore: false });
+  const Screen = require('../../src/screens/FeedScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Neighbor item');
+  expect(screen.queryByText(title)).toBeNull();
+  fireEvent.press(screen.getByTestId(`Feed.type.${tab}`));
+  await screen.findByText(title);
+  expect(screen.getAllByText('Your post')).toHaveLength(1);
+  expect(screen.queryByTestId('Feed.save.mine')).toBeNull();
+  expect(screen.getByTestId('Feed.save.other')).toBeTruthy();
+  const list = screen.getByTestId('Feed.list');
+  expect(list.props.data.map(item => item.id)).toEqual(['mine', 'other']);
+  api.recordFeedEvents.mockClear();
+  list.props.onViewableItemsChanged({ viewableItems: list.props.data.map(item => ({ item, isViewable: true })) });
+  fireEvent.press(screen.getByText(title));
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDetail', { id: 'mine' });
+  expect(api.recordFeedEvents).toHaveBeenCalledTimes(1);
+  expect(api.recordFeedEvents).toHaveBeenCalledWith([{ id: 'other', type: 'listing', event: 'seen' }]);
+});
+
+it('refreshes Giveaways after posting and removing AirPods without clearing a search or resetting All', async () => {
+  const Screen = require('../../src/screens/FeedScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByTestId('Feed.type.giveaway');
+  api.getFeed.mockClear();
+  await act(async () => { notifyListingChanged({}, 'giveaway'); });
+  expect(api.getFeed).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByTestId('Feed.type.giveaway'));
+  await screen.findByText('Have something to pass along?');
+  fireEvent.changeText(screen.getByPlaceholderText('What do you need?'), 'AirPods');
+  await screen.findByText('No matches for “AirPods”');
+  const previousSession = api.getFeed.mock.calls.at(-1)[0].session;
+  api.getFeed.mockClear();
+  await act(async () => { notifyListingChanged({}, 'lend'); notifyWantedChanged(); });
+  expect(api.getFeed).not.toHaveBeenCalled();
+  api.getFeed.mockResolvedValueOnce({ items: [
+    { id: 'airpods', type: 'listing', title: 'AirPods', isOwner: true, listingType: 'giveaway', status: 'active' },
+  ], hasMore: false });
+  await act(async () => { notifyListingChanged({ id: 'airpods' }, 'giveaway'); });
+  await screen.findByText('AirPods');
+  expect(screen.getByText('Free to keep')).toBeTruthy();
+  expect(api.getFeed).toHaveBeenCalledTimes(1);
+  expect(api.getFeed).toHaveBeenCalledWith(expect.objectContaining({ type: 'giveaway', search: 'AirPods', page: 1 }));
+  expect(api.getFeed.mock.calls[0][0].session).not.toBe(previousSession);
+  await act(async () => { notifyListingChanged({ success: true }); });
+  await screen.findByText('No matches for “AirPods”');
+  expect(screen.queryByText('AirPods')).toBeNull();
 });
 
 it('refreshes only Wanted after a local post change and keeps the current search', async () => {

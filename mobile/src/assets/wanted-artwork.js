@@ -1,6 +1,7 @@
 import { CATEGORY_ICONS, COLORS } from '../utils/config';
 import { iconSvg } from './borrowhood-icons';
 import { projectItemSvg } from './project-item-scenes';
+import { requestPresentation } from '../utils/requestPresentation';
 import { wantedTrade } from '../utils/wantedTrade';
 
 // Small scenes for everyday help. Only our own artwork goes into the SVG.
@@ -135,7 +136,7 @@ const buckets = [
   [/\b(books?|textbooks?|school|reading|homework|study|tutors?|tutoring)\b/, illustrated('document-text')],
   [/\b(music|instruments?|guitars?|piano|keyboards?|violin|drums?|microphones?|speakers?)\b/, illustrated('musical-notes')],
 ];
-const generalHelp = illustrated('handshake');
+const generalHelp = illustrated(requestPresentation('service').icon);
 const generalItem = illustrated('request-note');
 
 export function wantedArtwork(title, categorySlug, requestType) {

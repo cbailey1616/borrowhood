@@ -17,12 +17,12 @@ it('keeps New neighbor out of the five rating tiers', () => {
 
 it.each([0, 1, 2])('keeps a member new at %i completed exchanges even with feedback', completedCount => {
   const result = memberReputation({ totalTransactions: 50, endorsement: { completedCount, score: 84, count: 2, percent: 100 } });
-  expect(result).toEqual({ completedCount, isNew: true, rank: NEW_NEIGHBOR_RANK });
+  expect(result).toEqual({ completedCount, isNew: true, rank: NEW_NEIGHBOR_RANK, ratingCount: 2, positivePercent: 100 });
 });
 
 it('unlocks a rating on the third completed exchange without waiting for feedback', () => {
-  expect(memberReputation({ totalTransactions: 0, endorsement: { completedCount: 3, score: 78, count: 0, percent: null } }))
-    .toMatchObject({ completedCount: 3, isNew: false, rank: { label: 'Archer', tone: 'Good' } });
+  expect(memberReputation({ totalTransactions: 0, endorsement: { completedCount: 3, score: 74, count: 0, percent: null } }))
+    .toMatchObject({ completedCount: 3, isNew: false, rank: { label: 'Jester', tone: 'Fair' } });
 });
 
 it.each([{}, { totalTransactions: 8 }, { totalTransactions: 8, endorsement: { percent: 100, count: 8 } }])

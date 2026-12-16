@@ -200,7 +200,7 @@ export default function ProfileScreen({ navigation, route }) {
               )}
             </View>
           </HapticPressable>
-          <MemberSummary user={user || {}} profileHeader centered showRankProgress openRating={route?.params?.openRating === true}
+          <MemberSummary user={user || {}} profileHeader centered isOwnProfile openRating={route?.params?.openRating === true}
             onRatingClose={() => { if (route?.params?.openRating) navigation.setParams({ openRating: false }); }}>
             <Text style={styles.name} testID="Profile.header.name" accessibilityRole="header">
               {user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
