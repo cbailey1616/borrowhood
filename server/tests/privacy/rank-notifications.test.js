@@ -54,15 +54,15 @@ it('baselines existing members, announces graduation once, and persists only tie
   await checkRankChanges();
   await checkRankChanges();
   expect((await state.db.query('SELECT type FROM notifications WHERE user_id=$1', [borrower])).rows).toEqual([{ type: 'rank_ready' }]);
-  // Three negatives take Good to Fair, with no author or individual vote exposed.
+  // Three negatives take Jester to Outlaw, with no author or individual vote exposed.
   for (const id of ids) await state.db.query('INSERT INTO exchange_endorsements(transaction_id,rater_id,ratee_id,positive) VALUES($1,$2,$3,false)', [id, owner, borrower]);
   await checkRankChanges();
   await checkRankChanges();
   const { rows } = await state.db.query('SELECT type,body,from_user_id,transaction_id FROM notifications WHERE user_id=$1', [borrower]);
   expect(rows).toHaveLength(2);
   expect(rows[1]).toMatchObject({ type: 'rank_down', from_user_id: null, transaction_id: null });
-  expect(rows[1].body).toContain('Fair');
-  for (let i = 0; i < 8; i++) {
+  expect(rows[1].body).toContain('Needs work');
+  for (let i = 0; i < 17; i++) {
     const id = randomUUID();
     await state.db.query("INSERT INTO borrow_transactions(id,borrower_id,lender_id,status) VALUES($1,$2,$3,'completed')", [id, borrower, owner]);
     await state.db.query('INSERT INTO exchange_endorsements(transaction_id,rater_id,ratee_id,positive) VALUES($1,$2,$3,true)', [id, owner, borrower]);
@@ -72,6 +72,30 @@ it('baselines existing members, announces graduation once, and persists only tie
   await ensureRankNotificationSchema();
   await checkRankChanges();
   expect((await state.db.query("SELECT id FROM notifications WHERE user_id=$1 AND type='rank_up'", [borrower])).rows).toHaveLength(1);
+});
+
+it('silently rebaselines a legacy Robin and still announces a real change after a restart', async () => {
+  const member = randomUUID();
+  await state.db.query('INSERT INTO users(id) VALUES($1)', [member]);
+  const { rows: ids } = await state.db.query(`INSERT INTO borrow_transactions(id,borrower_id,lender_id,status)
+    SELECT gen_random_uuid(), $1, $2, 'completed' FROM generate_series(1,24) RETURNING id`, [member, owner]);
+  const rate = index => state.db.query(`INSERT INTO exchange_endorsements(transaction_id,rater_id,ratee_id,positive)
+    VALUES($1,$2,$3,$4)`, [ids[index].id, owner, member, index < 5]);
+  for (let i = 0; i < 6; i++) await rate(i);
+  // Simulate the existing table and queued work from before the policy change.
+  await state.db.exec('ALTER TABLE neighbor_rank_notifications DROP COLUMN rules_version');
+  await state.db.query('INSERT INTO neighbor_rank_notifications(user_id,tier) VALUES($1,4)', [member]);
+  const alerts = async () => (await state.db.query('SELECT type FROM notifications WHERE user_id=$1', [member])).rows;
+  await ensureRankNotificationSchema();
+  await checkRankChanges();
+  expect(await alerts()).toEqual([]);
+  expect((await state.db.query('SELECT tier FROM neighbor_rank_notifications WHERE user_id=$1', [member])).rows).toEqual([{ tier: 2 }]);
+  // Five of seven drops below Archer. A restart must not swallow this change.
+  await rate(6);
+  await ensureRankNotificationSchema();
+  await checkRankChanges();
+  await checkRankChanges();
+  expect(await alerts()).toEqual([{ type: 'rank_down' }]);
 });
 
 it('rolls back the tier snapshot if its activity cannot be saved, then retries once', async () => {

@@ -95,10 +95,10 @@ describe('direct API access fails closed before returning content', () => {
   it('includes the canonical requester rank only after full request access succeeds', async () => {
     query.mockResolvedValueOnce({ rows: [{ id: requestId }] })
       .mockResolvedValueOnce({ rows: [{ id: requestId, user_id: item, first_name: 'Alex', status: 'open', accepting_offers: true }] })
-      .mockResolvedValueOnce({ rows: [{ member_id: item, completed: 6, total: 2, positive: 2, activity: 4 }] });
+      .mockResolvedValueOnce({ rows: [{ member_id: item, completed: 24, total: 6, positive: 5, activity: 18 }] });
     const response = await request(app).get(`/requests/${requestId}`);
     expect(response.status).toBe(200);
-    expect(response.body.requester.endorsement).toEqual({ completedCount: 6, score: 85, count: 2, percent: 100 });
+    expect(response.body.requester.endorsement).toEqual({ completedCount: 24, score: 89, count: 6, percent: 83 });
   });
   it('returns a thumbnail only for offers permitted by the existing listing access policy', async () => {
     query.mockResolvedValueOnce({ rows: [{ id: requestId }] })

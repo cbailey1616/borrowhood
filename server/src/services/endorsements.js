@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import { query, withTransaction } from '../utils/db.js';
 
+// Preserve the numeric bands already understood by installed clients. The
+// minimum rating count and positive share determine the actual tier.
+export const neighborRanks = [
+  { min: 0,  name: 'Outlaw', tone: 'Needs work', ratings: 3, positivePercent: 0 },
+  { min: 60, name: 'Jester', tone: 'Fair', ratings: 3, positivePercent: 60 },
+  { min: 75, name: 'Archer', tone: 'Good', ratings: 5, positivePercent: 75 },
+  { min: 90, name: 'Ranger', tone: 'Great', ratings: 15, positivePercent: 85 },
+  { min: 97, name: 'Robin', tone: 'Excellent', ratings: 30, positivePercent: 95 },
+];
+
 export async function ensureEndorsementSchema() {
   await query(await readFile(new URL('../../migrations/020_exchange_endorsements.sql', import.meta.url), 'utf8'));
   await query(await readFile(new URL('../../migrations/021_neutral_endorsements.sql', import.meta.url), 'utf8'));
@@ -38,11 +48,18 @@ function summaryFromCounts(row) {
   const total = Number(row?.total) || 0;
   const positive = Number(row?.positive) || 0;
   const completedCount = Number(row?.completed) || 0;
-  // Each exchange contributes once: +3 positive, -3 negative, or +1 completed without a vote.
-  // Activity alone stops at Good; feedback replaces that exchange's initial activity point.
-  const activityPoints = Math.min(Number(row?.activity) || 0, 14);
-  const points = 75 + activityPoints + 3 * positive - 3 * (total - positive);
-  const score = completedCount >= 3 ? Math.max(0, Math.min(100, points)) : null;
+  let score = null;
+  if (completedCount >= 3) {
+    // Start at Jester. A small sample cannot promote or penalize a neighbor.
+    // Compare exact counts before rounding the displayed percentage.
+    const tier = total < 3 ? 1 : neighborRanks.findLastIndex(rank =>
+      total >= rank.ratings && positive * 100 >= rank.positivePercent * total);
+    // Unrated or neutral activity can contribute within a band, never unlock one.
+    const activityPoints = Math.min(Number(row?.activity) || 0, 14);
+    const points = 75 + activityPoints + 3 * positive - 3 * (total - positive);
+    const ceiling = (neighborRanks[tier + 1]?.min ?? 101) - 1;
+    score = Math.max(neighborRanks[tier].min, Math.min(ceiling, points));
+  }
   return { percent: total ? Math.round(positive / total * 100) : null, count: total, score, completedCount };
 }
 export async function endorsementState(id, userId) {

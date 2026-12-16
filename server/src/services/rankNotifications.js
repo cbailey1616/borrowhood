@@ -1,15 +1,9 @@
 import { query, withTransaction } from '../utils/db.js';
-import { endorsementSummary, endorsementSummaries } from './endorsements.js';
+import { endorsementSummaries, neighborRanks as ranks } from './endorsements.js';
 import { sendNotification } from './notifications.js';
 import logger from '../utils/logger.js';
 
-const ranks = [
-  { min: 0, name: 'Outlaw', tone: 'Needs work' },
-  { min: 60, name: 'Jester', tone: 'Fair' },
-  { min: 75, name: 'Archer', tone: 'Good' },
-  { min: 90, name: 'Ranger', tone: 'Great' },
-  { min: 97, name: 'Robin', tone: 'Excellent' },
-];
+const RULES_VERSION = 2;
 export const rankTier = score => score === null ? null : ranks.findLastIndex(rank => score >= rank.min);
 export function rankChange(previous, current) {
   if (current === null || current === previous) return null;
@@ -20,8 +14,20 @@ export function rankChange(previous, current) {
     : { type: 'rank_down', body: `Your neighbor rating is now ${rank.tone}. Positive exchanges can help you move up.` };
 }
 
+// Recompute old snapshots once, silently. A member's next genuine tier
+// transition must compare with the new baseline, even after a restart.
+async function baselineRanks(run) {
+  const { rows } = await run('SELECT user_id FROM neighbor_rank_notifications WHERE rules_version < $1', [RULES_VERSION]);
+  for (let start = 0; start < rows.length; start += 500) {
+    const ids = rows.slice(start, start + 500).map(row => row.user_id);
+    const summaries = await endorsementSummaries(ids, run);
+    const tiers = ids.map(id => rankTier(summaries.get(id).score));
+    await run(`UPDATE neighbor_rank_notifications n SET tier=b.tier, rules_version=$3
+      FROM unnest($1::uuid[], $2::int[]) AS b(id, tier) WHERE n.user_id=b.id`, [ids, tiers, RULES_VERSION]);
+  }
+}
+
 export async function ensureRankNotificationSchema() {
-  // Seed existing members once so deployment never announces historical changes.
   await withTransaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(812761)');
     const { rows: [existing] } = await client.query("SELECT to_regclass('neighbor_rank_notifications') AS name");
@@ -29,12 +35,10 @@ export async function ensureRankNotificationSchema() {
       await client.query(`CREATE TABLE neighbor_rank_notifications (
         user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, tier INTEGER
       )`);
-      const { rows } = await client.query('SELECT id FROM users');
-      for (const { id } of rows) {
-        const { score } = await endorsementSummary(id, client.query.bind(client));
-        await client.query('INSERT INTO neighbor_rank_notifications(user_id,tier) VALUES($1,$2)', [id, rankTier(score)]);
-      }
+      await client.query('INSERT INTO neighbor_rank_notifications(user_id) SELECT id FROM users');
     }
+    await client.query('ALTER TABLE neighbor_rank_notifications ADD COLUMN IF NOT EXISTS rules_version SMALLINT NOT NULL DEFAULT 1');
+    await baselineRanks(client.query.bind(client));
     const { rows: [queue] } = await client.query("SELECT to_regclass('neighbor_rank_pending') AS name");
     await client.query(`CREATE TABLE IF NOT EXISTS neighbor_rank_pending (
       user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -83,7 +87,7 @@ export async function checkRankChanges() {
       if (!rows.length) return;
       const summaries = await endorsementSummaries(rows.map(row => row.user_id), run);
       for (const { user_id } of rows) {
-        await run('INSERT INTO neighbor_rank_notifications(user_id,tier) VALUES($1,NULL) ON CONFLICT DO NOTHING', [user_id]);
+        await run('INSERT INTO neighbor_rank_notifications(user_id,tier,rules_version) VALUES($1,NULL,$2) ON CONFLICT DO NOTHING', [user_id, RULES_VERSION]);
         const { rows: [previous] } = await run('SELECT tier FROM neighbor_rank_notifications WHERE user_id=$1 FOR UPDATE', [user_id]);
         const tier = rankTier(summaries.get(user_id).score);
         const change = rankChange(previous.tier, tier);
