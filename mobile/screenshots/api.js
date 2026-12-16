@@ -1,5 +1,5 @@
 import { seasonalProjects, matchesProjectItem } from '../src/preview/projectIdeas';
-import { friends, comments, user, listings, requests, homeRequests, conversation, messages, threadReplies, reviewExchanges, neighborhood, neighborhoodChatSummary, neighborhoodMembers } from './fixtures';
+import { friends, comments, user, listings, requests, homeListings, homeRequests, conversation, messages, threadReplies, reviewExchanges, neighborhood, neighborhoodChatSummary, neighborhoodMembers } from './fixtures';
 import { Settings } from 'react-native';
 const noop = async () => ({});
 let feedback = { canRate: true };
@@ -88,15 +88,7 @@ const api = {
   getNotificationPreferences: async () => preferences,
   updateNotificationPreferences: async patch => { preferences = { ...preferences, ...patch }; return preferences; },
   getFeed: async () => {
-    if (captureScreen === 'home') {
-      const items = listings.map(item => {
-        // Fill the tablet's second row without changing the viewer's My Items.
-        const owner = item.id === 'demo-tent' ? listings[1].owner : item.owner;
-        return { ...item, owner, ownerId: owner.id, user: owner,
-          commentCount: item.id === 'demo-drill' ? comments.length : 0 };
-      });
-      return { items, requests: homeRequests, hasMore: false };
-    }
+    if (captureScreen === 'home') return { items: homeListings, requests: homeRequests, hasMore: false };
     if (captureScreen === 'feed-end') return { items: [], requests: [plainRequest], hasMore: false };
     if (captureScreen?.startsWith('requests-')) return { items: listings, requests: carouselRequests, hasMore: false };
     return { items: [listings[0], requests[0], ...listings.slice(1)], hasMore: false };
@@ -122,10 +114,10 @@ const api = {
     requests: captureScreen === 'home-exchanges' ? waiting.slice(0, 1) : waiting,
     activeTransactionId: captureScreen === 'reserved-queue' ? 'demo-active' : null },
   getDisputes: async () => [],
-  getSavedListings: async () => captureScreen === 'home' ? [listings[0]] : [listings[0], listings[3], listings[1], listings[2]],
+  getSavedListings: async () => captureScreen === 'home' ? [homeListings[0]] : [listings[0], listings[3], listings[1], listings[2]],
   checkSaved: async id => ({ saved: ['demo-drill', 'demo-tent', 'demo-books', 'demo-bike'].includes(id) }),
   getListing: async id => {
-    const listing = listings.find(item => item.id === id);
+    const listing = (captureScreen === 'home' ? homeListings : listings).find(item => item.id === id);
     if (captureScreen === 'owner-active-item' && id === 'demo-tent') return {
       ...listing, isOwner: true, isAvailable: false, isBorrowed: true, availabilityStatus: 'borrowed',
       pendingRequests: 2, activeTransaction: reviewExchanges[2],
