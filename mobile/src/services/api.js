@@ -1,4 +1,5 @@
 import { API_URL } from '../utils/config';
+import { notifyWantedChanged } from '../utils/wantedUpdates';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 // Compress image to max 1600px wide, JPEG 80% quality
@@ -453,16 +454,17 @@ const getRequest = (id) =>
   get(`/requests/${id}`);
 
 const createRequest = (data) =>
-  post('/requests', data);
+  post('/requests', data).then(notifyWantedChanged);
 
 const updateRequest = (id, data) =>
-  patch(`/requests/${id}`, data);
+  patch(`/requests/${id}`, data).then(notifyWantedChanged);
 
 const deleteRequest = (id) =>
-  del(`/requests/${id}`);
+  del(`/requests/${id}`).then(notifyWantedChanged);
 
 const renewRequest = (id, expiresIn) =>
-  post(`/requests/${id}/renew`, { ...(expiresIn ? { expiresIn } : {}), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+  post(`/requests/${id}/renew`, { ...(expiresIn ? { expiresIn } : {}), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })
+    .then(notifyWantedChanged);
 
 // ============================================
 // Messages / Chat

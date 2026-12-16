@@ -5,6 +5,8 @@ const sage=COLORS.artwork.sage33, moss=COLORS.artwork.sage02, cream=COLORS.artwo
 const p=(d,fill='none',extra='')=>`<path d="${d}" fill="${fill}" ${extra}/>`;
 const r=(x,y,w,h,fill,rx=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}"/>`;
 const e=(x,y,rx,ry,fill)=>`<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}"/>`;
+const tube=(d,paint,width=5)=>p(d,'none',`stroke-width="${width+3}"`)+p(d,'none',`stroke="${paint}" stroke-width="${width}"`);
+const wheel=(x,y,size)=>e(x,y,size,size,moss)+e(x,y,size-4,size-4,cream);
 const cooler=()=>r(19,32,58,41,sage,7)+r(16,27,64,13,cream)+p('M25 42V57M71 42V57M38 47H58M33 29V20H63V29')+r(44,36,8,12,gold,2);
 const chair=()=>p('M27 18H68L63 49H33Z',sage)+p('M25 49H66L73 57H30Z',cream)+p('M32 57L24 79M63 57L72 79M30 74L67 57M65 75L32 57M24 41V56M72 41V56', 'none', 'stroke-width="2.5"')+p('M33 24H61M32 29H60','none',`stroke="${COLORS.artwork.sage07}"`);
 const blankets=()=>r(20,52,58,19,sage)+r(17,39,59,16,cream)+r(24,26,52,16,peach)+p('M61 28V40M22 45H67M27 58H69M29 63H67')+p('M23 72V76M31 72V76M39 72V76M47 72V76M55 72V76M63 72V76M71 72V76','none',`stroke="${COLORS.artwork.stone03}"`);
@@ -13,6 +15,56 @@ const paddle=()=>p('M27 28L68 65','none','stroke-width="4"')+p('M15 13Q24 9 35 2
 const speaker=()=>r(22,12,51,66,moss,8)+r(27,17,41,56,sage,5)+e(48,31,7,7,cream)+e(48,56,14,14,gold)+e(48,56,7,7,wood)+p('M36 78V81M60 78V81');
 const jacket=()=>p('M34 19L45 27H52L62 19L79 32L70 56L60 51V77H35V51L25 56L17 32Z',sage)+p('M34 19L42 34L48 29L54 34L62 19M48 31V76M35 59H43M53 59H60')+r(44,43,8,5,gold,1);
 const drawings={
+  'bike':()=>wheel(23,61,17)+wheel(73,61,17)
+    +tube('M23 61L37 38H64L46 61H23M33 28L46 61M73 61L60 24H71',gold,3)
+    +r(23,24,19,6,wood,3)+e(46,61,5,5,sage)+p('M46 61L50 70H56M72 24Q81 24 76 31','none','stroke-width="3"'),
+  'balance bike':()=>wheel(24,62,16)+wheel(72,62,16)
+    +tube('M24 62L39 45L64 39M39 45L35 35',peach,7)+tube('M72 62L60 24H54',sage,4)
+    +r(22,28,22,7,wood,3)+r(46,19,14,7,gold,3)+e(24,62,3,3,wood)+e(72,62,3,3,wood),
+  'bike pump':()=>tube('M44 71H58Q78 71 78 52V38Q78 26 68 26Q60 26 60 38V45',sage,4)
+    +r(55,43,10,10,wood,2)+p('M39 17V35','none','stroke-width="4"')+r(19,11,40,8,moss)
+    +r(31,32,16,43,gold)+r(17,73,45,7,moss,3)+e(39,45,12,12,cream)+p('M39 45L45 39M33 49H44'),
+  'stroller':()=>tube('M12 22H22L34 53L66 73M30 73L62 51',wood,3)
+    +p('M49 42V15Q77 13 81 42Z',gold)+p('M49 15Q64 23 66 42')
+    +p('M27 41H81Q77 61 59 61H45Q32 61 27 41Z',sage)+r(25,40,57,6,cream,3)
+    +wheel(30,73,9)+wheel(66,73,9)+e(51,59,4,4,gold),
+  'vacuum':()=>tube('M35 53C56 50 40 16 62 16Q75 16 71 33',sage,5)
+    +tube('M71 32L60 73',wood,4)+p('M48 69H74L80 79H41Z',moss)
+    +r(11,48,36,26,gold,12)+r(26,41,15,10,wood,3)+wheel(23,68,12)+p('M37 61H43M37 66H42M52 74H70'),
+  'carpet cleaner':()=>tube('M39 41L28 17H14',wood,5)
+    +p('M30 32L48 26L68 67L42 74Z',moss)+p('M39 35L56 29L68 56L50 61Z',cream)
+    +p('M46 49Q51 43 62 44L68 56L50 61Z',sage)+p('M35 64H75L85 78H34Z',gold)
+    +wheel(36,70,11)+p('M52 72H73M68 20V30M63 25H73M77 39H85M81 35V43'),
+  'shovel':()=>tube('M37 58L68 27',wood,6)+p('M65 32Q54 21 68 10L84 26Q74 39 65 32Z',gold)
+    +p('M68 18L76 26Q66 34 68 18Z',cream)+p('M13 82Q11 61 22 50L30 42L54 66L46 74Q35 85 13 82Z',sage)
+    +p('M41 54L25 70M21 60L29 52M34 74L43 66'),
+  'rake':()=>tube('M42 52L72 13',wood,6)+p('M40 48L47 54L49 83Q23 78 9 52Z',gold)
+    +p('M38 53L17 62M40 54L24 70M42 56L32 76M45 57L41 81M9 52L6 55M17 62L14 65M24 70L21 73M32 76L29 79M41 81L38 84M49 83L46 86','none','stroke-width="2.5"'),
+  'lawn mower':()=>tube('M37 60L16 16H7',wood,4)+p('M21 51L12 41L5 56L11 66H31Z',sage)
+    +r(41,35,23,9,gold)+r(34,41,35,17,moss)+p('M40 47H59M40 52H59')
+    +p('M23 56H70L84 68V73H19Z',gold)+wheel(27,70,12)+wheel(72,72,10),
+  'garden hose':()=>e(42,49,31,31,sage)+e(42,49,24,24,moss)+e(42,49,17,17,sage)+e(42,49,10,10,cream)
+    +tube('M44 49Q59 49 63 65Q75 84 82 66V44',sage,5)+r(76,32,12,15,gold,2)+p('M76 38H88M82 27V18M76 28L72 21M88 28L92 21'),
+  'watering can':()=>tube('M39 44C35 11 68 9 67 41M64 41C90 23 91 63 64 63',wood,5)
+    +p('M39 60L13 33L8 37L30 73Z',sage)+p('M6 39L19 27L22 38L16 43Z',gold)
+    +r(29,37,39,40,sage,7)+e(48,38,19,4,cream)+p('M30 48H67M30 68H67')+e(48,58,6,6,gold),
+  'sewing machine':()=>r(25,13,14,13,gold,2)+p('M24 17H40M24 22H40')+r(71,30,10,23,wood)
+    +p('M17 28Q17 23 25 23H64Q75 23 75 36V70H53V49Q53 43 47 43H35V51H17Z',sage)
+    +p('M25 51V65M31 53V59H23M26 32H42M26 37H38')+r(13,65,67,12,cream)+r(48,65,32,12,moss)+e(62,36,7,7,gold),
+  'cake stand':()=>p('M41 53H55Q54 71 68 74V79H28V74Q42 71 41 53Z',sage)
+    +r(10,49,76,8,moss)+r(20,24,56,25,gold)+p('M20 40H76','none',`stroke="${cream}" stroke-width="5"`)
+    +p('M20 29Q20 21 28 21H68Q76 21 76 29Q69 39 62 29Q55 39 48 29Q41 39 34 29Q27 39 20 29Z',cream)
+    +e(48,16,5,5,peach)+p('M48 11Q51 5 58 8'),
+  'stand mixer':()=>p('M21 71V31H39L37 63Q39 70 46 70Z',moss)+r(47,28,18,11,wood)
+    +p('M56 39V46M56 43Q40 46 56 63Q72 46 56 43Z')+r(17,15,59,18,peach,9)
+    +e(29,24,5,5,gold)+p('M42 23H68M42 27H61')+p('M37 51H79Q77 71 58 72Q41 71 37 51Z',cream)
+    +p('M43 57H73')+r(14,70,62,9,sage),
+  'pet carrier':()=>tube('M36 27V17H60V27',wood,5)+p('M12 49L19 26H77L84 49L78 75H18Z',sage)
+    +p('M12 49H84L78 75H18Z',gold)+r(9,47,78,7,moss,3)+r(32,32,32,43,cream,7)
+    +p('M40 35V72M48 35V72M56 35V72M33 48H63M33 60H63M22 34V41M27 34V41M69 34V41M74 34V41','none','stroke-width="2.5"'),
+  'toolbox':()=>tube('M33 32V20H63V32',wood,6)+r(13,34,70,41,sage,6)
+    +p('M10 47L15 31H81L86 47Z',peach)+r(10,46,76,6,moss,2)
+    +r(23,42,10,15,gold,2)+r(63,42,10,15,gold,2)+p('M24 65H72M36 36H60'),
   'tent':()=>p('M12 72L46 20L84 73Z',sage)+p('M46 20L58 73H84Z',moss)+p('M24 72L46 35L58 73Z',cream)+p('M46 35V72M11 76H85M16 71L9 81M79 72L86 81'),
   'sleeping bags':()=>p('M29 25Q29 13 44 13Q59 13 59 25V73Q59 79 44 79Q29 79 29 73Z',sage)+e(44,25,11,8,cream)+p('M35 43H54M35 55H54M35 67H54M54 31V74')+r(62,43,17,35,gold,8)+p('M65 50H75M65 69H75'),
   'camp stove':()=>r(20,24,56,25,sage)+r(16,50,64,24,moss)+p('M24 33H43M53 33H70M29 28V40M63 28V40M26 58H43M54 58H69')+e(34,61,3,3,gold)+e(62,61,3,3,gold)+p('M22 75V80M75 75V80'),
@@ -63,10 +115,47 @@ const drawings={
   'extension cords':()=>e(43,48,26,25,gold)+e(43,48,19,18,cream)+e(43,48,12,11,gold)+p('M65 63Q84 73 82 41')+r(74,25,13,16,moss,3)+p('M77 25V18M84 25V18M19 32L11 23M9 17L16 24L8 31L1 24Z',sage),
   'blankets or bean bags':()=>p('M18 63Q14 48 35 34Q45 20 66 30Q83 37 81 60Q83 79 48 81Q19 81 18 63Z',peach)+p('M36 36Q43 63 25 69M49 32Q58 51 76 55','none',`stroke="${COLORS.artwork.wood09}"`)+r(27,61,36,15,sage)+p('M31 66H59M34 70H55'),
 };
-const normalize=value=>String(value).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-const aliases={'folding table':'folding tables','folding chair':'folding chairs','life jacket':'life jackets','dry bag':'dry bags','paddle':'paddles','tie down straps':'tie down straps'};
+// Match whole names only. A request for a bike repair is not a request for a bike.
+const normalize=value=>value.toLowerCase().replace(/[’']s\b/g,'s').replace(/[^a-z0-9]+/g,' ').trim();
+const aliases={
+  bike:['bicycle','bikes','bicycles','kids bike','kids bicycle','mountain bike','road bike'],
+  'balance bike':['kids balance bike','childs balance bike','toddler balance bike'],
+  'bike pump':['pump','bicycle pump','tire pump','air pump','floor pump'],
+  stroller:['strollers','pram','baby stroller','jogging stroller','umbrella stroller','baby carriage'],
+  vacuum:['vacuum cleaner','canister vacuum','vacuum cleaners','vacuums'],
+  'carpet cleaner':['carpet shampooer','rug cleaner','rug shampooer','carpet cleaners','carpet cleaning machine'],
+  shovel:['shovels','garden shovel','spade','garden spade','snow shovel'],
+  rake:['rakes','garden rake','leaf rake','lawn rake'],
+  'lawn mower':['lawnmower','mower','push mower','push lawn mower','lawn mowers'],
+  'garden hose':['hose','hoses','garden hoses','water hose','hose pipe'],
+  'watering can':['watering cans','watering pot'],
+  'sewing machine':['sewing machines'],
+  'cake stand':['cake stands','cake pedestal','cake plate'],
+  'stand mixer':['mixer','kitchen mixer','food mixer','kitchenaid mixer','kitchenaid stand mixer'],
+  'pet carrier':['dog carrier','cat carrier','pet crate','dog crate','cat crate','puppy carrier','kitten carrier'],
+  toolbox:['tool box','tool kit','toolkit','toolboxes','tool boxes'],
+  dolly:['hand cart','handcart','hand truck','moving dolly','appliance dolly'],
+  wheelbarrow:['wheel barrow','wheelbarrows'],
+  ladder:['step ladder','stepladder','ladders','step ladders','stepladders','extension ladder'],
+  'folding tables':['folding table','fold up table','fold up tables'],
+  'folding chairs':['folding chair','fold up chair','fold up chairs','camp chair','camp chairs'],
+  'life jackets':['life jacket','life vest','life vests'],'dry bags':['dry bag'],paddles:['paddle'],
+  'sleeping bags':['sleeping bag'],'camp stove':['camping stove'],tent:['camping tent','tents'],
+  'moving blankets':['moving blanket'],boxes:['moving boxes','cardboard boxes','moving box'],
+  'paint rollers':['paint roller'],'paint trays':['paint tray'],'drop cloths':['drop cloth'],
+  'pressure washer':['power washer','pressure washers'],'leaf blower':['leafblower','leaf blowers'],
+  'extension cords':['extension cord','extension cable'],'beach chairs':['beach chair'],
+  'pack n play':['pack and play','pack play'],cooler:['coolers','ice chest'],
+  drill:['cordless drill','electric drill','power drill'],speakers:['speaker','bluetooth speaker'],
+  'movie screen':['projector screen','projection screen'],helmet:['bike helmet','bicycle helmet'],
+};
+const byName=new Map(Object.entries(drawings));
+for(const [name,variants] of Object.entries(aliases)){
+  for(const variant of variants)byName.set(variant,drawings[name]);
+}
 export function projectItemSvg(label) {
-  const key=normalize(label),draw=drawings[aliases[key]||key];
+  if(typeof label!=='string')return null;
+  const draw=byName.get(normalize(label));
   if(!draw)return null;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><ellipse cx="48" cy="82" rx="36" ry="5" fill="${COLORS.artwork.honey37}"/><g stroke="${COLORS.artwork.ink02}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${draw()}</g></svg>`;
 }

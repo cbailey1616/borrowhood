@@ -78,10 +78,11 @@ function readConversation(row, snapshot) {
     ? { ...row, unreadCount: 0 } : row;
 }
 
-function InboxRow({ children, accessibilityLabel, onPress, onRead }) {
+function InboxRow({ children, accessibilityLabel, accessibilityValue, onPress, onRead }) {
   const row = (
     <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.row}
       accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}
+      accessibilityValue={accessibilityValue}
       accessibilityActions={onRead ? [{ name: 'markRead', label: 'Mark as read' }] : undefined}
       onAccessibilityAction={onRead ? event => {
         if (event.nativeEvent.actionName === 'markRead') onRead();
@@ -229,6 +230,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
       setExchangeCount(undefined);
       setNeedsYou(undefined);
     }
+    let activityUnread = 0;
     if (activityResult.status === 'fulfilled') {
       const responses = activityResult.value;
       const records = responses.flatMap(data => data?.notifications || []);
@@ -236,10 +238,15 @@ export default function InboxScreen({ navigation, route, onRead }) {
       activityRecords.current = unique.filter(visibleActivity);
       const visible = inboxActivity(activityRecords.current, knownTransactions.current, user?.id);
       setNotifications(visible);
-      // Server and list share activity filtering/grouping. Keep older unread
-      // activity counted and reachable through Unread only and pagination.
-      setUnseenActivityUnread(Math.max(0, (responses[0]?.unreadCount || 0) - unique.filter(n => !n.isRead).length));
-      setHasMore((responses[responses.length - 1]?.notifications || []).length === PAGE_SIZE);
+      // Only a full page can leave older unread groups off-screen. On the last
+      // page trust the actual rows if the separate count is stale.
+      const moreAvailable = responses[responses.length - 1]?.notifications?.length === PAGE_SIZE;
+      const olderUnread = moreAvailable
+        ? Math.max(0, (responses[0]?.unreadCount || 0) - unique.filter(n => !n.isRead).length)
+        : 0;
+      activityUnread = olderUnread + visible.filter(item => !item.isRead).length;
+      setUnseenActivityUnread(olderUnread);
+      setHasMore(moreAvailable);
       pageCount.current = pages;
     }
     if (activityResult.status === 'rejected' && exchangeResult.status === 'fulfilled') {
@@ -247,7 +254,6 @@ export default function InboxScreen({ navigation, route, onRead }) {
     }
     if (conversationResult.status === 'fulfilled') setConversations(conversationResult.value || []);
     if (!tabChosen.current && activityResult.status === 'fulfilled' && conversationResult.status === 'fulfilled') {
-      const activityUnread = activityResult.value[0]?.unreadCount || 0;
       const messageUnread = (conversationResult.value || []).some(item => item.unreadCount > 0);
       setActiveTab(!activityUnread && messageUnread ? 0 : 1);
       tabChosen.current = true;
@@ -328,6 +334,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
     readConversation(item, pendingReads.get(`message:${item.id}`))) : loadedConversations;
   const unreadCount = unseenActivityUnread + notifications.filter(n => !n.isRead).length;
   const unreadMessages = conversations.filter(conversation => conversation.unreadCount > 0).length;
+  const showFilter = unreadOnly || (activeTab === 1 ? unreadCount : unreadMessages) > 0;
+  const iconOnlyFilter = fontScale > 1.4 || width < 320;
 
   const handleMarkAllRead = async () => {
     if (readingRef.current || rowReads.current.size) return;
@@ -444,7 +452,8 @@ export default function InboxScreen({ navigation, route, onRead }) {
     <InboxRow
       onPress={() => handleNotificationPress(item)}
       onRead={!item.isRead && !reading && !pendingReads.has(`activity:${item.id}`) ? () => markRowRead(item) : undefined}
-      accessibilityLabel={item.exchange || item.type === 'post_removed' ? [item.title, item.body].filter(Boolean).join('. ') : item.title}
+      accessibilityLabel={[item.title, item.body].filter(Boolean).join('. ')}
+      accessibilityValue={!item.isRead ? { text: 'Unread' } : undefined}
     >
       <View style={styles.iconContainer}>
         {item.exchange ? (
@@ -460,16 +469,16 @@ export default function InboxScreen({ navigation, route, onRead }) {
         ) : (
           <NotificationIcon notification={item} size={22} />
         )}
+        {!item.isRead && <View testID="Inbox.activityUnreadDot" style={styles.activityUnreadDot} />}
       </View>
       <View style={styles.content}>
         <View style={styles.rowHeader}>
-          <Text maxFontSizeMultiplier={1.4} style={[styles.activityTitle, !item.isRead && styles.nameUnread]} numberOfLines={item.type === 'post_removed' ? undefined : 2}>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.activityTitle, !item.isRead && styles.activityTitleUnread]} numberOfLines={item.type === 'post_removed' ? undefined : 2}>
             {item.title}
           </Text>
           <Text maxFontSizeMultiplier={1.4} style={styles.time}>{getTimeAgo(item.createdAt)}</Text>
-          {!item.isRead && <View style={styles.unreadDot} />}
         </View>
-        <Text style={[styles.lastMessage, item.queueListingId && styles.queueDescription]} numberOfLines={item.type === 'post_removed' ? undefined : 3}>{item.body}</Text>
+        <Text style={[styles.lastMessage, item.queueListingId && styles.queueDescription, !item.isRead && styles.lastMessageUnread]} numberOfLines={item.type === 'post_removed' ? undefined : 3}>{item.body}</Text>
         {!!publicReplyRoute(item) && <Text style={styles.listingText}>Comment on a post</Text>}
       </View>
       <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
@@ -529,13 +538,17 @@ export default function InboxScreen({ navigation, route, onRead }) {
     <View style={styles.container}>
       <WoodlandHeader title="Inbox" backgroundColor={COLORS.surface} style={styles.header} titleRowStyle={styles.titleRow} rightElement={
         <View style={styles.headerActions}>
-          {unreadOnly && <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.activeFilter}
-            accessibilityLabel="Show all inbox items" onPress={() => selectUnreadOnly(false)}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.activeFilterLabel}>Unread only</Text>
-            <Ionicons name="close" size={14} color={COLORS.primary} />
+          {showFilter && <HapticPressable pressedBackgroundColor={COLORS.cardHover}
+            style={[styles.filterButton, iconOnlyFilter && styles.optionsButton, unreadOnly && styles.activeFilter]}
+            accessibilityLabel={unreadOnly ? 'Show all inbox items' : 'Show unread only'}
+            onPress={() => selectUnreadOnly(!unreadOnly)}>
+            {!iconOnlyFilter && <Text maxFontSizeMultiplier={1.4} style={styles.filterLabel}>
+              {width < 360 ? 'Unread' : 'Unread only'}
+            </Text>}
+            <Ionicons name={unreadOnly ? 'close' : 'filter'} size={iconOnlyFilter ? 20 : 14} color={COLORS.primary} />
           </HapticPressable>}
           <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.optionsButton} accessibilityLabel="Inbox options"
-            accessibilityHint="Filter unread items or mark the inbox as read."
+            accessibilityHint={showFilter ? 'Mark this tab as read.' : 'Filter unread items or mark this tab as read.'}
             accessibilityState={{ disabled: isLoading || reading, expanded: optionsVisible, busy: reading }}
             disabled={isLoading || reading} onPress={() => setOptionsVisible(true)}>
             {reading ? <ActivityIndicator color={COLORS.spinner} size="small" />
@@ -599,7 +612,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
               <Text maxFontSizeMultiplier={1.4} style={styles.markAllBtn}>{isLoadingMore ? 'Loading…' : 'Show older updates'}</Text>
             </HapticPressable>
           ) : null}
-          ListEmptyComponent={
+          ListEmptyComponent={unreadCount > 0 ? null :
             <View style={styles.emptyContainer}>
               <HeroIcon icon="notifications" size={80} />
               <Text style={styles.emptyTitle}>{loadError.activity ? 'Activity is unavailable' : unreadOnly ? 'No unread activity' : 'No activity yet'}</Text>
@@ -658,10 +671,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
       />}
       <ActionSheet isVisible={optionsVisible} onClose={() => setOptionsVisible(false)} title="Inbox options" variant="options"
         actions={[
-          { label: 'Unread only', selected: unreadOnly, icon: <Ionicons name="mail-unread" size={24} color={COLORS.primary} />, onPress: () => {
+          ...showFilter ? [] : [{ label: 'Unread only', selected: false, icon: <Ionicons name="mail-unread" size={24} color={COLORS.primary} />, onPress: () => {
             setOptionsVisible(false);
-            selectUnreadOnly(!unreadOnly);
-          } },
+            selectUnreadOnly(true);
+          } }],
           { label: 'Mark all as read', disabled: pendingReads.size > 0, icon: <Ionicons name="messages-read" size={24} color={COLORS.primary} />, onPress: () => {
             setOptionsVisible(false);
             handleMarkAllRead();
@@ -687,12 +700,13 @@ const styles = StyleSheet.create({
     width: 44, height: 44, borderRadius: RADIUS.full,
     alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.materials.thick,
   },
-  activeFilter: {
+  filterButton: {
     minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs,
     paddingHorizontal: SPACING.sm, borderRadius: RADIUS.md,
-    borderWidth: 1, borderColor: COLORS.borderGreenStrong, backgroundColor: COLORS.primaryMuted,
+    borderWidth: 1, borderColor: COLORS.borderGreenStrong, backgroundColor: COLORS.materials.thick,
   },
-  activeFilterLabel: { ...TYPOGRAPHY.footnote, color: COLORS.primary },
+  activeFilter: { backgroundColor: COLORS.primaryMuted },
+  filterLabel: { ...TYPOGRAPHY.footnote, color: COLORS.primary },
   showAllButton: { marginTop: SPACING.lg, minWidth: 120, maxWidth: '100%' },
   textButton: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderWidth: 1, borderColor: COLORS.primary, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, flexShrink: 1 },
   retryNotice: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, padding: SPACING.sm, marginBottom: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.surfaceElevated },
@@ -723,6 +737,10 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.primary },
+  activityUnreadDot: {
+    position: 'absolute', top: -2, end: -2, width: 14, height: 14, borderRadius: 7,
+    borderWidth: 2, borderColor: COLORS.surface, backgroundColor: COLORS.primary,
+  },
   content: {
     flex: 1,
     minWidth: 0,
@@ -734,7 +752,8 @@ const styles = StyleSheet.create({
   },
   rowHeader: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   identity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
-  activityTitle: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text, flex: 1 },
+  activityTitle: { ...TYPOGRAPHY.subheadline, color: COLORS.text, flex: 1 },
+  activityTitleUnread: { fontFamily: 'DMSans_700Bold', fontWeight: '700', color: COLORS.primaryDark },
   queueDescription: { color: COLORS.primary },
   name: { ...TYPOGRAPHY.button, flexShrink: 1, color: COLORS.text },
   nameUnread: { fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.primaryDark },

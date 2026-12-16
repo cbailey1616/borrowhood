@@ -156,13 +156,17 @@ describe('GET /api/feed', () => {
       await query('DELETE FROM user_blocks WHERE user_id=$1 AND blocked_id=$2', block);
     }
   });
-  it('excludes your listings and requests across Home, search and tabs, while preserving My Posts', async () => {
-    for (const suffix of ['', '?layout=sections', '?search=ladder', '?type=requests', '?type=listings']) {
+  it('keeps your posts out of discovery except for your active requests in Wanted', async () => {
+    for (const suffix of ['', '?layout=sections', '?search=ladder', '?type=listings,requests', '?type=listings']) {
       const response = await request(app).get('/api/feed' + suffix).set('Authorization', `Bearer ${freeUser.token}`);
       expect(response.status).toBe(200);
       const posts = [...response.body.items, ...(response.body.requests || [])];
       expect(posts.some(post => [ownListing, ownRequest].includes(post.id))).toBe(false);
     }
+    const wanted = await request(app).get('/api/feed?layout=sections&type=requests')
+      .set('Authorization', `Bearer ${freeUser.token}`).expect(200);
+    expect(wanted.body.items.filter(post => post.id === ownRequest))
+      .toMatchObject([{ type: 'request', isOwner: true, user: { id: freeUser.userId } }]);
     const listings = await request(app).get('/api/listings/mine').set('Authorization', `Bearer ${freeUser.token}`);
     const requests = await request(app).get('/api/requests/mine').set('Authorization', `Bearer ${freeUser.token}`);
     expect(listings.status).toBe(200);

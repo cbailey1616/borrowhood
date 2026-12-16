@@ -8,6 +8,9 @@ import { COLORS } from '../../src/utils/config';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import { setWelcomeNeighborhood } from '../../src/utils/welcomeNeighborhood';
+import { notifyWantedChanged } from '../../src/utils/wantedUpdates';
+import { wantedArtwork } from '../../src/assets/wanted-artwork';
+import { svgDataUri } from '../../src/utils/svgSource';
 import { FeedSeenContext, FeedUpdateContext } from '../../src/hooks/useInboxBadges';
 
 const mockUser = {
@@ -673,11 +676,12 @@ it('explains masked identities once and keeps each Town listing private', async 
   } finally { mockUser.isVerified = true; }
 });
 
-it('summarizes one Wanted post beside See all and keeps both discussions on Wanted', async () => {
+it('shows two Wanted cards, tracks only those two, and opens the full tab with See all', async () => {
   const user = { id:'neighbor', firstName:'Alex' };
   const requests = [
-    { id:'ask', type:'request', title:'Need a ladder', user },
+    { id:'ask', type:'request', title:'Need a ladder', user, createdAt: new Date(Date.now() - 3600000).toISOString() },
     { id:'other', type:'request', title:'Need a saw', user, commentCount:2 },
+    { id:'third', type:'request', title:'Skates', user },
   ];
   api.getFeed.mockImplementation(async params => params.type === 'requests'
     ? { items:requests, hasMore:false }
@@ -685,17 +689,53 @@ it('summarizes one Wanted post beside See all and keeps both discussions on Want
   const Screen = require('../../src/screens/FeedScreen').default;
   const screen = render(<Screen navigation={mockNavigation}/>);
   await screen.findByText('Need a ladder');
-  expect(screen.queryByText('Need a saw')).toBeNull();
-  expect(screen.queryByText('Neighbors are looking for')).toBeNull();
+  expect(screen.getByText('Wanted nearby')).toBeTruthy();
+  const ladderArt = svgDataUri(wantedArtwork('Step ladder'));
+  const firstDrawing = () => {
+    const { source } = screen.getByTestId('Feed.wantedDrawing.ask').props;
+    return (Array.isArray(source) ? source[0] : source).uri;
+  };
+  expect(firstDrawing()).toBe(ladderArt);
+  expect(screen.getByText('Alex · 1h')).toBeTruthy();
+  expect(screen.getByText('Need a saw')).toBeTruthy();
+  expect(screen.queryByText('Skates')).toBeNull();
+  expect(screen.getByTestId('Feed.wantedCards')).toHaveStyle({ flexDirection: 'row' });
+  const list = screen.getByTestId('Feed.list').props;
+  const row = list.data.find(item => item.type === 'request-summary');
+  api.recordFeedEvents.mockClear();
+  list.onViewableItemsChanged({ viewableItems: [{ item: row, isViewable: true }] });
+  expect(api.recordFeedEvents).toHaveBeenCalledWith([
+    { id:'ask', type:'request', event:'seen' }, { id:'other', type:'request', event:'seen' },
+  ]);
+  fireEvent.press(screen.getByTestId('Feed.request.other'));
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'other' });
   expect(screen.queryByText('Available nearby')).toBeNull();
   expect(screen.queryByTestId('Feed.requests.carousel')).toBeNull();
   expect(screen.getByText('Drill')).toBeTruthy();
   fireEvent.press(screen.getByLabelText('See all Wanted posts'));
-  await screen.findByText('Need a saw');
+  await screen.findByText('Skates');
+  expect(firstDrawing()).toBe(ladderArt);
   expect(api.getFeed).toHaveBeenLastCalledWith(expect.objectContaining({type:'requests'}));
   expect(screen.getByLabelText('Comments on Need a ladder')).toBeTruthy();
   fireEvent.press(screen.getByLabelText('Comments on Need a saw'));
   expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDiscussion', {requestId:'other'});
+});
+
+it('stacks Wanted cards for large text and preserves the privacy of a masked second request', async () => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width: 320, height: 640, scale: 2, fontScale: 1.6 });
+  try {
+    api.getFeed.mockResolvedValue({ items:[{ id:'listing', type:'listing', title:'Books' }], requests:[
+      { id:'first', type:'request', title:'Maid', user:{ firstName:'Sam' } },
+      { id:'second', type:'request', title:'Step ladder', previewOnly:true, user:{ firstName:'Private' } },
+    ] });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation}/>);
+    expect(await screen.findByTestId('Feed.wantedCards')).toHaveStyle({ flexDirection: 'column' });
+    expect(screen.getByTestId('Feed.request.second').props.accessibilityValue.text).toBe('Identity hidden');
+    expect(screen.queryByText(/Private/)).toBeNull();
+    expect(screen.getAllByLabelText('Identity hidden. Get verified to see who’s sharing')).toHaveLength(1);
+  } finally { dimensions.mockRestore(); }
 });
 
 it('keeps reserved and borrowed items out of Available nearby even on an older server', async () => {
@@ -790,11 +830,14 @@ it('shows only a dispute requiring this person’s response and opens it directl
  expect(mockNavigation.navigate).toHaveBeenCalledWith('DisputeDetail', { id: 'dispute-1' });
 });
 
-it('hides own posts from the carousel, filters and older server pages', async () => {
+it('shows your own open requests in Wanted only and opens them without counting self engagement', async () => {
   const own = { id: mockUser.id, firstName: 'Me' }, neighbor = { id: 'neighbor', firstName: 'Sam' };
   api.getFeed.mockImplementation(async ({ type }) => ({
     items: type === 'requests' ? [
       { id: 'own-request', type: 'request', title: 'My request', user: own },
+      { id: 'expired', type: 'request', title: 'Expired request', user: own, isExpired: true },
+      { id: 'closed', type: 'request', title: 'Closed request', isOwner: true, status: 'closed' },
+      { id: 'own-listing', type: 'listing', title: 'My item', owner: own },
       { id: 'their-request', type: 'request', title: 'Need a garden rake', user: neighbor },
     ] : [
       { id: 'own-listing', type: 'listing', title: 'My item', owner: own },
@@ -807,10 +850,48 @@ it('hides own posts from the carousel, filters and older server pages', async ()
   await screen.findByText('Neighbor item');
   expect(screen.queryByText('My item')).toBeNull();
   expect(screen.queryByText('My request')).toBeNull();
-  expect(screen.queryByText('Neighbors are looking for')).toBeNull();
+  expect(screen.queryByText('Wanted nearby')).toBeNull();
   fireEvent.press(screen.getByTestId('Feed.type.requests'));
   await screen.findByText('Need a garden rake');
-  expect(screen.queryByText('My request')).toBeNull();
+  expect(screen.getByText('My request')).toBeTruthy();
+  expect(screen.getAllByText('Your post')).toHaveLength(1);
+  expect(screen.queryByText('Expired request')).toBeNull();
+  expect(screen.queryByText('Closed request')).toBeNull();
+  expect(screen.queryByText('My item')).toBeNull();
+  api.recordFeedEvents.mockClear();
+  const list = screen.getByTestId('Feed.list');
+  list.props.onViewableItemsChanged({ viewableItems: list.props.data.map(item => ({ item, isViewable: true })) });
+  fireEvent.press(screen.getByTestId('Feed.request.own-request'));
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'own-request' });
+  expect(api.recordFeedEvents).toHaveBeenCalledTimes(1);
+  expect(api.recordFeedEvents).toHaveBeenCalledWith([{ id: 'their-request', type: 'request', event: 'seen' }]);
+});
+
+it('refreshes only Wanted after a local post change and keeps the current search', async () => {
+  const Screen = require('../../src/screens/FeedScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByTestId('Feed.type.requests');
+  api.getFeed.mockClear();
+  await act(async () => { notifyWantedChanged(); });
+  expect(api.getFeed).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByTestId('Feed.type.requests'));
+  await screen.findByText('Need something?');
+  fireEvent.changeText(screen.getByPlaceholderText('What do you need?'), 'garden');
+  await screen.findByText('No matches for “garden”');
+  const previousSession = api.getFeed.mock.calls.at(-1)[0].session;
+  api.getFeed.mockClear();
+  api.getFeed.mockResolvedValueOnce({ items: [
+    { id: 'new', type: 'request', requestType: 'service', title: 'Garden help', isOwner: true, status: 'open' },
+  ], hasMore: false });
+  await act(async () => { notifyWantedChanged(); });
+  await screen.findByText('Garden help');
+  expect(screen.getByText('Your post')).toBeTruthy();
+  expect(api.getFeed).toHaveBeenCalledTimes(1);
+  expect(api.getFeed).toHaveBeenCalledWith(expect.objectContaining({ type: 'requests', search: 'garden', page: 1 }));
+  expect(api.getFeed.mock.calls[0][0].session).not.toBe(previousSession);
+  await act(async () => { notifyWantedChanged(); });
+  await screen.findByText('No matches for “garden”');
+  expect(screen.queryByText('Garden help')).toBeNull();
 });
 
 it('keeps an actionable reminder visible when all returned posts belong to you', async () => {
@@ -820,7 +901,7 @@ it('keeps an actionable reminder visible when all returned posts belong to you',
   const screen = render(<Screen navigation={mockNavigation} />);
   await screen.findByText('Someone wants Ladder');
   expect(screen.queryByText('My item')).toBeNull();
-  expect(screen.queryByText('Neighbors are looking for')).toBeNull();
+  expect(screen.queryByText('Wanted nearby')).toBeNull();
   expect(screen.getByText('Every neighborhood starts somewhere.')).toBeTruthy();
 });
 
@@ -1111,7 +1192,7 @@ it.each([
     expect(screen.getByTestId('Feed.list').props.data.map(row => row.type)).toEqual(order);
     expect(screen.queryByText('Secret')).toBeNull();
     expect(screen.UNSAFE_queryAllByType(ShimmerImage).map(image => image.props.source?.uri)).not.toContain('https://test.example/secret.jpg');
-    expect(screen.getByText('Wanted · Identity hidden')).toBeTruthy();
+    expect(screen.getByText('Identity hidden')).toBeTruthy();
     expect(screen.queryByLabelText('See all Wanted posts')).toBeNull();
     expect(screen.getAllByLabelText('Identity hidden. Get verified to see who’s sharing')).toHaveLength(1);
   } finally { dimensions.mockRestore(); }

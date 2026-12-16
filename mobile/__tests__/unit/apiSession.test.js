@@ -1,8 +1,25 @@
 import api from '../../src/services/api';
+import { subscribeWantedChanges } from '../../src/utils/wantedUpdates';
 jest.unmock('../../src/services/api');
 const errorResponse = (code, status = 401) => ({ ok: false, status, json: async () => ({ error: 'Please sign in again', code }) });
 beforeEach(() => { api.setAuthToken('old-session'); global.fetch = jest.fn(); });
 afterEach(() => { api.setSessionExpiredHandler(null); api.setAuthToken(null); });
+it('invalidates Wanted after successful writes only and preserves the response for the caller', async () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeWantedChanges(listener);
+  const post = { id: 'my-request', title: 'Folding chairs' };
+  fetch.mockResolvedValueOnce(errorResponse('POST_REJECTED', 400))
+    .mockResolvedValue({ ok: true, json: async () => post });
+  try {
+    await expect(api.createRequest(post)).rejects.toMatchObject({ code: 'POST_REJECTED' });
+    expect(listener).not.toHaveBeenCalled();
+    await expect(api.createRequest(post)).resolves.toEqual(post);
+    await api.updateRequest(post.id, post);
+    await api.renewRequest(post.id);
+    await api.deleteRequest(post.id);
+    expect(listener).toHaveBeenCalledTimes(4);
+  } finally { unsubscribe(); }
+});
 it('notifies the auth provider once when concurrent requests find an expired session', async () => {
   const expired = jest.fn();
   api.setSessionExpiredHandler(expired);

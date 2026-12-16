@@ -121,11 +121,14 @@ describe('RequestDetailScreen', () => {
     expect(mockNavigation.navigate).toHaveBeenCalledWith('OfferItem', expect.anything());
   });
 
-  it('owner sees edit and close buttons', async () => {
-    api.getRequest.mockResolvedValue({ ...mockRequest, isOwner: true, requester: { ...mockRequest.requester, id: 'user-1' } });
+  it.each(['item', 'service'])('owner can edit or close their %s post without offering to themselves', async type => {
+    api.getRequest.mockResolvedValue({ ...mockRequest, type, isOwner: true, requester: { ...mockRequest.requester, id: 'user-1' } });
     const Screen = require('../../src/screens/RequestDetailScreen').default;
-    const { findByText } = render(<Screen navigation={mockNavigation} route={route} />);
-    await findByText(/Edit/i);
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByLabelText('Edit post');
+    expect(screen.getByLabelText('Close post')).toBeTruthy();
+    expect(screen.queryByLabelText('Offer an item privately')).toBeNull();
+    expect(screen.queryByLabelText('I can help')).toBeNull();
   });
 
   it('keeps a closed request’s private offer accessible without empty comments or new-offer actions', async () => {
