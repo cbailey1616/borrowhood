@@ -138,7 +138,8 @@ jest.mock('expo-contacts', () => ({
   getPermissionsAsync: jest.fn().mockResolvedValue({ status: 'undetermined' }),
   requestPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
   getContactsAsync: jest.fn().mockResolvedValue({ data: [] }),
-  Fields: { PhoneNumbers: 'phoneNumbers' },
+  Fields: { PhoneNumbers: 'phoneNumbers', FirstName: 'firstName', LastName: 'lastName', Name: 'name' },
+  SortTypes: { FirstName: 'firstName' },
 }));
 
 jest.mock('@react-native-picker/picker', () => {

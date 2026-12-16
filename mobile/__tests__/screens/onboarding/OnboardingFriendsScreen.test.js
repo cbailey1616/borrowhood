@@ -1,5 +1,6 @@
 import React from 'react';
 import { Share } from 'react-native';
+import * as Contacts from 'expo-contacts';
 import { APP_STORE_URL } from '../../../src/utils/invites';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';
@@ -19,7 +20,21 @@ beforeEach(() => {
 });
 
 describe('OnboardingFriendsScreen', () => {
+  afterEach(() => { jest.restoreAllMocks(); });
+  it('still checks contacts without offering invitations or showing unmatched contacts', async () => {
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ id: '1', firstName: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
+    const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={mockRoute} />);
+    expect(screen.queryByTestId('Onboarding.Friends.invite')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('Onboarding.Friends.syncContacts')));
+    expect(api.matchContacts).toHaveBeenCalledWith(['5551234567']);
+    expect(screen.getByText(/No matching contacts/)).toBeTruthy();
+    expect(screen.queryByText('Ava')).toBeNull();
+    expect(screen.queryByText(/Invite/)).toBeNull();
+  });
+
   it('shares the production invitation instead of a TestFlight or old App Store link', async () => {
+    jest.replaceProperty(require('../../../src/utils/config'), 'ENABLE_PROFILE_SHARING', true);
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'dismissedAction' });
     const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={mockRoute} />);

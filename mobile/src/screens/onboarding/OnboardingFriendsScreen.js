@@ -28,7 +28,7 @@ import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { inviteMessage, inviteToBorrowhood } from '../../utils/invites';
 import { haptics } from '../../utils/haptics';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../../utils/config';
+import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS, ENABLE_PROFILE_SHARING } from '../../utils/config';
 
 export default function OnboardingFriendsScreen({ navigation, route }) {
   const { user } = useAuth();
@@ -47,6 +47,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
 
   // Contact matching
   const [contactMatches, setContactMatches] = useState([]);
+  const [noMatches, setNoMatches] = useState(false);
   const [phoneContacts, setPhoneContacts] = useState([]);
   const [isSyncingContacts, setIsSyncingContacts] = useState(false);
 
@@ -103,6 +104,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const handleSyncContacts = async () => {
     Keyboard.dismiss();
     setIsSyncingContacts(true);
+    setNoMatches(false);
     try {
       const { status, canAskAgain } = await Contacts.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -133,7 +135,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
           phone: c.phoneNumbers[0].number,
         }));
 
-      setPhoneContacts(contactsWithPhone);
+      if (ENABLE_PROFILE_SHARING) setPhoneContacts(contactsWithPhone);
 
       const phoneNumbers = contactsWithPhone.map(c => c.phone);
 
@@ -148,6 +150,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
 
       const matches = await api.matchContacts(phoneNumbers);
       setContactMatches(matches);
+      setNoMatches(!ENABLE_PROFILE_SHARING && matches.length === 0);
     } catch (error) {
       console.error('Contact sync error:', error);
       setErrorSheet({ visible: true, title: 'Error', message: 'Failed to sync contacts.' });
@@ -307,16 +310,22 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
               <Text maxFontSizeMultiplier={1.4} style={styles.actionButtonText}>Sync Contacts</Text>
             </HapticPressable>
 
-            <HapticPressable
-              style={styles.actionButton}
-              onPress={handleInviteFriends}
-              haptic="light"
-              testID="Onboarding.Friends.invite"
-            >
-              <Ionicons name="share-outline" size={22} illustrated={false} color={COLORS.primary} />
-              <Text maxFontSizeMultiplier={1.4} style={styles.actionButtonText}>Invite Friends</Text>
-            </HapticPressable>
+            {ENABLE_PROFILE_SHARING && (
+              <HapticPressable
+                style={styles.actionButton}
+                onPress={handleInviteFriends}
+                haptic="light"
+                testID="Onboarding.Friends.invite"
+              >
+                <Ionicons name="share-outline" size={22} illustrated={false} color={COLORS.primary} />
+                <Text maxFontSizeMultiplier={1.4} style={styles.actionButtonText}>Invite Friends</Text>
+              </HapticPressable>
+            )}
           </View>
+        )}
+
+        {!showSearch && noMatches && (
+          <Text accessibilityLiveRegion="polite" style={styles.noResults}>No matching contacts. Try searching by name.</Text>
         )}
 
         {/* Search results */}
@@ -340,7 +349,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
               ...(showSuggested ? [{ type: 'header', key: 'suggested-header', title: 'Your Neighbors' }] : []),
               ...suggestedUsers.map(u => ({ ...u, type: 'user', key: `suggested-${u.id}` })),
               ...(showPhoneContacts ? [{ type: 'header', key: 'invite-header', title: 'Invite to Borrowhood' }] : []),
-              ...(!showSearch && contactMatches.length === 0 ? phoneContacts.slice(0, 50).map(c => ({ ...c, type: 'contact', key: `phone-${c.id}` })) : []),
+              ...(showPhoneContacts ? phoneContacts.slice(0, 50).map(c => ({ ...c, type: 'contact', key: `phone-${c.id}` })) : []),
             ]}
             keyExtractor={(item) => item.key || item.id}
             style={styles.list}
@@ -358,7 +367,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
             ListEmptyComponent={
               isLoadingSuggested ? (
                 <ActivityIndicator color={COLORS.spinner} style={styles.loader} />
-              ) : (
+              ) : noMatches ? null : (
                 <View style={styles.emptyPrompt}>
                   <Ionicons name="people-outline" size={22} color={COLORS.gray[600]} />
                   <Text style={styles.emptyText}>

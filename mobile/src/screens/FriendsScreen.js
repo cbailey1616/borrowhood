@@ -27,7 +27,7 @@ import MemberSummary from '../components/MemberSummary';
 import VerifiedBadge from '../components/VerifiedBadge';
 import api from '../services/api';
 import { haptics } from '../utils/haptics';
-import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PROFILE_SHARING } from '../utils/config';
 
 export default function FriendsScreen({ navigation, route }) {
   const { user } = useAuth();
@@ -140,19 +140,20 @@ export default function FriendsScreen({ navigation, route }) {
             }
           });
 
-          // Always include contacts with any phone number for inviting
-          allContacts.push(contactInfo);
+          if (ENABLE_PROFILE_SHARING) allContacts.push(contactInfo);
         }
       });
 
-      setNonUserContacts(allContacts);
+      if (ENABLE_PROFILE_SHARING) setNonUserContacts(allContacts);
       const matches = phoneNumbers.length ? await api.matchContacts(phoneNumbers) : [];
       if (version !== contactVersion.current) return;
-      const matchedContacts = new Set(matches.map(person => contactMap.get(person.matchedPhone)));
       setContactMatches(matches.map(person => ({
         ...person, contactName: contactMap.get(person.matchedPhone)?.name,
       })));
-      setNonUserContacts(allContacts.filter(contact => !matchedContacts.has(contact)));
+      if (ENABLE_PROFILE_SHARING) {
+        const matchedContacts = new Set(matches.map(person => contactMap.get(person.matchedPhone)));
+        setNonUserContacts(allContacts.filter(contact => !matchedContacts.has(contact)));
+      }
     } catch {
       if (version === contactVersion.current) setContactsError(true);
     } finally {
@@ -529,7 +530,7 @@ export default function FriendsScreen({ navigation, route }) {
             <View style={styles.utilityIntro}>
               <Text style={styles.utilityTitle}>Allow contact access</Text>
               <Text style={styles.utilitySubtitle}>
-                Allow access to your contacts to find friends on Borrowhood and invite others
+                Allow access to your contacts to find friends already on Borrowhood.
               </Text>
               <HapticPressable scaleDown={0.97} haptic={null} style={styles.settingsButton} onPress={openSettings}>
                 <Text maxFontSizeMultiplier={1.4} style={styles.settingsButtonText}>Open Settings</Text>
@@ -574,12 +575,12 @@ export default function FriendsScreen({ navigation, route }) {
               ListEmptyComponent={contactsError ? null :
                 <View style={styles.emptyContainer}>
                   <HeroIcon icon="people-outline" size={80} />
-                  <Text style={styles.emptyTitle}>No contacts found</Text>
+                  <Text style={styles.emptyTitle}>No matching contacts</Text>
                   <Text style={styles.emptySubtitle}>
-                    We couldn't find any contacts with phone numbers. You may need to grant full contacts access in Settings.
+                    Try searching by name or scanning a friend’s QR code.
                   </Text>
-                  <HapticPressable scaleDown={0.97} haptic={null} style={styles.settingsButton} onPress={openSettings}>
-                    <Text maxFontSizeMultiplier={1.4} style={styles.settingsButtonText}>Open Settings</Text>
+                  <HapticPressable scaleDown={0.97} haptic={null} style={styles.settingsButton} onPress={() => switchTab('search')}>
+                    <Text maxFontSizeMultiplier={1.4} style={styles.settingsButtonText}>Search people</Text>
                   </HapticPressable>
                 </View>
               }
@@ -628,7 +629,9 @@ export default function FriendsScreen({ navigation, route }) {
           { label: 'My QR code', icon: <Ionicons name="qr-code" size={30} color={COLORS.primary} />, onPress: () => navigation.navigate('MyQRCode') },
           { label: 'From contacts', icon: <Ionicons name="people" size={30} color={COLORS.primary} />, onPress: () => switchTab('contacts') },
           { label: 'Search people', icon: <Ionicons name="search" size={30} color={COLORS.primary} />, onPress: () => switchTab('search') },
-          { label: 'Invite by text', icon: <Ionicons name="paper-plane" size={30} color={COLORS.primary} />, onPress: () => handleInvite() },
+          ...(ENABLE_PROFILE_SHARING ? [
+            { label: 'Invite by text', icon: <Ionicons name="paper-plane" size={30} color={COLORS.primary} />, onPress: () => handleInvite() },
+          ] : []),
         ]}
       />
 

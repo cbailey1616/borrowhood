@@ -31,6 +31,9 @@ export const CATEGORY_ICONS = {
 };
 
 // Feature flags
+// Re-enable outbound friend links once the public profile URL is final.
+// In-person QR codes and opening existing links stay available.
+export const ENABLE_PROFILE_SHARING = false;
 // TODO: Set to true to re-enable paid subscription tiers
 export const ENABLE_PAID_TIERS = false;
 

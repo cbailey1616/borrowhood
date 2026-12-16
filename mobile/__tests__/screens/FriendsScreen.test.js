@@ -21,7 +21,9 @@ beforeEach(() => {
 });
 describe('FriendsScreen', () => {
   const route = { params: {} };
+  afterEach(() => { jest.restoreAllMocks(); });
   it('opens an invitation to your profile without sending a friend request or accessing contacts', async () => {
+    jest.replaceProperty(require('../../src/utils/config'), 'ENABLE_PROFILE_SHARING', true);
     SMS.isAvailableAsync.mockResolvedValue(true);
     const Screen = require('../../src/screens/FriendsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
@@ -97,10 +99,24 @@ describe('FriendsScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Good neighbors start with a hello');
     fireEvent.press(screen.getByLabelText('Add friends'));
+    expect(screen.queryByLabelText('Invite by text')).toBeNull();
     fireEvent.press(screen.getByLabelText('My QR code'));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('MyQRCode');
     expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
     expect(Contacts.getPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('offers search instead of text invites when there are no matching contacts', async () => {
+    Contacts.getPermissionsAsync.mockResolvedValueOnce({ status: 'granted' });
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ name: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
+    api.matchContacts.mockResolvedValueOnce([]);
+    const Screen = require('../../src/screens/FriendsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
+    await screen.findByText('No matching contacts');
+    expect(screen.queryByText('Invite contacts')).toBeNull();
+    expect(screen.queryByLabelText('Invite Ava')).toBeNull();
+    fireEvent.press(screen.getByText('Search people'));
+    expect(screen.getByPlaceholderText('Search by name...')).toBeTruthy();
   });
 
   const request = { id: 'alice', requestId: 'request-alice', firstName: 'Alice', lastName: 'Jones' };
@@ -193,7 +209,7 @@ it('offers a retry when contact matching fails, without inferring account member
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
   await screen.findByText('Couldn’t check contacts for matches.');
   expect(screen.queryByText('Not on Borrowhood yet')).toBeNull();
-  expect(screen.getByLabelText('Invite Ava')).toBeTruthy();
+  expect(screen.queryByLabelText('Invite Ava')).toBeNull();
   fireEvent.press(screen.getByText('Retry'));
   await screen.findByText('Request sent');
   expect(screen.queryByLabelText('Invite Ava')).toBeNull();
