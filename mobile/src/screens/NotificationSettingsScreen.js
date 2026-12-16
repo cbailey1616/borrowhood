@@ -14,12 +14,13 @@ import HapticPressable from '../components/HapticPressable';
 import ActionButton from '../components/ActionButton';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { requestPresentation } from '../utils/requestPresentation';
 import { haptics } from '../utils/haptics';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
 const CORE_SETTINGS = [
   { key: 'new_item_requests', label: 'Items wanted', icon: 'cube' },
-  { key: 'new_service_requests', label: 'Help wanted', icon: 'handshake' },
+  { key: 'new_service_requests', ...requestPresentation('service') },
 ];
 const ACTIVITY_SETTINGS = [
   { key: 'new_message', label: 'Messages' },
