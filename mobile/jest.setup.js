@@ -134,7 +134,7 @@ jest.mock('expo-location', () => ({
   geocodeAsync: jest.fn().mockResolvedValue([{ latitude: 42.36, longitude: -71.06 }]),
 }));
 
-jest.mock('expo-contacts', () => ({
+jest.mock('expo-contacts/legacy', () => ({
   getPermissionsAsync: jest.fn().mockResolvedValue({ status: 'undetermined' }),
   requestPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
   getContactsAsync: jest.fn().mockResolvedValue({ data: [] }),

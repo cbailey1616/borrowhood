@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image } from 'react-native';
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import * as SMS from 'expo-sms';
 import { createProfileLink } from '../../src/utils/profileLinks';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
@@ -113,6 +113,7 @@ describe('FriendsScreen', () => {
     const Screen = require('../../src/screens/FriendsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
     await screen.findByText('No matching contacts');
+    expect(api.matchContacts).toHaveBeenCalledWith(['5551234567']);
     expect(screen.queryByText('Invite contacts')).toBeNull();
     expect(screen.queryByLabelText('Invite Ava')).toBeNull();
     fireEvent.press(screen.getByText('Search people'));

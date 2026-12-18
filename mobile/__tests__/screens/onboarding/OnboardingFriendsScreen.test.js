@@ -1,6 +1,6 @@
 import React from 'react';
 import { Share } from 'react-native';
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import { APP_STORE_URL } from '../../../src/utils/invites';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';

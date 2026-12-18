@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
   Linking,
 } from 'react-native';
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import { inviteMessage, inviteToBorrowhood } from '../utils/invites';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
