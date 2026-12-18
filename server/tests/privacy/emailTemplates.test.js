@@ -12,7 +12,7 @@ it.each([
   expect(text).toContain('012345');
   expect(html).toContain(expiry);
   expect(text).toContain(expiry);
-  expect(html).toContain('mailto:chris@borrowhood.net');
+  expect(html).toContain('mailto:chris@borrowhood.co');
   expect(html).not.toMatch(/<img\b|<script\b/);
   expect(html.match(/<div[^>]+display:none[^>]*>(.*?)<\/div>/s)[1]).not.toContain('012345');
 });
