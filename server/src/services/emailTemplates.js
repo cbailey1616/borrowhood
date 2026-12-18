@@ -1,5 +1,5 @@
-const WEBSITE = 'https://borrowhood.net';
-const SUPPORT = 'chris@borrowhood.net';
+const WEBSITE = 'https://borrowhood.co';
+const SUPPORT = 'chris@borrowhood.co';
 const escape = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
