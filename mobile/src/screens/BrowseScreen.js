@@ -1,11 +1,11 @@
 import RefreshControl from '../components/HapticRefreshControl';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
-import { listingIcon } from '../utils/listingPresentation';
+import { listingIcon, shortAuthorName } from '../utils/listingPresentation';
 import RequestTypeIcon from '../components/RequestTypeIcon';
 import WantedDrawing from '../components/WantedDrawing';
 import { requestPresentation } from '../utils/requestPresentation';
 import TextInput from '../components/AppTextInput';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import { useState, useEffect, useCallback } from 'react';
 import VerifiedBadge from '../components/VerifiedBadge';
 import {
@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '../components/Icon';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ANIMATION } from '../utils/config';
 import HapticPressable from '../components/HapticPressable';
@@ -97,8 +98,8 @@ export default function BrowseScreen({ navigation }) {
           <ItemPhotoPlaceholder category={item.category} title={item.title} style={styles.cardImage} />
         )}
         <View style={styles.cardContent}>
-          <ListingOffer listing={item} />
-          <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
+          <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+          <ListingOfferLine listing={item} compact />
 
           {item.distanceMiles && (
             <View style={styles.distanceRow}>
@@ -108,7 +109,7 @@ export default function BrowseScreen({ navigation }) {
           )}
 
           <View style={styles.cardOwner}>
-            {item.ownerMasked ? (
+            {item.ownerMasked || item.previewOnly ? (
               <>
                 <View style={[styles.ownerAvatar, styles.maskedOwnerAvatar]}>
                   <Ionicons name="shield-checkmark" size={12} color={COLORS.primary} />
@@ -117,15 +118,10 @@ export default function BrowseScreen({ navigation }) {
               </>
             ) : (
               <>
-                {item.owner.profilePhotoUrl ? (
-                  <Image source={{ uri: item.owner.profilePhotoUrl }} style={styles.ownerAvatar} />
-                ) : (
-                  <View style={[styles.ownerAvatar, styles.avatarPlaceholder]}>
-                    <Ionicons name="person" size={12} color={COLORS.gray[400]} />
-                  </View>
-                )}
+                <NeighborAvatar name={shortAuthorName(item.owner)} userId={item.owner.id}
+                  uri={item.owner.profilePhotoUrl} size={20} style={styles.ownerAvatar} />
                 <Text maxFontSizeMultiplier={1.4} style={styles.ownerName} numberOfLines={1}>
-                  {item.owner.firstName} {item.owner.lastName[0]}.
+                  {shortAuthorName(item.owner)}
                 </Text>
                 {item.owner.isVerified === true && <VerifiedBadge size={16} interactive />}
               </>
@@ -145,19 +141,14 @@ export default function BrowseScreen({ navigation }) {
           haptic={null}
         >
           <View style={styles.requestHeader}>
-            {item.requester.profilePhotoUrl ? (
-              <Image source={{ uri: item.requester.profilePhotoUrl }} style={styles.requesterAvatar} />
-            ) : (
-              <View style={[styles.requesterAvatar, styles.avatarPlaceholder]}>
-                <Ionicons name="person" size={20} color={COLORS.gray[400]} />
-              </View>
-            )}
+            {!item.ownerMasked && !item.previewOnly && <NeighborAvatar name={shortAuthorName(item.requester)}
+              userId={item.requester?.id} uri={item.requester?.profilePhotoUrl} size={40} style={styles.requesterAvatar} />}
             <View style={styles.requesterInfo}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Text maxFontSizeMultiplier={1.4} style={[styles.requesterName, { flexShrink: 1 }]} numberOfLines={1}>
-                {item.requester.firstName} {item.requester.lastName[0]}.
+                {item.ownerMasked || item.previewOnly ? 'Identity hidden' : shortAuthorName(item.requester)}
               </Text>
-              {item.requester.isVerified === true && <VerifiedBadge size={16} interactive />}
+              {!item.ownerMasked && !item.previewOnly && item.requester?.isVerified === true && <VerifiedBadge size={16} interactive />}
               </View>
               <Text maxFontSizeMultiplier={1.4} style={styles.requestTime}>
                 {new Date(item.createdAt).toLocaleDateString()}
@@ -483,39 +474,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   cardContent: {
     padding: SPACING.md,
   },
   cardTitle: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
+    ...TYPOGRAPHY.headline,
     color: COLORS.text,
     marginBottom: SPACING.xs,
-    fontFamily: 'DMSans_500Medium',
-  },
-  cardCondition: {
-    ...TYPOGRAPHY.caption1,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.sm,
-  },
-  cardPricing: {
-    marginBottom: SPACING.sm,
-  },
-  freeLabel: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
-    color: COLORS.primary,
-    fontFamily: 'DMSans_500Medium',
-  },
-  priceLabel: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
-    color: COLORS.primary,
-    fontFamily: 'DMSans_500Medium',
   },
   distanceRow: {
     flexDirection: 'row',

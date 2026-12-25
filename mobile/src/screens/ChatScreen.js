@@ -665,7 +665,7 @@ function ChatConversation({ route, navigation }) {
         reduceMotion={reduceMotion} animateArrival={!isRoot && item.id === arrival}
         testID={`Chat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet hideTime={!endsGroup}
         senderName={own ? user?.firstName || 'You' : profileName}
-        avatarUrl={otherUser?.profilePhotoUrl} onProfile={!own && profileId ? openProfile : undefined}
+        senderId={profileId || item.senderId} avatarUrl={otherUser?.profilePhotoUrl} onProfile={!own && profileId ? openProfile : undefined}
         profileAccessibilityLabel={`View ${profileName}’s profile`} avatarTestID={`Chat.avatar.${item.id}`}
         time={isRoot ? `${meta.day} · ${meta.time}` : meta.time} deleted={item.isDeleted}
         onLongPress={() => { setSelectedMessage({ ...item, isOwnMessage: own }); setActionSheetVisible(true); }}

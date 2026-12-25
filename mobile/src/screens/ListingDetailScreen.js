@@ -16,7 +16,6 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
-  Image,
   Share,
   useWindowDimensions, } from 'react-native';
 import Animated, {
@@ -32,6 +31,7 @@ import ActionSheet from '../components/ActionSheet';
 import RentalProgress from '../components/RentalProgress';
 import { SkeletonCard } from '../components/SkeletonLoader';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
@@ -460,13 +460,8 @@ export default function ListingDetailScreen({ route, navigation }) {
                   style={styles.detailRow}
                   haptic={null}
                 >
-                  {listing.owner.profilePhotoUrl ? (
-                    <Image source={{ uri: listing.owner.profilePhotoUrl }} style={styles.ownerAvatar} />
-                  ) : (
-                    <View style={[styles.ownerAvatar, styles.avatarPlaceholder]}>
-                      <Ionicons name="person" size={24} color={COLORS.primary} />
-                    </View>
-                  )}
+                  <NeighborAvatar name={[listing.owner.firstName, listing.owner.lastName].filter(Boolean).join(' ')}
+                    userId={listing.owner.id} uri={listing.owner.profilePhotoUrl} size={44} style={styles.ownerAvatar} />
                   <View style={styles.rowContent}>
                     <View style={styles.ownerNameRow}>
                       <Text style={[styles.rowTitle, styles.ownerName]}>
@@ -733,7 +728,6 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surfaceElevated,
   },
-  avatarPlaceholder: { alignItems: 'center', justifyContent: 'center' },
   ownerNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   ownerName: { flexShrink: 1 },
   footerWrap: {

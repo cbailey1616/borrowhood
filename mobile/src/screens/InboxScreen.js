@@ -5,6 +5,7 @@ import { runWhenIdle } from '../utils/runWhenIdle';
 import NotificationIcon from '../components/NotificationIcon';
 import { listingIcon } from '../utils/listingPresentation';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { trackedExchanges } from '../utils/exchangeTracking';
 import { pendingReplies } from '../utils/pendingReplies';
 import { inboxActivity } from '../utils/inboxActivity';
@@ -20,7 +21,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Image,
   Linking,
   Platform,
   AppState,
@@ -469,11 +469,9 @@ export default function InboxScreen({ navigation, route, onRead }) {
             placeholderIcon={listingIcon(item.exchange)}
             category={item.exchange.listing?.category} title={item.exchange.listing?.title}
             style={styles.notifAvatar} />
-        ) : item.fromUser?.profilePhotoUrl ? (
-          <Image
-            source={{ uri: item.fromUser.profilePhotoUrl }}
-            style={styles.notifAvatar}
-          />
+        ) : !item.ownerMasked && !item.previewOnly && (item.fromUser?.profilePhotoUrl || item.fromUser?.firstName) ? (
+          <NeighborAvatar name={item.fromUser.firstName} userId={item.fromUser.id || item.fromUserId}
+            uri={item.fromUser.profilePhotoUrl} size={44} style={styles.notifAvatar} />
         ) : (
           <NotificationIcon notification={item} size={22} />
         )}
@@ -510,12 +508,15 @@ export default function InboxScreen({ navigation, route, onRead }) {
           ? nav.navigate('CommunityChat', { communityId: item.communityId, communityName: item.name, ...thread })
           : nav.navigate('Chat', { conversationId: item.id, ...thread })}
       >
-        <ShimmerImage placeholderIcon="person" source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }}
-          style={styles.avatar}
-          placeholder={<View style={[styles.avatar, community && styles.groupAvatar]}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{discussionInitials({ displayName: name })}</Text>
-          </View>}
-        />
+        {community ? (
+          <ShimmerImage placeholderIcon="person" source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }} style={styles.avatar}
+            placeholder={<View style={[styles.avatar, styles.groupAvatar]}>
+              <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{discussionInitials({ displayName: name })}</Text>
+            </View>} />
+        ) : (
+          <NeighborAvatar name={name} userId={item.otherUser?.id}
+            uri={item.photoUrl || item.otherUser?.profilePhotoUrl} size={46} />
+        )}
         <View style={styles.content}>
           <View style={styles.rowHeader}>
             <View style={styles.identity}>

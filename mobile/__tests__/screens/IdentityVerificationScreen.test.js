@@ -243,7 +243,7 @@ it('keeps Later above the ID check on a short screen and explains locked fields'
     const Screen = require('../../src/screens/IdentityVerificationScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { source: 'profile' } }} />);
     const later = await screen.findByRole('button', { name: 'Later' });
-    expect(screen.getByText(/legal name and town are locked/)).toBeTruthy();
+    expect(screen.getByText(/keep the name you chose.*locks your first name, last name, and town.*still edit your display name/)).toBeTruthy();
     expect(screen.getAllByRole('button')[0]).toBe(later);
     fireEvent.press(later);
     expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);

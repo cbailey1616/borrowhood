@@ -4,7 +4,7 @@ name: Borrowhood checks
 
 on:
   push:
-    branches: [main, staging]
+    branches: [main, staging, 'android-release/*']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -63,7 +63,7 @@ jobs:
           if-no-files-found: ignore
 
   mobile:
-    name: Mobile regression and iOS bundle
+    name: Mobile tests and bundles (iOS, Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -84,3 +84,8 @@ jobs:
         env:
           CI: '1'
         run: npx expo export --platform ios --output-dir /tmp/borrowhood-ci-ios
+      - name: Export production Android JavaScript
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: npx expo export --platform android --output-dir /tmp/borrowhood-ci-android

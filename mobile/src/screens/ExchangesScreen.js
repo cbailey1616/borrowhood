@@ -109,7 +109,7 @@ export default function ExchangesScreen({ navigation }) {
       : <BorrowhoodRefreshList testID="Exchanges.list" data={rows} keyExtractor={item => String(item.id)} renderItem={renderItem}
         refreshing={refreshing} onRefresh={onRefresh} contentContainerStyle={styles.list}
         ListEmptyComponent={!error && <View style={styles.empty}>
-          <HeroIcon icon="handshake-outline" size={72} />
+          <HeroIcon icon="exchange-outline" size={72} />
           <Text style={styles.emptyTitle}>No active exchanges</Text>
           <ActionButton label="Browse items" onPress={() => navigation.navigate('Main', { screen: 'Feed' })} />
         </View>} />}

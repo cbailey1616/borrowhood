@@ -7,7 +7,7 @@ import { parseCalendarDate, formatCalendarDate } from './calendarDate';
 const SECTIONS = [
   { key: 'needs-you', title: 'Needs you', icon: 'hand-right-outline' },
   { key: 'pickup', title: 'Ready for pickup', icon: 'basket-outline' },
-  { key: 'in-use', title: 'Borrowing & lending', icon: 'handshake-outline' },
+  { key: 'in-use', title: 'Borrowing & lending', icon: 'exchange-outline' },
   { key: 'waiting', title: 'Waiting', icon: 'time-outline' },
 ];
 

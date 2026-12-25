@@ -2,13 +2,13 @@ import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
 import { runWhenIdle } from '../utils/runWhenIdle';
 import useReduceMotion from '../hooks/useReduceMotion';
-import { listingIcon } from '../utils/listingPresentation';
+import { listingIcon, shortAuthorName } from '../utils/listingPresentation';
 import { listingAvailability } from '../utils/listingAvailability';
 import ActionButton from '../components/ActionButton';
 import FeedEmptyState from '../components/FeedEmptyState';
 import { requestPresentation } from '../utils/requestPresentation';
 import WantedDrawing from '../components/WantedDrawing';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
 import { useIsFocused } from '@react-navigation/native';
@@ -51,6 +51,7 @@ import ActionSheet from '../components/ActionSheet';
 import WoodlandHeader from '../components/WoodlandHeader';
 import { SkeletonCard } from '../components/SkeletonLoader';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useAuth } from '../context/AuthContext';
 import { haptics } from '../utils/haptics';
 import api from '../services/api';
@@ -75,6 +76,27 @@ const FEED = {
 
 const isPreview = item => item?.ownerMasked || item?.previewOnly;
 const LISTING_TABS = { listings: 'lend', giveaway: 'giveaway', sell: 'sell' };
+
+// Start at the same inset as listing photos and let the next card peek out
+// to the screen edge. Favor readable text over a fixed count at larger sizes.
+function wantedLayout(width, fontScale, count) {
+  const inset = SPACING.lg;
+  const gap = SPACING.sm;
+  const available = width - inset;
+  const minWidth = 128 * Math.max(1, fontScale);
+  const slots = Math.max(1, Math.floor((available + gap / 2) / (minWidth + gap) - 0.5));
+  const fullCards = Math.min(slots, Math.max(2, Math.floor(available / 180)));
+  const fits = count <= fullCards;
+  const cardWidth = fits
+    ? (available - inset - gap * (count - 1)) / count
+    : Math.min(width - 2 * inset, Math.max(minWidth, (available - gap * fullCards) / (fullCards + 0.5)));
+  const stride = cardWidth + gap;
+  const end = count * stride - gap + 2 * inset - width;
+  // The final stop is usually shorter than a full swipe. Align its trailing
+  // edge to the same inset so the last request is completely visible.
+  const offsets = Array.from({ length: count }, (_, index) => index * stride).filter(x => x < end - 1);
+  return { cardWidth, offsets: fits ? [] : [...offsets, end] };
+}
 
 // Only dedicated tabs include your own posts. A free loan is not a giveaway.
 // Older servers may omit isOwner or include unavailable posts.
@@ -155,13 +177,17 @@ export default function FeedScreen({ navigation, route }) {
     if (joined) setWelcome({ ...joined, userId: user.id });
   }, [user?.id]);
   const [feed, setFeed] = useState([]);
-  const [requestCards, setRequestCards] = useState([]);
+  const [wantedBatch, setWantedBatch] = useState(null);
   const { width, height, fontScale } = useWindowDimensions();
   // The list starts below the header's reserved system area and can use the full window.
   const availableWidth = width;
   const columns = availableWidth >= 700 && fontScale < 1.5 ? (availableWidth >= 1200 ? 3 : 2) : 1;
   const feedWidth = availableWidth;
   const tileWidth = (feedWidth - SPACING.lg * 2 - SPACING.lg * (columns - 1)) / columns;
+  // Let ordinary phone photos fill the card at their native ratio. Bound very
+  // tall uploads and keep multi-column rows aligned on larger screens.
+  const minPhotoRatio = Math.min(1.45, Math.max(columns === 1 ? 3 / 4 : 1, tileWidth / (height * 0.7)));
+  const photoRange = { min: minPhotoRatio, max: columns === 1 ? 2 : minPhotoRatio };
   const requestTileWidth = columns > 1 ? tileWidth : Math.max(0, Math.min(feedWidth - SPACING.lg * 2, 360));
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -208,7 +234,7 @@ export default function FeedScreen({ navigation, route }) {
     if (!request || request === consumedBrowse.current) return;
     consumedBrowse.current = request;
     feedRequest.current += 1;
-    setFeed([]); setRequestCards([]);
+    setFeed([]); setWantedBatch(null);
     setActiveFilters([]);
     setNeighborhood(null);
     setVisibilityFilters([]); setCategoryFilters([]);
@@ -222,7 +248,7 @@ export default function FeedScreen({ navigation, route }) {
     if (!selection?.id || selection.requestId === consumedNeighborhood.current) return;
     consumedNeighborhood.current = selection.requestId;
     feedRequest.current += 1;
-    setFeed([]); setRequestCards([]);
+    setFeed([]); setWantedBatch(null);
     setNeighborhood(selection);
     setActiveFilters([]); setVisibilityFilters(['neighborhood']); setCategoryFilters([]);
     previousSearch.current = ''; setSearch('');
@@ -231,19 +257,38 @@ export default function FeedScreen({ navigation, route }) {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [route?.params?.neighborhoodItems, navigation]);
 
-  const onViewableItemsChanged = useRef(({ viewableItems }) => {
+  const wantedView = useRef({ inFeed: false, ids: new Set() });
+  const recordSeen = useCallback(items => {
     const events = [];
-    for (const { item: row, isViewable } of viewableItems) {
-      if (!isViewable) continue;
-      for (const item of row.type === 'request-summary' ? row.requests : [row]) {
-        const key = `${item.type}:${item.id}`;
-        if (item.isOwner || !['listing', 'request'].includes(item.type) || impressions.current.has(key)) continue;
-        impressions.current.add(key);
-        events.push({ id: item.id, type: item.type, event: 'seen' });
-      }
+    for (const item of items) {
+      const key = `${item.type}:${item.id}`;
+      if (item.isOwner || !['listing', 'request'].includes(item.type) || impressions.current.has(key)) continue;
+      impressions.current.add(key);
+      events.push({ id: item.id, type: item.type, event: 'seen' });
     }
     if (events.length) api.recordFeedEvents(events.slice(0, 30)).catch(() => {});
-  }).current;
+  }, []);
+  // A nested list can report visible cards while its entire row is offscreen.
+  // Count a request only when both the row and the card have come into view.
+  const onFeedViewable = useCallback(({ viewableItems }) => {
+    const visible = [];
+    wantedView.current.inFeed = false;
+    for (const { item, isViewable } of viewableItems) {
+      if (!isViewable) continue;
+      if (item.type !== 'request-summary') visible.push(item);
+      else {
+        wantedView.current.inFeed = true;
+        visible.push(...item.requests.filter(request => item.requests.length <= 2 || wantedView.current.ids.has(request.id)));
+      }
+    }
+    recordSeen(visible);
+  }, [recordSeen]);
+  const onWantedViewable = useCallback(({ viewableItems }) => {
+    const visible = viewableItems.filter(entry => entry.isViewable).map(entry => entry.item);
+    wantedView.current.ids = new Set(visible.map(item => item.id));
+    // Tablet summaries live in ListHeaderComponent, outside the vertical rows.
+    if (columns > 1 || wantedView.current.inFeed) recordSeen(visible);
+  }, [columns, recordSeen]);
   const openFeedItem = item => {
     if (!item.isOwner) api.recordFeedEvents([{ id: item.id, type: item.type, event: 'click' }]).catch(() => {});
     navigation.navigate(item.type === 'request' ? 'RequestDetail' : 'ListingDetail', { id: item.id });
@@ -260,7 +305,7 @@ export default function FeedScreen({ navigation, route }) {
     setIsFetching(true);
     setIsLoadingMore(append);
     try {
-      if (pageNum === 1 || !feedSession.current) { feedSession.current = randomUUID(); impressions.current.clear(); }
+      if (pageNum === 1 || !feedSession.current) feedSession.current = randomUUID();
       const params = { layout: 'sections', page: pageNum, limit: 20, session: feedSession.current };
       if (search.trim()) params.search = search.trim();
       if (activeFilters.length > 0) params.type = activeFilters.join(',');
@@ -289,7 +334,10 @@ export default function FeedScreen({ navigation, route }) {
         // shortening it, except during native pull-to-refresh: the list is
         // already at the top and must finish its own settling animation.
         if (resetScroll) listRef.current?.scrollToOffset({ offset: 0, animated: false });
-        setRequestCards(visibleOnHome(nextRequests, user?.id));
+        // Reset both viewports with the new batch, never during a failed refresh.
+        impressions.current.clear();
+        wantedView.current = { inFeed: false, ids: new Set() };
+        setWantedBatch({ session: params.session, cards: visibleOnHome(nextRequests, user?.id) });
       }
       if (append) {
         setFeed(prev => [...prev, ...nextItems.filter(item => !prev.some(existing => existing.id === item.id && existing.type === item.type))]);
@@ -306,7 +354,7 @@ export default function FeedScreen({ navigation, route }) {
     } catch (error) {
       if (requestId !== feedRequest.current) return;
       if (error.status === 401 || error.status === 403) {
-        setFeed([]); setRequestCards([]); setHasMore(false);
+        setFeed([]); setWantedBatch(null); setHasMore(false);
       }
       setFeedError(!append ? 'first' : error.status === 409 ? 'refresh' : 'more');
     } finally {
@@ -354,7 +402,7 @@ export default function FeedScreen({ navigation, route }) {
     if (!filtersInitialized.current) return;
     feedRequest.current += 1;
     feedInFlight.current = false;
-    setFeed([]); setRequestCards([]); setHasMore(false); setPage(1);
+    setFeed([]); setWantedBatch(null); setHasMore(false); setPage(1);
     setFeedError(false); setLoadedSearch(null);
     setIsLoadingMore(false); setIsRefreshing(false);
   }, [criteria]);
@@ -527,16 +575,11 @@ export default function FeedScreen({ navigation, route }) {
     );
     const author = item.user || {};
     const reputation = memberReputation(author);
-    const name = `${author.firstName || 'Neighbor'}${author.lastName ? ` ${author.lastName.charAt(0)}.` : ''}`;
-    const initials = `${name.charAt(0)}${author.lastName?.charAt(0) || ''}`.toUpperCase();
+    const name = shortAuthorName(author);
     const inlineTime = !!time && tileWidth >= 340 && fontScale <= 1.1 && !reputation?.rank;
     return (
       <View style={[styles.tileFooterRow, compact && styles.ribbonAuthor]}>
-        {author.profilePhotoUrl
-          ? <ShimmerImage source={{ uri: author.profilePhotoUrl }} placeholderIcon="person" style={styles.sellerAvatar} />
-          : <View style={[styles.sellerAvatar, styles.avatarFallback]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Text maxFontSizeMultiplier={1.4} style={styles.avatarInitial}>{initials}</Text>
-            </View>}
+        <NeighborAvatar name={name} userId={author.id} uri={author.profilePhotoUrl} size={32} showIllustration />
         <View style={styles.authorNameAndBadge}>
           <View style={[styles.byline, inlineTime && styles.inlineByline]}>
             <Text style={styles.tileFooterText} numberOfLines={1}>{item.isOwner ? 'Your post' : name}</Text>
@@ -579,9 +622,10 @@ export default function FeedScreen({ navigation, route }) {
   const renderListingItem = item => (
     <View style={styles.listingTile}>
       <HapticPressable onPress={() => openFeedItem(item)} haptic={null} scaleDown={item.photoUrl ? 0.97 : 1} style={styles.listingLink} testID="FeedCard">
-        <View style={styles.tileThumb} testID={`Feed.photo.${item.id}`}>
+        <View style={[styles.tileThumb, !item.photoUrl && { aspectRatio: columns === 1 ? 1.45 : minPhotoRatio }]} testID={`Feed.photo.${item.id}`}>
           <ShimmerImage category={item.category} title={item.title} source={item.photoUrl ? { uri: item.photoUrl } : null}
-            placeholderIcon={listingIcon(item)} contentFit="contain" style={styles.tileThumbImage}
+            placeholderIcon={listingIcon(item)} contentFit="contain" aspectRatioRange={photoRange}
+            style={item.photoUrl ? styles.tileThumbImage : StyleSheet.absoluteFill}
             sharedTransitionTag={`listing-photo-${item.id}`} />
           {!isPreview(item) && !item.isOwner && (
             <HapticPressable
@@ -601,7 +645,7 @@ export default function FeedScreen({ navigation, route }) {
         </View>
         <View style={styles.listingHeading}>
           <Text style={styles.listingTitle} numberOfLines={2}>{item.title}</Text>
-          <ListingOffer listing={item} plain inline />
+          <ListingOfferLine listing={item} />
         </View>
       </HapticPressable>
       <View style={styles.listingFooter}>
@@ -622,34 +666,48 @@ export default function FeedScreen({ navigation, route }) {
   );
 
   const renderRequestSummary = requests => {
-    const stacked = (feedWidth - SPACING.lg * 2 - SPACING.sm) / 2 < 132 * fontScale;
+    const layout = requests.length > 2 ? wantedLayout(feedWidth, fontScale, requests.length) : null;
+    const stacked = !layout && (feedWidth - SPACING.lg * 2 - SPACING.sm) / 2 < 132 * fontScale;
+    const renderCard = item => {
+      const masked = isPreview(item);
+      const author = masked ? 'Identity hidden' : item.user?.firstName || 'Neighbor';
+      const time = !masked && formatTimeAgo(item.createdAt);
+      return (
+        <HapticPressable key={item.id} style={[styles.wantedLink, layout ? { width: layout.cardWidth } : !stacked && styles.wantedColumn]}
+          pressedBackgroundColor={COLORS.cardHover} testID={`Feed.request.${item.id}`}
+          accessibilityLabel={`Wanted: ${item.title}`} accessibilityValue={{ text: [author, time].filter(Boolean).join(', ') }}
+          onPress={() => openFeedItem(item)}>
+          <WantedDrawing item={item} categories={categories} size={layout ? 30 : 36} />
+          <View style={styles.wantedCopy}>
+            <Text style={styles.wantedTitle} numberOfLines={2}>{item.title}</Text>
+            <Text style={styles.wantedByline} numberOfLines={masked ? 2 : 1}>
+              {author}{time ? ` · ${time.replace(/ ago$/, '')}` : ''}
+            </Text>
+          </View>
+        </HapticPressable>
+      );
+    };
     return (
       <View style={styles.wantedSummary}>
         <View style={styles.wantedHeader}>
           <Text accessibilityRole="header" style={styles.wantedHeading}>Wanted nearby</Text>
           {requests.length > 1 && renderSeeAll()}
         </View>
-        <View testID="Feed.wantedCards" style={[styles.wantedCards, stacked && styles.stackedCards]}>
-          {requests.map(item => {
-            const masked = isPreview(item);
-            const author = masked ? 'Identity hidden' : item.user?.firstName || 'Neighbor';
-            const time = !masked && formatTimeAgo(item.createdAt);
-            return (
-              <HapticPressable key={item.id} style={[styles.wantedLink, !stacked && styles.wantedColumn]}
-                pressedBackgroundColor={COLORS.cardHover} testID={`Feed.request.${item.id}`}
-                accessibilityLabel={`Wanted: ${item.title}`} accessibilityValue={{ text: [author, time].filter(Boolean).join(', ') }}
-                onPress={() => openFeedItem(item)}>
-                <WantedDrawing item={item} categories={categories} />
-                <View style={styles.wantedCopy}>
-                  <Text style={styles.wantedTitle} numberOfLines={2}>{item.title}</Text>
-                  <Text style={styles.wantedByline} numberOfLines={masked ? 2 : 1}>
-                    {author}{time ? ` · ${time.replace(/ ago$/, '')}` : ''}
-                  </Text>
-                </View>
-              </HapticPressable>
-            );
-          })}
-        </View>
+        {layout ? (
+          <FlatList horizontal testID="Feed.wantedCards" data={requests}
+            keyExtractor={item => item.id} renderItem={({ item }) => renderCard(item)}
+            style={styles.wantedScroller} contentContainerStyle={styles.wantedContent}
+            scrollEnabled={layout.offsets.length > 0} showsHorizontalScrollIndicator={false}
+            directionalLockEnabled nestedScrollEnabled keyboardShouldPersistTaps="handled"
+            snapToOffsets={layout.offsets.length ? layout.offsets : undefined} decelerationRate="fast" scrollsToTop={false}
+            onViewableItemsChanged={onWantedViewable}
+            viewabilityConfig={{ itemVisiblePercentThreshold: 60, minimumViewTime: 800 }}
+          />
+        ) : (
+          <View testID="Feed.wantedCards" style={[styles.wantedCards, stacked && styles.stackedCards]}>
+            {requests.map(renderCard)}
+          </View>
+        )}
       </View>
     );
   };
@@ -726,14 +784,14 @@ export default function FeedScreen({ navigation, route }) {
   ) : null;
 
   const carouselRequests = !search.trim() && activeFilters.length === 0
-    ? [...requestCards, ...feed.filter(item => item.type === 'request')].filter((item,index,all) => all.findIndex(other => other.id === item.id) === index) : [];
+    ? [...(wantedBatch?.cards || []), ...feed.filter(item => item.type === 'request')].filter((item,index,all) => all.findIndex(other => other.id === item.id) === index) : [];
   const availableFeed = feed.filter(item => item.type !== 'listing' || listingAvailability(item).available);
   const verticalFeed = carouselRequests.length ? availableFeed.filter(item => item.type !== 'request') : availableFeed;
   const hasPosts = !!(verticalFeed.length || carouselRequests.length);
   const compactWanted = !!(verticalFeed.length && carouselRequests.length);
   const belowFirst = compactWanted && columns === 1 && (height - tabBarHeight < 650 || fontScale > 1.3);
   const wantedRow = compactWanted
-    ? { id: 'wanted-nearby', type: 'request-summary', requests: carouselRequests.slice(0, 2) }
+    ? { id: `wanted-nearby-${wantedBatch?.session}`, type: 'request-summary', requests: carouselRequests }
     : { id: 'request-carousel', type: 'request-carousel' };
   const leadingRows = [
     ...(featuredExchange && hasPosts ? [{ id: 'banners', type: 'feed-banners' }] : []),
@@ -764,14 +822,23 @@ export default function FeedScreen({ navigation, route }) {
       </View>
       <FlatList horizontal testID="Feed.requests.carousel" data={carouselRequests} keyExtractor={request => request.id}
         showsHorizontalScrollIndicator={false} snapToInterval={requestTileWidth + 12} decelerationRate="fast"
-        onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={{ itemVisiblePercentThreshold:50,minimumViewTime:800 }}
+        onViewableItemsChanged={onFeedViewable} viewabilityConfig={{ itemVisiblePercentThreshold:50,minimumViewTime:800 }}
         renderItem={({item:request}) => <View style={{ width:requestTileWidth,marginRight:12 }}>{renderRibbonRequest(request)}</View>} />
     </View>;
     if (item.type === 'feed-banners') return renderBanners();
     return item.type === 'listing' ? renderListingItem(item) : renderRequestItem(item);
   };
   const renderItem = ({ item }) => (
-    <>{renderRow(item)}{firstPreview === item && renderTownNote()}</>
+    <>
+      {renderRow(item)}
+      {firstPreview === item && renderTownNote()}
+      {item.type === 'request-summary' && (!belowFirst || verticalFeed.length > 1) && (
+        <View style={styles.availableHeader}>
+          <Text accessibilityRole="header" style={styles.availableHeading}>Available now</Text>
+          <View style={styles.availableRule} />
+        </View>
+      )}
+    </>
   );
 
   const startPost = () => {
@@ -888,8 +955,9 @@ export default function FeedScreen({ navigation, route }) {
             </ScrollView>
           </WoodlandHeader>
         </Animated.View>
+        {/* Refresh reorders Home. Anchoring the old first row would scroll past the new top posts. */}
         <BorrowhoodRefreshList
-          onViewableItemsChanged={onViewableItemsChanged}
+          onViewableItemsChanged={onFeedViewable}
           viewabilityConfig={{ itemVisiblePercentThreshold: 50, minimumViewTime: 800 }}
           ref={listRef}
           testID="Feed.list"
@@ -1090,6 +1158,8 @@ const styles = StyleSheet.create({
   joinedClose: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   wantedSummary: { marginBottom: SPACING.lg },
   wantedHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: SPACING.sm },
+  wantedScroller: { marginHorizontal: -SPACING.lg, flexGrow: 0 },
+  wantedContent: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },
   wantedCards: { flexDirection: 'row', gap: SPACING.sm },
   stackedCards: { flexDirection: 'column' },
   wantedColumn: { flex: 1 },
@@ -1101,6 +1171,9 @@ const styles = StyleSheet.create({
   wantedByline: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },
   wantedTitle: { ...TYPOGRAPHY.buttonSmall, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text },
   wantedHeading: { ...TYPOGRAPHY.headline, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text, flex: 1 },
+  availableHeader: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, marginTop: SPACING.xs, marginBottom: SPACING.md },
+  availableHeading: { ...TYPOGRAPHY.headline, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text, flexShrink: 1 },
+  availableRule: { height: 1, flex: 1, backgroundColor: COLORS.separator },
   seeAll: { flexDirection: 'row', minHeight: 44, minWidth: 52, justifyContent: 'center', alignItems: 'center' },
   seeAllText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary },
   ribbonContent: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, paddingBottom: SPACING.sm, gap: SPACING.md },
@@ -1135,7 +1208,6 @@ const styles = StyleSheet.create({
   typeTabIndicator: { position: 'absolute', bottom: 0, left: 0, height: 2, borderRadius: RADIUS.full, backgroundColor: COLORS.primary },
   typeTabText: { ...TYPOGRAPHY.footnote, fontFamily: 'DMSans_500Medium', fontWeight: '500', color: COLORS.textSecondary },
   typeTabTextActive: { fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.primaryDark },
-  sellerAvatar: { width: 32, height: 32, borderRadius: RADIUS.full },
   requestIcon: { width: 40, height: 40, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
   requestTitle: { ...TYPOGRAPHY.title2, lineHeight: 29, fontWeight: '600', fontFamily: 'DMSans_600SemiBold', },
   availabilityText: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, marginLeft: 'auto' },
@@ -1324,19 +1396,16 @@ const styles = StyleSheet.create({
   },
   listingLink: { backgroundColor: FEED.bg },
   listingHeading: {
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between',
     columnGap: SPACING.sm, rowGap: SPACING.xs, marginTop: SPACING.md,
   },
   listingTitle: { ...TYPOGRAPHY.title3, color: COLORS.text, maxWidth: '100%' },
   listingFooter: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: SPACING.sm },
   tileThumb: {
     borderRadius: RADIUS.md,
-    width: '100%', aspectRatio: 1.45, alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
+    width: '100%', overflow: 'hidden', backgroundColor: COLORS.surfaceElevated,
   },
-  tileThumbImage: {
-    width: '100%',
-    height: '100%',
-  },
+  tileThumbImage: { width: '100%', aspectRatio: 1 },
   tileSaveButton: {
     position: 'absolute', top: SPACING.sm, right: SPACING.sm, width: 44, height: 44, borderRadius: RADIUS.full, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface,
   },
@@ -1390,8 +1459,6 @@ const styles = StyleSheet.create({
   tileFooterRow: {
     marginTop: SPACING.md, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 32,
   },
-  avatarFallback: { backgroundColor: COLORS.accentMuted, alignItems: 'center', justifyContent: 'center' },
-  avatarInitial: { ...TYPOGRAPHY.label, color: COLORS.accent },
   byline: { minWidth: 0, flexShrink: 1, alignItems: 'flex-start' },
   inlineByline: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   authorNameAndBadge: {

@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import useNavigationTask from '../hooks/useNavigationTask';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import TownIdentityPrompt from '../components/TownIdentityPrompt';
 import LayeredCard from '../components/LayeredCard';
 import HapticPressable from '../components/HapticPressable';
@@ -234,7 +235,8 @@ export default function RequestDetailScreen({ route, navigation }) {
           {privateAccess && requester.id && <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.requesterRow}
             accessibilityRole="button" accessibilityLabel={`View ${requester.firstName}’s profile`}
             onPress={() => navigation.navigate('UserProfile', { id: requester.id })}>
-            <ShimmerImage placeholderIcon="person" source={{ uri: requester.profilePhotoUrl }} style={styles.avatar} />
+            <NeighborAvatar name={[requester.firstName, requester.lastName].filter(Boolean).join(' ')}
+              userId={requester.id} uri={requester.profilePhotoUrl} size={40} />
             <View style={styles.personInfo}>
               <View style={styles.personNameRow}>
                 <Text style={styles.personName}>{requester.firstName} {requester.lastName}</Text>
@@ -292,7 +294,8 @@ export default function RequestDetailScreen({ route, navigation }) {
         {discussions.map(post => <HapticPressable pressedBackgroundColor={COLORS.cardHover} key={post.id} style={styles.commentRow}
           accessibilityRole="button" accessibilityLabel={`Comment by ${post.user?.firstName || 'a neighbor'}: ${post.content}`}
           onPress={() => openComments(false)}>
-          <ShimmerImage placeholderIcon="person" source={{ uri: post.user?.profilePhotoUrl }} style={styles.commentAvatar} />
+          <NeighborAvatar name={[post.user?.firstName, post.user?.lastName].filter(Boolean).join(' ')}
+            userId={post.user?.id} uri={post.user?.profilePhotoUrl} size={32} />
           <View style={styles.offerContent}>
             <Text style={styles.commentAuthor}>{post.user?.firstName} {post.user?.lastName}</Text>
             <Text maxFontSizeMultiplier={1.4} style={styles.metaText} numberOfLines={2}>{post.content}</Text>
@@ -370,7 +373,6 @@ const styles = StyleSheet.create({
   detailRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   category: { ...TYPOGRAPHY.caption1, color: COLORS.textMuted },
   requesterRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, padding: SPACING.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.separator },
-  avatar: { width: 40, height: 40, borderRadius: RADIUS.full, backgroundColor: COLORS.surfaceElevated },
   personInfo: { flex: 1, minWidth: 0 },
   personNameRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   personName: { ...TYPOGRAPHY.buttonSmall, color: COLORS.text, flexShrink: 1 },
@@ -387,7 +389,6 @@ const styles = StyleSheet.create({
   withdrawText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.danger },
   commentsCard: { padding: SPACING.lg, gap: SPACING.md, backgroundColor: COLORS.surface, borderRadius: RADIUS.lg },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm },
-  commentAvatar: { width: 32, height: 32, borderRadius: RADIUS.full },
   commentAuthor: { ...TYPOGRAPHY.buttonCaption, color: COLORS.text },
   linkText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary },
   viewAll: { minHeight: 44, justifyContent: 'center', paddingHorizontal: SPACING.sm },

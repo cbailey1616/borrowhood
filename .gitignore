@@ -51,3 +51,9 @@ temp/
 *.mobileprovision
 *.orig.*
 web-build/
+
+# Managed Android build and Play credentials
+mobile/google-services.json
+mobile/google-play-service-account.json
+mobile/credentials.json
+*.keystore

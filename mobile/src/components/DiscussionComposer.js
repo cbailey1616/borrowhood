@@ -14,14 +14,14 @@ const DiscussionComposer = forwardRef(function DiscussionComposer({
   const unavailable = disabled || loading || !editable;
 
   return <View>
-    {!!replyTo && <View style={styles.replyHeader}>
+    {!!replyTo && !!onCancel && <View style={styles.replyHeader}>
       <View style={[styles.quote, { borderLeftColor: colors.primaryLight }]}>
         <Text style={[styles.replyLabel, { color: colors.primary }]}>Replying to {replyTo}</Text>
         {!!quote && <Text style={[styles.excerpt, { color: colors.textSecondary }]} numberOfLines={1}>“{quote}”</Text>}
       </View>
-      {!!onCancel && <HapticPressable onPress={onCancel} style={styles.button} accessibilityLabel="Cancel reply">
+      <HapticPressable onPress={onCancel} style={styles.button} accessibilityLabel="Cancel reply">
         <Ionicons name="close" size={18} color={colors.textSecondary} />
-      </HapticPressable>}
+      </HapticPressable>
     </View>}
     <View testID="DiscussionComposer.card" style={[styles.field, { borderColor: colors.border, backgroundColor: colors.surface }]}>
       <AppTextInput ref={ref} testID="DiscussionComposer.input" value={value} onChangeText={onChangeText} onFocus={onFocus}

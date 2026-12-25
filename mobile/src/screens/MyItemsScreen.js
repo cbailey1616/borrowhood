@@ -26,7 +26,7 @@ import {
 import ShimmerImage from '../components/ShimmerImage';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import LayeredCard from '../components/LayeredCard';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import SwipeActionsRow from '../components/SwipeActionsRow';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
@@ -329,9 +329,11 @@ function Inventory({ navigation, user, openSaved }) {
               <ItemPhotoPlaceholder category={item.category} title={item.title} style={[styles.cardImage, columns > 1 && styles.cardImageWide]} />
             )}
             <View style={styles.cardContent}>
-              <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+              <View style={styles.cardHeading}>
+                <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+                <ListingOfferLine listing={item} compact />
+              </View>
               <View style={styles.cardFooter}>
-                <ListingOffer listing={item} />
                 {!availability.available && <View style={[
                   styles.statusBadge,
                   availability.state === 'borrowed' && styles.borrowedBadge,
@@ -675,6 +677,10 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     justifyContent: 'center',
     gap: SPACING.sm,
+  },
+  cardHeading: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between',
+    columnGap: SPACING.sm, rowGap: SPACING.xs,
   },
   cardTitle: {
     ...TYPOGRAPHY.headline,

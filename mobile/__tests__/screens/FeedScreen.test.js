@@ -3,8 +3,10 @@ import React from 'react';
 import { ActivityIndicator, AppState, FlatList, Platform, RefreshControl, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Crypto from 'expo-crypto';
+import { Image } from 'expo-image';
+import NeighborAvatar from '../../src/components/NeighborAvatar';
 import ShimmerImage from '../../src/components/ShimmerImage';
-import { COLORS } from '../../src/utils/config';
+import { COLORS, TYPOGRAPHY } from '../../src/utils/config';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import { setWelcomeNeighborhood } from '../../src/utils/welcomeNeighborhood';
@@ -54,6 +56,21 @@ beforeEach(() => {
 });
 
 describe('FeedScreen', () => {
+  it('keeps the title prominent and uses the same short rate on Home and in search results', async () => {
+    api.getFeed.mockResolvedValue({ items: [{ id: 'ship', type: 'listing', listingType: 'lend', title: 'Tall Ship',
+      directFee: { amount: 500, unit: 'day' }, user: { firstName: 'Kate' } }], hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const price = await screen.findByText('$500 / day');
+    expect(price).toHaveStyle({ color: COLORS.primary, fontSize: TYPOGRAPHY.headline.fontSize });
+    expect(screen.getByText('Tall Ship')).toHaveStyle({ fontSize: TYPOGRAPHY.title3.fontSize });
+    expect(screen.getByLabelText('Borrow for $500 per day')).toBeTruthy();
+    expect(screen.queryByText('To borrow')).toBeNull();
+    expect(screen.queryByText('$500.00')).toBeNull();
+    fireEvent.changeText(screen.getByPlaceholderText('What do you need?'), 'ship');
+    await waitFor(() => expect(api.getFeed).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'ship' })));
+    expect(await screen.findByText('$500 / day')).toBeTruthy();
+  });
   it('keeps the full woodland banner and Post action on an empty Home feed', async () => {
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
@@ -74,6 +91,21 @@ describe('FeedScreen', () => {
     });
     fireEvent.press(screen.getByTestId('Feed.create.request'));
     await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest'));
+  });
+  it.each(['listing', 'request', 'ribbon'])('shows the woodland avatar on a %s without a photo', async surface => {
+    const item = { id: 'post', type: surface === 'listing' ? 'listing' : 'request',
+      title: 'Garden tools', user: { id: 'neighbor', firstName: 'Sam', lastName: 'Lee' } };
+    api.getFeed.mockResolvedValue(surface === 'ribbon'
+      ? { items: [], requests: [item], hasMore: false }
+      : { items: [item], hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Garden tools');
+    if (surface === 'request') fireEvent.press(screen.getByTestId('Feed.type.requests'));
+    await screen.findByText('SL');
+    const avatar = screen.UNSAFE_getByType(NeighborAvatar);
+    expect(avatar.props.size).toBe(32);
+    expect(avatar.findByType(Image).props.source.uri).toMatch(/^data:image\/svg\+xml/);
   });
   it.each([['listing', 8, '8 comments'], ['request', 1, '1 comment'], ['ribbon', 0, '0 comments']])(
     'shows the discussion count on a %s tile', async (surface, commentCount, label) => {
@@ -419,7 +451,7 @@ describe('FeedScreen', () => {
     const style = id => StyleSheet.flatten(getByTestId(id).props.style);
     expect(getByTestId('Feed.request.note').props.accessibilityLabel).toBe('Wanted: Could use a ladder');
     expect(style('FeedCard').backgroundColor).toBe(COLORS.card);
-    expect(queryByText('Available nearby')).toBeNull();
+    expect(queryByText('Available now')).toBeNull();
     expect(style('FeedCard').borderRadius).toBeUndefined();
     expect(style('Feed.photo.item').borderRadius).toBeGreaterThan(0);
     expect(style('Feed.photo.item').aspectRatio).toBe(1.45);
@@ -632,6 +664,32 @@ describe('FeedScreen', () => {
     expect(createBtns.length).toBeGreaterThan(0);
   });
 
+  it.each([[402, 874, 0.75], [1024, 852, 1]])('sizes a portrait listing on a %i by %i screen without cropping', async (width, height, ratio) => {
+    const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width, height, scale: 2, fontScale: 1 });
+    const cache = jest.spyOn(require('../../src/utils/decodedImageCache'), 'getDecodedImage')
+      .mockReturnValue({ width: 336, height: 448, __expo_shared_object_id__: 9 });
+    try {
+      api.getFeed.mockResolvedValue({ items: [{
+        id: 'fixture', type: 'listing', title: 'Light fixture', user: { id: 'neighbor', firstName: 'Sam' },
+        photoUrl: 'https://test.example/light.jpg', isAvailable: true,
+      }], hasMore: false });
+      const Screen = require('../../src/screens/FeedScreen').default;
+      const screen = render(<Screen navigation={mockNavigation} />);
+      const frame = await screen.findByTestId('Feed.photo.fixture');
+      expect(StyleSheet.flatten(frame.props.style).aspectRatio).toBeUndefined();
+      const photo = within(frame).UNSAFE_getByType(ShimmerImage);
+      expect(photo.props.contentFit).toBe('contain');
+      const sizedFrame = photo.find(node => typeof node.type === 'string' &&
+        StyleSheet.flatten(node.props.style)?.aspectRatio != null);
+      expect(sizedFrame).toHaveStyle({ width: '100%', aspectRatio: ratio });
+      expect(screen.getByTestId('Feed.save.fixture')).toBeTruthy();
+      screen.unmount();
+    } finally {
+      cache.mockRestore();
+      dimensions.mockRestore();
+    }
+  });
+
   it('fits the full listing photo in the Home card and opens ListingDetail on tap', async () => {
     api.getFeed.mockResolvedValue({
       items: [{
@@ -670,6 +728,7 @@ it('explains masked identities once and keeps each Town listing private', async 
     expect(screen.getByText('Get verified to see who’s lending in Town.')).toBeTruthy();
     expect(screen.getAllByText('Town listing · Identity hidden')).toHaveLength(2);
     expect(screen.queryByText('Hidden')).toBeNull();
+    expect(screen.UNSAFE_queryAllByType(NeighborAvatar)).toHaveLength(0);
     expect(screen.queryByTestId('Feed.save.preview')).toBeNull();
     expect(api.getDiscussions).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Apply'));
@@ -678,7 +737,7 @@ it('explains masked identities once and keeps each Town listing private', async 
   } finally { mockUser.isVerified = true; }
 });
 
-it('shows two Wanted cards, tracks only those two, and opens the full tab with See all', async () => {
+it('lets you swipe through the nearby requests, counts visible cards, and links to the full Wanted tab', async () => {
   const user = { id:'neighbor', firstName:'Alex' };
   const requests = [
     { id:'ask', type:'request', title:'Need a ladder', user, createdAt: new Date(Date.now() - 3600000).toISOString() },
@@ -687,7 +746,7 @@ it('shows two Wanted cards, tracks only those two, and opens the full tab with S
   ];
   api.getFeed.mockImplementation(async params => params.type === 'requests'
     ? { items:requests, hasMore:false }
-    : { items:[{id:'item', type:'listing', title:'Drill', user}], requests, hasMore:false });
+    : { items:[{id:'item', type:'listing', title:'Drill', user}, {id:'lamp', type:'listing', title:'Lamp', user}], requests, hasMore:false });
   const Screen = require('../../src/screens/FeedScreen').default;
   const screen = render(<Screen navigation={mockNavigation}/>);
   await screen.findByText('Need a ladder');
@@ -700,27 +759,125 @@ it('shows two Wanted cards, tracks only those two, and opens the full tab with S
   expect(firstDrawing()).toBe(ladderArt);
   expect(screen.getByText('Alex · 1h')).toBeTruthy();
   expect(screen.getByText('Need a saw')).toBeTruthy();
-  expect(screen.queryByText('Skates')).toBeNull();
-  expect(screen.getByTestId('Feed.wantedCards')).toHaveStyle({ flexDirection: 'row' });
+  expect(screen.getByText('Skates')).toBeTruthy();
+  const rail = screen.getByTestId('Feed.wantedCards').props;
+  expect(rail.horizontal).toBe(true);
+  expect(rail.directionalLockEnabled).toBe(true);
+  expect(rail.viewabilityConfig.itemVisiblePercentThreshold).toBeGreaterThan(50);
   const list = screen.getByTestId('Feed.list').props;
   const row = list.data.find(item => item.type === 'request-summary');
   api.recordFeedEvents.mockClear();
+  const visible = item => ({ item, isViewable: true });
+  rail.onViewableItemsChanged({ viewableItems: requests.slice(0, 2).map(visible) });
+  expect(api.recordFeedEvents).not.toHaveBeenCalled();
   list.onViewableItemsChanged({ viewableItems: [{ item: row, isViewable: true }] });
   expect(api.recordFeedEvents).toHaveBeenCalledWith([
     { id:'ask', type:'request', event:'seen' }, { id:'other', type:'request', event:'seen' },
   ]);
-  fireEvent.press(screen.getByTestId('Feed.request.other'));
-  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'other' });
-  expect(screen.queryByText('Available nearby')).toBeNull();
+  rail.onViewableItemsChanged({ viewableItems: requests.slice(1).map(visible) });
+  expect(api.recordFeedEvents).toHaveBeenLastCalledWith([{ id:'third', type:'request', event:'seen' }]);
+  rail.onViewableItemsChanged({ viewableItems: requests.slice(0, 2).map(visible) });
+  expect(api.recordFeedEvents).toHaveBeenCalledTimes(2);
+  fireEvent.press(screen.getByTestId('Feed.request.third'));
+  expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'third' });
+  expect(screen.getByRole('header', { name: 'Available now' })).toBeTruthy();
   expect(screen.queryByTestId('Feed.requests.carousel')).toBeNull();
   expect(screen.getByText('Drill')).toBeTruthy();
   fireEvent.press(screen.getByLabelText('See all Wanted posts'));
   await screen.findByText('Skates');
+  expect(screen.queryByText('Available now')).toBeNull();
   expect(firstDrawing()).toBe(ladderArt);
   expect(api.getFeed).toHaveBeenLastCalledWith(expect.objectContaining({type:'requests'}));
   expect(screen.getByLabelText('Comments on Need a ladder')).toBeTruthy();
   fireEvent.press(screen.getByLabelText('Comments on Need a saw'));
   expect(mockNavigation.navigate).toHaveBeenCalledWith('ListingDiscussion', {requestId:'other'});
+});
+
+it.each([360, 390, 402, 430])('shows two cards and half a third at %i points, with a complete last stop', async width => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width, height: 852, scale: 3, fontScale: 1 });
+  try {
+    const requests = Array.from({ length: 8 }, (_, i) => ({
+      id: `ask-${i}`, type: 'request', title: `Request ${i}`, user: { firstName: 'Sam' },
+    }));
+    api.getFeed.mockResolvedValue({ items: [{ id: 'drill', type: 'listing', title: 'Drill' }, requests[0]], requests, hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const rail = (await screen.findByTestId('Feed.wantedCards')).props;
+    const size = StyleSheet.flatten(screen.getByTestId('Feed.request.ask-0').props.style).width;
+    expect(rail.data).toHaveLength(8);
+    expect(rail.scrollEnabled).toBe(true);
+    expect(16 + size * 2.5 + 2 * 8).toBeCloseTo(width);
+    expect(rail.snapToOffsets[1]).toBeCloseTo(size + 8);
+    expect(rail.snapToOffsets.at(-1)).toBeCloseTo(16 * 2 + size * 8 + 7 * 8 - width);
+    expect(screen.getByTestId('Feed.request.ask-7')).toBeTruthy();
+    expect(screen.getAllByRole('header', { name: 'Available now' })).toHaveLength(1);
+  } finally { dimensions.mockRestore(); }
+});
+
+it('starts a refreshed Wanted row without counting the previous swipe position', async () => {
+  const requests = ['Ladder', 'Lantern', 'Skates'].map(title => ({ id: title, title, type: 'request' }));
+  api.getFeed.mockResolvedValue({ items: [{ id: 'item', type: 'listing', title: 'Drill' }], requests, hasMore: false });
+  const Screen = require('../../src/screens/FeedScreen').default;
+  const screen = render(<Screen navigation={mockNavigation} />);
+  await screen.findByText('Ladder');
+  const row = () => screen.getByTestId('Feed.list').props.data.find(item => item.type === 'request-summary');
+  const seeRow = () => screen.getByTestId('Feed.list').props.onViewableItemsChanged({ viewableItems: [{ item: row(), isViewable: true }] });
+  const seeCard = item => screen.getByTestId('Feed.wantedCards').props.onViewableItemsChanged({ viewableItems: [{ item, isViewable: true }] });
+  const previous = row().id;
+  seeRow();
+  seeCard(requests[2]);
+  await act(async () => fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh'));
+  await waitFor(() => expect(row().id).not.toBe(previous));
+  api.recordFeedEvents.mockClear();
+  seeRow();
+  expect(api.recordFeedEvents).not.toHaveBeenCalled();
+  seeCard(requests[0]);
+  expect(api.recordFeedEvents).toHaveBeenCalledWith([{ id: 'Ladder', type: 'request', event: 'seen' }]);
+});
+
+it('keeps two requests side by side when there is no third card', async () => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+  try {
+    api.getFeed.mockResolvedValue({ items: [{ id: 'item', type: 'listing', title: 'Drill' }], requests: [
+      { id: 'first', type: 'request', title: 'Maid' }, { id: 'second', type: 'request', title: 'Step ladder' },
+    ] });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    expect(await screen.findByTestId('Feed.wantedCards')).toHaveStyle({ flexDirection: 'row' });
+    expect(screen.getByTestId('Feed.request.second')).toHaveStyle({ flex: 1 });
+  } finally { dimensions.mockRestore(); }
+});
+
+it.each([
+  [320, 1.6, true],
+  [820, 1, false],
+])('keeps Wanted readable at %i points and protects hidden requests past the first two', async (width, fontScale, scrollable) => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions')
+    .mockReturnValue({ width, height: 844, scale: 2, fontScale });
+  try {
+    const requests = [
+      { id: 'first', type: 'request', title: 'Drill' },
+      { id: 'second', type: 'request', title: 'Skates' },
+      { id: 'third', type: 'request', title: 'Garden hose', ownerMasked: true, user: { firstName: 'Secret' } },
+    ];
+    api.getFeed.mockResolvedValue({ items: [{ id: 'item', type: 'listing', title: 'Lantern' }], requests, hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const rail = (await screen.findByTestId('Feed.wantedCards')).props;
+    expect(rail.scrollEnabled).toBe(scrollable);
+    const third = screen.getByTestId('Feed.request.third');
+    expect(StyleSheet.flatten(third.props.style).width).toBeGreaterThanOrEqual(128 * fontScale);
+    expect(third.props.accessibilityValue.text).toBe('Identity hidden');
+    expect(screen.queryByText(/Secret/)).toBeNull();
+    expect(screen.getAllByLabelText('Identity hidden. Get verified to see who’s sharing')).toHaveLength(1);
+    if (!scrollable) {
+      api.recordFeedEvents.mockClear();
+      rail.onViewableItemsChanged({ viewableItems: requests.map(item => ({ item, isViewable: true })) });
+      expect(api.recordFeedEvents).toHaveBeenCalledWith(requests.map(({ id }) => ({ id, type: 'request', event: 'seen' })));
+    }
+  } finally { dimensions.mockRestore(); }
 });
 
 it('stacks Wanted cards for large text and preserves the privacy of a masked second request', async () => {
@@ -763,8 +920,9 @@ it('aligns ribbon cards with photos and long text with cards that have neither',
  const Screen=require('../../src/screens/FeedScreen').default;
  const screen=render(<Screen navigation={mockNavigation}/>);
  const photo=await screen.findByTestId('Feed.ribbon.card.photo');
+ expect(screen.queryByText('Available now')).toBeNull();
  const plain=screen.getByTestId('Feed.ribbon.card.plain');
- expect(within(photo).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
+ expect(within(screen.getByTestId('Feed.request.photo')).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
  const {StyleSheet}=require('react-native');
  expect(StyleSheet.flatten(photo.props.style).height).toBe(StyleSheet.flatten(plain.props.style).height);
  fireEvent.press(screen.getByTestId('Feed.request.photo'));
@@ -1095,7 +1253,7 @@ it('keeps loaded pages, request cards, ranking session, and scroll position when
   interact.mockRestore();
 });
 
-it('replaces a paginated feed with a fresh order only on manual refresh', async () => {
+it('starts the refreshed feed at the top without anchoring to the previous first post', async () => {
   const item = id => ({ id, type: 'listing', title: id, user: { id: 'neighbor', firstName: 'Sam' } });
   api.getFeed.mockResolvedValueOnce({ items: [item('First'), item('Second')], hasMore: true })
     .mockResolvedValueOnce({ items: [item('Third')], hasMore: false })
@@ -1107,8 +1265,11 @@ it('replaces a paginated feed with a fresh order only on manual refresh', async 
   const originalSession = api.getFeed.mock.calls[0][0].session;
   fireEvent(screen.getByTestId('Feed.list'), 'endReached');
   await screen.findByText('Third');
+  // Native anchoring would scroll down two rows to keep First in view.
+  expect(screen.getByTestId('Feed.list').props.maintainVisibleContentPosition).toBeUndefined();
   fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh');
   await screen.findByText('New');
+  expect(screen.getByTestId('Feed.list').props.maintainVisibleContentPosition).toBeUndefined();
   const refreshedSession = api.getFeed.mock.calls.at(-1)[0].session;
   expect(refreshedSession).not.toBe(originalSession);
   expect(screen.getByTestId('Feed.list').props.data.filter(item => item.type === 'listing').map(item => item.id)).toEqual(['Second', 'New', 'First']);
@@ -1257,6 +1418,7 @@ it.each([
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('Drill');
     expect(screen.getByTestId('Feed.list').props.data.map(row => row.type)).toEqual(order);
+    expect(!!screen.queryByText('Available now')).toBe(height === 844);
     expect(screen.queryByText('Secret')).toBeNull();
     expect(screen.UNSAFE_queryAllByType(ShimmerImage).map(image => image.props.source?.uri)).not.toContain('https://test.example/secret.jpg');
     expect(screen.getByText('Identity hidden')).toBeTruthy();

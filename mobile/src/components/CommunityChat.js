@@ -281,7 +281,7 @@ export default function CommunityChat({ community, navigation, initialThreadId }
       {!isRoot && meta.showDate && <ChatDateDivider label={meta.day} />}
       <MessageBubble testID={`CommunityChat.message.${item.id}`} own={own} startsGroup={index === 0 || meta.startsGroup} quiet neighborhood
         reduceMotion={reduceMotion} animateArrival={!isRoot && item.id === arrival}
-        senderName={item.sender.name} avatarUrl={item.sender.photoUrl}
+        senderName={item.sender.name} senderId={item.sender.id} avatarUrl={item.sender.photoUrl}
         onProfile={() => navigation.navigate('UserProfile', { id: item.sender.id })}
         profileAccessibilityLabel={`View ${item.sender.name}'s profile`}
         hideTime={own ? !!continues && !item.replyCount : !!previous && !meta.startsGroup}

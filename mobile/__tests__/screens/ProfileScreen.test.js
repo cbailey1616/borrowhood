@@ -77,6 +77,9 @@ describe('ProfileScreen', () => {
     const ProfileScreen = require('../../src/screens/ProfileScreen').default;
     const { getByText, queryByText, getByLabelText } = render(<ProfileScreen navigation={mockNavigation} />);
     expect(getByText('New public name')).toBeTruthy();
+    expect(getByText('NN')).toBeTruthy();
+    expect(queryByText('TU')).toBeNull();
+    expect(getByLabelText('Change profile photo')).toBeEnabled();
     expect(queryByText('Test User')).toBeNull();
     expect(getByLabelText('Verified identity')).toBeTruthy();
   });

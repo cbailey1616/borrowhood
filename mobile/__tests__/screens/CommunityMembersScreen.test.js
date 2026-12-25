@@ -28,6 +28,7 @@ it('keeps organizer controls away from regular members', async () => {
   const Screen = require('../../src/screens/CommunityMembersScreen').default;
   const screen = render(<Screen route={{ params: { id: 'hood-1' } }} navigation={navigation} />);
   fireEvent.press(await screen.findByText('Sam G'));
+  expect(screen.getByText('SG')).toBeTruthy();
   expect(navigation.navigate).toHaveBeenCalledWith('UserProfile', { id: 'neighbor' });
   expect(screen.queryByLabelText('Make Sam a steward')).toBeNull();
   expect(screen.queryByLabelText('Remove Sam')).toBeNull();

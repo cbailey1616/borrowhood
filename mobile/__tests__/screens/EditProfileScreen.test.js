@@ -35,7 +35,7 @@ describe('EditProfileScreen', () => {
   });
   it('first name is editable', () => { const S = require('../../src/screens/EditProfileScreen').default; const { getByDisplayValue } = render(<S navigation={mockNavigation} />); fireEvent.changeText(getByDisplayValue('Test'), 'Updated'); });
   it('shows email info', () => { const S = require('../../src/screens/EditProfileScreen').default; const { getByText } = render(<S navigation={mockNavigation} />); expect(getByText(/test@test.com/)).toBeTruthy(); });
-  it('rejects an empty editable legal name', async () => {
+  it('rejects an empty editable first name', async () => {
     const screen = openProfile();
     fireEvent.changeText(screen.getByDisplayValue('Test'), '');
     await save(screen);
@@ -79,6 +79,7 @@ describe('EditProfileScreen', () => {
   it('keeps verified identity fields locked while the display name is editable', () => {
     mockUser.isVerified = true;
     const screen = openProfile();
+    expect(screen.getByText('Your first name, last name, and town are locked after verification.')).toBeTruthy();
     for (const value of ['Test', 'User', 'Boston']) {
       expect(screen.getByDisplayValue(value).props.editable).toBe(false);
     }

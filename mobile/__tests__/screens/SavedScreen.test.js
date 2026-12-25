@@ -45,8 +45,11 @@ describe('SavedScreen', () => {
       owner: { id: 'user-2', firstName: 'Bob', lastName: 'Smith', profilePhotoUrl: null },
     }]);
     const SavedScreen = require('../../src/screens/SavedScreen').default;
-    const { findByText } = render(<SavedScreen navigation={mockNavigation} />);
+    const { findByText, queryByText } = render(<SavedScreen navigation={mockNavigation} />);
     await findByText('Saved Power Drill');
+    // Only the first name is public in this row, even if the payload has a surname.
+    expect(await findByText('B')).toBeTruthy();
+    expect(queryByText('BS')).toBeNull();
     expect(api.getSavedListings).toHaveBeenCalled();
   });
 
@@ -110,6 +113,9 @@ describe('SavedScreen', () => {
     const SavedScreen = require('../../src/screens/SavedScreen').default;
     const { findByLabelText, getByText, queryByText } = render(<SavedScreen navigation={mockNavigation} />);
     expect(await findByLabelText('$50.00 one-time price')).toBeTruthy();
+    expect(getByText('$50')).toBeTruthy();
+    expect(queryByText('one-time price')).toBeNull();
+    expect(queryByText(/^\$20/)).toBeNull();
     expect(await findByLabelText('Free to keep')).toBeTruthy();
     expect(getByText('Sold')).toBeTruthy();
     expect(queryByText('Borrowed')).toBeNull();
