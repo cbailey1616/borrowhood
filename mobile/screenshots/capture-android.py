@@ -73,7 +73,7 @@ def prepare_device(apk):
 SPARSE_SCENES = {
     'plan': ('A little home refresh', 'Your checklist', 'Edit checklist'),
     'friends': ('Friends', 'Requests', 'Search'),
-    'comments': ('View original post', 'Comment options for Jamie', 'Comment options for Taylor'),
+    'comments': ('View original post', 'Comment options for Sam', 'Comment options for Taylor'),
 }
 
 
