@@ -38,7 +38,7 @@ export function prohibitedPost(title, description) {
 
 export const postWarning = {
   code: 'CONTENT_NOT_ALLOWED',
-  error: 'This looks like an item Borrowhood doesn’t allow. Check the posting rules and edit your post. If this seems wrong, email chris@borrowhood.net.',
+  error: 'This looks like an item Borrowhood doesn’t allow. Check the posting rules and edit your post. If this seems wrong, email chris@borrowhood.co.',
 };
 
 // A partial edit or a renewal can put legacy text back in front of neighbors.
@@ -60,7 +60,7 @@ export function screenPost(req, res, next) {
 export function screenContent(fields = ['title', 'description', 'content', 'bio', 'displayName', 'name']) {
   return (req, res, next) => {
     if (['POST', 'PUT', 'PATCH'].includes(req.method) && fields.some(key => containsProhibitedText(req.body?.[key]))) {
-      return res.status(422).json({ code: 'CONTENT_NOT_ALLOWED', error: 'Please remove abusive, threatening, or explicit language before posting. For help, contact chris@borrowhood.net.' });
+      return res.status(422).json({ code: 'CONTENT_NOT_ALLOWED', error: 'Please remove abusive, threatening, or explicit language before posting. For help, contact chris@borrowhood.co.' });
     }
     next();
   };

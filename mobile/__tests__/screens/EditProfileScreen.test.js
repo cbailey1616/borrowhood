@@ -110,8 +110,8 @@ describe('EditProfileScreen', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('No mail client'));
     const screen = openProfile();
     await act(async () => fireEvent.press(screen.getByText('Request a correction')));
-    expect(openURL).toHaveBeenCalledWith(expect.stringMatching(/^mailto:chris@borrowhood\.net\?subject=/));
-    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.net') }));
+    expect(openURL).toHaveBeenCalledWith(expect.stringMatching(/^mailto:chris@borrowhood\.co\?subject=/));
+    expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.co') }));
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
     openURL.mockRestore();
   });

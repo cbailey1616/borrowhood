@@ -141,7 +141,7 @@ export default function PrivacySafetyScreen({ navigation }) {
         <GroupedListItem
           icon="help-circle-outline"
           title="Contact support"
-          onPress={() => openLink('mailto:chris@borrowhood.net', 'Couldn’t open your email app', 'You can email us at chris@borrowhood.net.')}
+          onPress={() => openLink('mailto:chris@borrowhood.co', 'Couldn’t open your email app', 'You can email us at chris@borrowhood.co.')}
         />
       </GroupedListSection>
     </ScrollView>

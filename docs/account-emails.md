@@ -7,7 +7,7 @@ All current app email flows share `server/src/services/emailTemplates.js`:
 - Connect Apple or Google: six-digit code, expires in ten minutes.
 - Find account: instructions for the account's available sign-in methods.
 
-Each message includes responsive HTML, a plain-text alternative, a selectable code when needed, a restrained preheader, and support/Terms/Privacy links. The sender remains `Borrowhood <noreply@borrowhood.net>` and replies go to the existing support contact, `chris@borrowhood.net`. There are no external images, tracking pixels, or promotional content.
+Each message includes responsive HTML, a plain-text alternative, a selectable code when needed, a restrained preheader, and support/Terms/Privacy links. The sender is `Borrowhood <noreply@borrowhood.co>` and replies go to the existing support contact, `chris@borrowhood.co`. There are no external images, tracking pixels, or promotional content.
 
 Email/password signup starts a pending challenge rather than creating an account or issuing tokens. Apple and Google continue to validate email with their own providers. Existing accounts keep their current sign-in behavior. Email confirmation is separate from the app's identity-verification badge.
 

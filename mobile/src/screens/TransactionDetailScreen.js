@@ -286,8 +286,8 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const confirmSameCondition = () => handleConfirmReturn(transaction.conditionAtPickup || transaction.listing.condition || 'good');
   const primaryAction = ((transaction.status === 'account_deleted' || !canContact) && !needsPickup && !needsReturn)
     ? { label: 'Contact support', testID: 'Transaction.button.support', onPress: async () => {
-      try { await Linking.openURL(`mailto:chris@borrowhood.net?subject=${encodeURIComponent(`Help with exchange ${id}`)}`); }
-      catch { showError({ message: 'Email chris@borrowhood.net for help with this exchange.' }); }
+      try { await Linking.openURL(`mailto:chris@borrowhood.co?subject=${encodeURIComponent(`Help with exchange ${id}`)}`); }
+      catch { showError({ message: 'Email chris@borrowhood.co for help with this exchange.' }); }
     } }
     : transaction.isLender && transaction.status === 'pending'
     ? { label: 'View queue', testID: 'Transaction.button.queue', onPress: viewQueue }

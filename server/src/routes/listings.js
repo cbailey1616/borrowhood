@@ -544,7 +544,7 @@ router.patch('/:id', authenticate, screenPost, freeListingOnly,
         return res.status(403).json({ error: 'Not authorized' });
       }
 
-      if (listing.rows[0].moderation_removed_at) return res.status(403).json({ error: 'This post was removed by Borrowhood. Contact chris@borrowhood.net to appeal.' });
+      if (listing.rows[0].moderation_removed_at) return res.status(403).json({ error: 'This post was removed by Borrowhood. Contact chris@borrowhood.co to appeal.' });
 
       if (req.body.directFee !== undefined) {
         try { req.body.directFee = normalizeDirectFee(req.body.directFee, listing.rows[0].listing_type); }

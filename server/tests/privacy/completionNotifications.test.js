@@ -11,6 +11,16 @@ beforeEach(() => {
 });
 
 describe('completion notifications', () => {
+  it('uses the current review address for new and previously saved removal notices only', async () => {
+    const saved = 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.net.';
+    const current = 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.co.';
+    await sendNotification('neighbor-1', 'post_removed', { postType: 'request' });
+    expect(query.mock.calls[0][1][3]).toBe(current);
+    expect(currentNotificationBody('post_removed', saved)).toBe(current);
+    expect(currentNotificationBody('post_removed', current)).toBe(current);
+    expect(currentNotificationBody('new_message', saved)).toBe(saved);
+  });
+
   it('explains automatic closure without claiming the owner confirmed', async () => {
     await sendNotification('neighbor-1', 'return_confirmed', { autoClosed:true, transactionId:'exchange-1' });
     const saved=query.mock.calls[0][1];
