@@ -13,8 +13,17 @@ import trades from './trades';
 import recreation from './recreation';
 import office from './office';
 import studio from './studio';
+import leisure from './leisure';
+import living from './living';
+import equipment from './equipment';
+import devices from './devices';
+import everyday from './everyday';
+import market from './market';
+import crafts from './crafts';
+import festivities from './festivities';
 
 export default [
   pantry, home, workshop, play, tech, creative,
   harvest, closet, household, trades, recreation, office, studio,
+  leisure, living, equipment, devices, everyday, market, crafts, festivities,
 ];

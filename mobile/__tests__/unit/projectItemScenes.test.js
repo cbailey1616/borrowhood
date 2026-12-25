@@ -31,7 +31,7 @@ it.each([
 });
 
 it('returns null for incidental words, unknown items and inherited object keys', () => {
-  for (const label of ['Bike repair', 'Help with a ladder', 'lawn mowing', 'bike lock', 'fix my vacuum',
+  for (const label of ['Bike repair', 'Help with a ladder', 'lawn mowing', 'bike lock repair', 'fix my vacuum',
     'constructor', '__proto__', 'toString', 'hasOwnProperty', '', null, undefined, ['bike'], Object.create(null)]) {
     expect(projectItemSvg(label)).toBeNull();
   }
@@ -39,16 +39,29 @@ it('returns null for incidental words, unknown items and inherited object keys',
 
 it('resolves the expanded catalog to self-contained artwork in both item and Wanted views', () => {
   const names = new Set();
-  // The original checklist has another 65 drawings outside this catalog.
-  const illustrations = new Set();
+  // Include the 65 legacy illustrations, once per distinct design.
+  const originals = [
+    ...everydayItems, 'tent', 'sleeping bags', 'camp stove', 'cooler', 'lantern', 'folding chairs',
+    'dolly', 'moving blankets', 'tie down straps', 'boxes', 'truck or trailer', 'folding tables',
+    'grill', 'speakers', 'string lights', 'ladder', 'paint rollers', 'paint trays', 'drop cloths',
+    'extension pole', 'beach umbrella', 'beach wagon', 'beach games', 'drill', 'saw', 'level',
+    'stud finder', 'sander', 'kayak', 'paddles', 'life jackets', 'dry bags', 'roof rack or carrier',
+    'skis or snowboard', 'boots', 'helmet', 'goggles', 'snow gear', 'air mattress', 'pack n play',
+    'tiller', 'hedge trimmer', 'wheelbarrow', 'pressure washer', 'leaf blower', 'projector',
+    'movie screen', 'extension cords', 'blankets or bean bags',
+  ];
+  const shape = svg => svg.replace(/#[0-9a-f]{6}/gi, '#000000');
+  const illustrations = new Set(originals.map(name => shape(projectItemSvg(name))));
+  expect(illustrations.size).toBe(originals.length);
   for (const entries of catalog) {
     for (const [group, render] of entries) {
       const aliases = group.split('|');
       const svg = projectItemSvg(aliases[0]);
       expect(svg).toContain(render());
       expect(svg).not.toMatch(/undefined|NaN|href=|<image|<script/);
-      expect(illustrations.has(svg)).toBe(false);
-      illustrations.add(svg);
+      const drawing = shape(svg);
+      expect(illustrations.has(drawing)).toBe(false);
+      illustrations.add(drawing);
       for (const alias of aliases) {
         const name = alias.toLowerCase().replace(/[’']s\b/g, 's').replace(/[^a-z0-9]+/g, ' ').trim();
         expect(name).not.toBe('');
@@ -59,8 +72,8 @@ it('resolves the expanded catalog to self-contained artwork in both item and Wan
       }
     }
   }
-  expect(names.size).toBeGreaterThanOrEqual(4000);
-  expect(illustrations.size).toBeGreaterThanOrEqual(1935);
+  expect(names.size).toBeGreaterThanOrEqual(8500);
+  expect(illustrations.size).toBeGreaterThanOrEqual(4000);
 });
 
 it('resolves the correct alias again after a long feed evicts cached thumbnails', () => {

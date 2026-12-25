@@ -5,6 +5,12 @@ import { hasBorrowhoodIcon, iconSvg } from '../../src/assets/borrowhood-icons';
 import { CATEGORY_ICONS } from '../../src/utils/config';
 
 it.each([
+  ['Can I borrow a bike lock?', 'bike lock'], ['A portable tennis net', 'tennis net'],
+  ['Looking for a tile cutter', 'tile cutter'], ['A pasta maker', 'pasta maker'],
+  ['Steam mop', 'steam mop'], ['Sprinklers', 'sprinkler'], ['Jumper cables', 'jumper cables'],
+  ['ISO: a wheelchair', 'wheelchair'], ['Tomato starts', 'tomato seedlings'],
+  ['A phone tripod', 'phone tripod'], ['Photo printer', 'instant photo printer'],
+  ['Ukulele', 'ukulele'], ['A cello', 'cello'], ['A music stand', 'music stand'],
   ['A car charger', 'car charger'], ['Computer keyboard', 'computer keyboard'],
   ['Looking for a USB hub', 'usb hub'], ['Can I borrow a travel suitcase?', 'suitcase'],
   ['2 electric bikes', 'electric bike'], ['Sunflower plant', 'potted sunflower'],
@@ -38,7 +44,7 @@ it('keeps service requests, mixed requests, and unrelated sentences out of speci
 
 it('falls back to category art or a note without treating partial matches as items', () => {
   const note = iconSvg('request-note', { illustrated:true });
-  expect(wantedArtwork('Tile cutter', 'tools-hardware')).toBe(iconSvg(CATEGORY_ICONS['tools-hardware'], { illustrated:true }));
+  expect(wantedArtwork('Tools for tiling', 'tools-hardware')).toBe(iconSvg(CATEGORY_ICONS['tools-hardware'], { illustrated:true }));
   for (const title of ['Music and toys', 'I saw a lost coat', 'constructor', '<image />', null]) {
     expect(wantedArtwork(title, 'other')).toBe(note);
   }
@@ -46,10 +52,10 @@ it('falls back to category art or a note without treating partial matches as ite
 });
 
 it.each([
-  ['Tile cutter', 'tools-hardware'], ['Pasta maker', 'kitchen-cooking'],
-  ['Pruners for roses', 'garden-outdoor'], ['Tennis net', 'sports-recreation'],
-  ['USB supplies', 'electronics-tech'], ['Birthday decorations', 'party-events'],
-  ['Travel essentials', 'camping-travel'], ['Toddler toys', 'kids-baby'], ['Steam mop', 'cleaning'],
+  ['Specialty tile cutters', 'tools-hardware'], ['Pasta equipment', 'kitchen-cooking'],
+  ['Pruners for roses', 'garden-outdoor'], ['Tennis gear', 'sports-recreation'],
+  ['USB supplies', 'electronics-tech'], ['Party decorations for graduation', 'party-events'],
+  ['Travel essentials', 'camping-travel'], ['Toddler toys', 'kids-baby'], ['Cleaning supplies for move out', 'cleaning'],
 ])('uses the general category drawing for %s without a category', (title, slug) => {
   const art = wantedArtwork('Unusual item', slug);
   expect(art).not.toEqual(wantedArtwork('Unusual item'));
@@ -58,9 +64,9 @@ it.each([
 });
 
 it('respects the selected category and keeps vague or conflicting requests neutral', () => {
-  expect(wantedArtwork('Garden tools', 'garden-outdoor')).toBe(wantedArtwork('Sprinklers'));
-  expect(wantedArtwork('Pasta maker', 'party-events')).toBe(wantedArtwork('Birthday decorations'));
-  expect(wantedArtwork('Garden tools')).toBe(wantedArtwork('Sprinklers'));
+  expect(wantedArtwork('Garden tools', 'garden-outdoor')).toBe(wantedArtwork('Sprinklers for the garden'));
+  expect(wantedArtwork('Pasta equipment', 'party-events')).toBe(wantedArtwork('Graduation decorations'));
+  expect(wantedArtwork('Garden tools')).toBe(wantedArtwork('Sprinklers for the garden'));
   expect(wantedArtwork('Car parts')).toBe(wantedArtwork('Vehicle parts'));
   expect(wantedArtwork('Tennis or camping gear')).toBe(wantedArtwork('Mystery'));
   expect(wantedArtwork('Competing', 'other')).toBe(wantedArtwork('Mystery'));
@@ -93,6 +99,15 @@ it('shows distinct trade illustrations and keeps supplies separate from service 
   expect(wantedArtwork('Anyone know a good electrician?', 'tools-hardware')).toBe(pictures[1]);
   expect(wantedArtwork('Ceiling fan', null, 'service')).toBe(pictures[1]);
   expect(wantedArtwork('Ceiling fan', null, 'item')).not.toBe(pictures[1]);
-  expect(wantedArtwork('Plumber’s tape', 'tools-hardware')).toBe(wantedArtwork('Tile cutter'));
+  expect(wantedArtwork('Plumber’s tape', 'tools-hardware')).toBe(projectItemSvg('plumbers tape'));
   expect(wantedArtwork('Paint rollers')).toBe(projectItemSvg('paint rollers'));
+});
+
+it.each([
+  ['phone tripod', 'tripod'], ['photo printer', 'printer'], ['snare drum', 'bongo drums'],
+  ['ukulele', 'acoustic guitar'], ['cello', 'violin'], ['sheet music stand', 'sheet music'],
+])('keeps the specific drawing for %s distinct from %s', (item, related) => {
+  expect(projectItemSvg(item)).toBeTruthy();
+  expect(projectItemSvg(related)).toBeTruthy();
+  expect(wantedArtwork(item)).not.toBe(wantedArtwork(related));
 });

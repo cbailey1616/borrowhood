@@ -66,23 +66,23 @@ export default [
   ['yarn|knitting yarn|ball of yarn|wool yarn|crochet yarn|balls of yarn', () =>
     l('M41 45L21 11M57 49L75 12L53 18',4)+c(21,11,4,wood)+c(75,12,4,wood)
     +c(43,53,28,peach)+l('M23 34Q61 37 62 73M17 43Q47 42 53 79M15 53Q38 51 43 81M41 25Q62 33 69 46M65 69Q78 69 87 79',2)],
-  ['acoustic guitar|guitar|guitars|classical guitar|ukulele', () =>
+  ['acoustic guitar|guitar|guitars|classical guitar', () =>
     g('rotate(35 49 48)',p('M49 35C27 27 36 51 29 55C5 81 75 94 68 63C67 54 55 51 61 43Q65 32 49 35Z',gold)
       +r(44,11,9,39,wood,2)+r(41,4,15,14,peach,2)+c(48,52,8,ink)+l('M38 68H58M40 9H57',3))],
-  ['piano|piano keyboard|musical keyboard|electric piano|digital piano|synthesizer', () =>
+  ['piano|piano keyboard|musical keyboard|electric piano|synthesizer', () =>
     r(6,22,84,51,moss,5)+r(10,34,76,34,cream,2)+l('M21 34V68M32 34V68M43 34V68M54 34V68M65 34V68M76 34V68',1.7)
     +[18,29,51,62,73].map(key).join('')+l('M38 28H58')],
-  ['drums|drum|snare drum|drum kit|drum set|bongo drums', () =>
+  ['drums|drum|drum kit|drum set', () =>
     p('M14 40H82V70Q48 87 14 70Z',clay)+p('M14 43L31 74L48 48L65 74L82 43',gold)
     +e(48,40,34,11,cream)+mallet(16,16,-58)+mallet(80,16,58)],
   ['trumpet|trumpets|cornet|brass instrument', () =>
     r(19,42,52,26,gold,12)+r(25,47,40,15,cream,7)+p('M9 37H54Q74 37 82 20V62Q68 45 54 45H9Z',gold)
     +l('M10 32V50M31 28V54M43 28V54M55 28V54M26 28H36M38 28H48M50 28H60',3)],
-  ['violin|violins|fiddle|viola|cello', () =>
+  ['violin|violins|fiddle|viola', () =>
     g('rotate(26 47 47)',p('M36 30Q19 30 25 46Q34 46 28 55C9 84 65 91 59 65Q54 54 50 53Q43 43 51 41Q55 27 36 30Z',peach)
       +r(34,10,8,39,wood,2)+c(38,11,6,wood)+r(35,54,10,22,moss,3)
       +l('M29 50L26 44M47 50L49 44M64 10V73',3)+r(59,66,9,10,gold,1))],
-  ['sheet music|music stand|sheet music stand|orchestra stand', () =>
+  ['sheet music', () =>
     l('M48 40V65L21 80M48 65L75 80M48 65V82',4)+r(13,14,70,44,cream,3)
     +r(9,53,78,7,moss)+l('M40 42V27L61 22V38',4)+e(34,43,6,4,ink)+e(55,39,6,4,ink)],
 ];

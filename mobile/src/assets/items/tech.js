@@ -18,7 +18,7 @@ export default [
   ['camera|cameras|digital camera|dslr|mirrorless camera|photo camera|dslr camera', () =>
     r(14,23,14,10,wood) + p('M29 31L37 17H60L67 31Z', cream) + r(9,29,78,45,sage,7)
     + r(9,42,78,21,moss,1) + glass(48,51,20) + r(69,34,11,6,gold,1)],
-  ['tripod|tripods|camera tripod|phone tripod|video tripod', () =>
+  ['tripod|tripods|camera tripod|video tripod', () =>
     l('M45 38L17 79M48 38V80M51 38L79 79',5) + r(41,28,14,18,sage)
     + r(32,15,32,16,moss) + l('M31 21L16 13M61 24L79 31',4)
     + r(37,9,22,8,cream,2) + c(48,23,4,gold)],
@@ -46,7 +46,7 @@ export default [
     g('rotate(-8 45 46)',r(15,12,54,67,cream,6) + r(20,17,44,53,sky,3) + c(42,74,2,ink)
       + l('M29 39L41 26M29 47L49 26',2))
     + p('M52 78L55 64L80 32L87 37L63 69Z',gold)+l('M55 64L63 69')],
-  ['printer|printers|inkjet printer|laser printer|photo printer|color printer', () =>
+  ['printer|printers|inkjet printer|laser printer|color printer', () =>
     r(24,10,48,29,cream,2) + r(9,29,78,38,sage,7) + r(19,45,58,13,moss)
     + p('M25 51H71L76 80H20Z',cream) + l('M33 60H64M32 68H55') + c(75,38,3,clay)],
   ['router|wifi router|wireless router|internet router', () =>
