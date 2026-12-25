@@ -460,6 +460,7 @@ export default function ListingDiscussionScreen({ route, navigation }) {
   };
 
   const renderPost = ({ item: post }) => {
+    const isThreadRoot = post.id === activeThreadId;
     const parentId = activeThreadId && post.id !== activeThreadId ? activeThreadId : null;
     const name = authorName(post.user);
     const date = formatDiscussionTime(post.createdAt);
@@ -468,7 +469,9 @@ export default function ListingDiscussionScreen({ route, navigation }) {
     const profile = () => navigateFromComments('UserProfile', { id: post.user.id });
     const avatar = <NeighborAvatar name={name} userId={post.user.id} uri={post.user.profilePhotoUrl}
       size={32} accessibilityLabel={`${name} avatar`} />;
-    return <View testID={`Comments.row.${post.id}`} style={[styles.row, post.id === discussionId && styles.highlight]}>
+    return <View testID={`Comments.row.${post.id}`} style={[styles.row, isThreadRoot && styles.threadRoot]}>
+      {!isThreadRoot && post.id === discussionId &&
+        <View testID="Comments.linkedMarker" pointerEvents="none" style={styles.linkedMarker} />}
       <HapticPressable onLongPress={event => openReactions(post, parentId, event)} accessible={false}
         accessibilityRole={undefined} testID={`Comments.message.${post.id}`} style={styles.message}>
         {post.user.id ? <HapticPressable accessible={false} onPress={profile} hitSlop={4}>{avatar}</HapticPressable> : avatar}
@@ -494,8 +497,8 @@ export default function ListingDiscussionScreen({ route, navigation }) {
           <View style={styles.actions}>
             {!!post.reactions?.length && <MessageReactions inline touchTarget colors={colors} reactions={post.reactions}
               userId={user.id} onToggle={emoji => react(post, emoji)} />}
-            <HapticPressable style={styles.link} accessibilityLabel={`Reply to ${post.user.firstName}`}
-              onPress={() => openThread(parentId || post.id, true, post.id)}><Text style={styles.replyText}>Reply</Text></HapticPressable>
+            {!isThreadRoot && <HapticPressable style={styles.link} accessibilityLabel={`Reply to ${post.user.firstName}`}
+              onPress={() => openThread(parentId || post.id, true, post.id)}><Text style={styles.replyText}>Reply</Text></HapticPressable>}
             {!activeThreadId && post.replyCount > 0 && <HapticPressable style={styles.link}
               accessibilityLabel={`View ${post.replyCount} ${post.replyCount === 1 ? 'reply' : 'replies'} to ${post.user.firstName}`}
               onPress={() => openThread(post.id)}>
@@ -545,7 +548,7 @@ export default function ListingDiscussionScreen({ route, navigation }) {
       <FlatList
         key={draftKey}
         ref={listRef}
-        style={styles.list}
+        style={activeThread ? styles.replyList : styles.list}
         data={listRows}
         renderItem={renderPost}
         keyExtractor={item => item.id}
@@ -646,9 +649,12 @@ export default function ListingDiscussionScreen({ route, navigation }) {
 const makeStyles = colors => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.surface },
   list: { flex: 1 },
+  // Short threads end at the reply field. Longer threads scroll above the same mounted editor.
+  replyList: { flexGrow: 0, flexShrink: 1 },
   loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   row: { marginHorizontal: SPACING.lg, paddingTop: 14, paddingBottom: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  highlight: { backgroundColor: colors.primaryMuted },
+  threadRoot: { paddingBottom: SPACING.md },
+  linkedMarker: { position: 'absolute', left: -9, top: 16, width: 3, height: 28, borderRadius: 2, backgroundColor: colors.primaryLight },
   message: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   column: { flex: 1, minWidth: 0 },
   identity: { flexDirection: 'row', alignItems: 'flex-start' },

@@ -84,6 +84,29 @@ describe('ListingDiscussionScreen', () => {
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
 
+  it.each([false,true])('places a single reply field under a linked comment without highlighting or quoting it (request=%s)', async isRequest => {
+    const post = makePost('root', 'Sam', { content: 'I got you' });
+    const getThread = isRequest ? api.getRequestDiscussionThread : api.getDiscussionThread;
+    api.getRequestDiscussions = jest.fn().mockResolvedValue({ posts: [post] });
+    api.getDiscussions.mockResolvedValue({ posts: [post] });
+    getThread.mockResolvedValue({ post, replyPage: 1 });
+    const params = { ...(isRequest ? { requestId: 'request-1', request: { title: 'Seltzers' } } : route.params), discussionId: 'root' };
+    const Screen = require('../../src/screens/ListingDiscussionScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params }} />);
+    await screen.findByPlaceholderText('Write a reply…');
+    expect(screen.getByText('I got you')).toBeTruthy();
+    expect(screen.queryByText('“I got you”')).toBeNull();
+    expect(screen.queryByText('Replying to Sam')).toBeNull();
+    expect(screen.queryByLabelText('Reply to Sam')).toBeNull();
+    expect(screen.queryByTestId('Comments.linkedMarker')).toBeNull();
+    expect(StyleSheet.flatten(screen.getByTestId('Comments.row.root').props.style).backgroundColor).toBeUndefined();
+    expect(screen.UNSAFE_getByType(FlatList).props.style).toMatchObject({ flexGrow: 0, flexShrink: 1 });
+    expect(screen.getByLabelText('Post reply')).toBeTruthy();
+    nativeBack();
+    expect(screen.getByLabelText('Reply to Sam')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Add a public comment…')).toBeTruthy();
+  });
+
   it.each([false,true])('opens the exact notification thread and reply page (request=%s)', async isRequest => {
     const scroll = jest.spyOn(FlatList.prototype, 'scrollToIndex').mockImplementation(() => {});
     const parent = makePost('older-root','Lauren',{replyCount:60});
@@ -97,6 +120,7 @@ describe('ListingDiscussionScreen', () => {
     const Screen = require('../../src/screens/ListingDiscussionScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{params}} />);
     await screen.findByText('Chris’s comment');
+    expect(screen.getByTestId('Comments.linkedMarker')).toBeTruthy();
     expect(getThread).toHaveBeenCalledWith(isRequest ? 'request-1' : 'listing-1','target-reply');
     expect(getReplies).toHaveBeenCalledWith(isRequest ? 'request-1' : 'listing-1','older-root',{page:2,limit:50});
     expect(screen.getByText('Lauren’s comment')).toBeTruthy();
@@ -559,7 +583,8 @@ it('restores the nested addressee with its draft and lets the writer switch back
  fireEvent.press(screen.getByLabelText('View 2 replies to Alice'));
  expect(screen.getByText('Replying to Cara')).toBeTruthy();
  fireEvent.press(screen.getByLabelText('Cancel reply'));
- expect(screen.getByText('Replying to Alice')).toBeTruthy();
+ expect(screen.queryByText(/Replying to/)).toBeNull();
+ expect(screen.getByPlaceholderText('Write a reply…')).toBeTruthy();
  expect(screen.getByLabelText('Comment').props.value).toBe('Tomorrow works 👍');
  fireEvent.press(screen.getByLabelText('Post reply'));
  await waitFor(() => expect(api.createDiscussionPost).toHaveBeenCalledWith('listing-1', {
@@ -581,7 +606,7 @@ it('keeps @ text plain with no autocomplete, highlighting, or sort controls',asy
  expect(api.getDiscussions).toHaveBeenCalledTimes(1);
  expect(screen.getByText('@Alice can collect this tomorrow.').props.children).toBe('@Alice can collect this tomorrow.');
  fireEvent.press(screen.getByLabelText('Reply to Alice'));
- await screen.findByText('Replying to Alice');
+ await screen.findByPlaceholderText('Write a reply…');
 });
 
 it.each([false,true])('keeps all paginated roots oldest first and appends new comments at the bottom (request=%s)',async isRequest=>{
@@ -623,7 +648,8 @@ it('orders fetched and newly sent replies oldest first within their parent threa
  fireEvent.press(screen.getByLabelText('Post reply'));
  await screen.findByText('Tomorrow works');
  expect(ids()).toEqual(['root','early','late','new-reply']);
- expect(screen.getByText('Replying to Alice')).toBeTruthy();
+ expect(screen.getByPlaceholderText('Write a reply…')).toBeTruthy();
+ expect(screen.queryByText(/Replying to/)).toBeNull();
 });
 
 it('uses the app light theme even when the iPhone is in dark mode, with one scrolling header',async()=>{
@@ -717,7 +743,8 @@ it('opens View replies for reading and focuses the native keyboard only for Repl
   nativeBack();
   fireEvent.press(screen.getByLabelText('Reply to Chris'));
   expect(focus).toHaveBeenCalledTimes(2);
-  expect(screen.getByText('Replying to Chris')).toBeTruthy();
+  expect(screen.getByPlaceholderText('Write a reply…')).toBeTruthy();
+  expect(screen.queryByText(/Replying to/)).toBeNull();
 });
 
 it('follows an earlier nested reply from a notification that opens on a later page', async () => {
