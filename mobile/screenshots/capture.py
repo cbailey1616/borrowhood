@@ -126,17 +126,29 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
         for filename, route in device_screens:
             # A launch argument selects the screen without an iOS open-link dialog.
             print(f'Capturing {name}: {route}', flush=True)
-            if route.startswith('refresh-'):
-                subprocess.run(['maestro', '--device', udid, 'test', '-e', f'CAPTURE_SCREEN={route}',
-                                str(Path(__file__).with_name('refresh-gesture.yaml'))],
-                               check=True, timeout=900,
-                               env={**os.environ, 'MAESTRO_CLI_NO_ANALYTICS': '1'})
-                time.sleep(2)
-            else:
-                launch_capture(udid, route)
-                time.sleep(15)
             target = destination / f'{filename}.png'
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Use the same bounded simctl launch for all scenes. A cold iOS app
+            # can exceed Maestro's launch timeout before it attempts a swipe.
+            launch_capture(udid, route)
+            if route.startswith('refresh-'):
+                try:
+                    subprocess.run(['maestro', '--device', udid, 'test',
+                                    str(Path(__file__).with_name('refresh-gesture.yaml'))],
+                                   check=True, timeout=900,
+                                   env={**os.environ, 'MAESTRO_CLI_NO_ANALYTICS': '1'})
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    # Preserve the actual failed state in the job's existing
+                    # evidence directory. A failed gesture must still fail QA.
+                    try:
+                        run('io', udid, 'screenshot', '--type=png',
+                            str(target.with_suffix('.failed.png')), check=False, timeout=30)
+                    except subprocess.TimeoutExpired:
+                        print(f'Could not capture failure for {name}/{route}', flush=True)
+                    raise
+                time.sleep(2)
+            else:
+                time.sleep(15)
             run('io', udid, 'screenshot', '--type=png', str(target))
             with Image.open(target) as original:
                 if original.size != size:

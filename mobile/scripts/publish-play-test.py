@@ -3,6 +3,7 @@
 Use the androidpublisher scope and serialize this service identity's edits.
 --check-access reads release state without opening an edit.
 --check-only reads an isolated edit and discards it without uploading or committing.
+Check Publishing overview separately for non-release changes before starting.
 A successful commit requests review. Only subsequent Play evidence establishes availability.
 """
 import argparse
@@ -14,12 +15,12 @@ import os
 from pathlib import Path
 import re
 import sys
+from urllib.parse import quote
 import zipfile
 
 PACKAGE = 'com.borrowhood.app'
 TRACK = 'beta'
 ROOT = '/androidpublisher/v3/applications/' + PACKAGE
-LIFECYCLE = '/tracks/beta/releases'
 MAX_VERSION = 2_100_000_000
 STATES = {'DRAFT', 'NOT_SENT_FOR_REVIEW', 'IN_REVIEW', 'APPROVED_NOT_PUBLISHED',
           'NOT_APPROVED', 'PUBLISHED'}
@@ -81,18 +82,60 @@ def code(value):
     return int(value)
 
 
-def summaries(api):
+def summaries(api, track=TRACK):
     # https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases/list
-    items = api('GET', LIFECYCLE).get('releases', [])
-    require(isinstance(items, list) and len(items) < 20, 'uncertain_release_history')
+    result = api('GET', '/tracks/' + quote(track, safe=':') + '/releases')
+    items = result.get('releases', [])
+    require(not result.get('nextPageToken') and isinstance(items, list) and len(items) < 20,
+            'uncertain_release_history')
     states = []
     for release in items:
-        require(release.get('track') == TRACK, 'wrong_track')
-        state = release.get('releaseLifecycleState', '').removeprefix('RELEASE_LIFECYCLE_STATE_')
-        require(state in STATES, 'unknown_review_state')
+        require(release.get('track') == track, 'wrong_track')
+        prefix = 'RELEASE_LIFECYCLE_STATE_'
+        raw = release.get('releaseLifecycleState', '')
+        state = raw.removeprefix(prefix)
+        require(raw.startswith(prefix) and state in STATES, 'unknown_review_state')
         versions = [code(a['versionCode']) for a in release.get('activeArtifacts', [])]
         states.append((state, versions))
     return states
+
+
+def other_tracks(api, edit):
+    # Play commits can send unrelated ready-to-review Console changes too.
+    # https://developers.google.com/android-publisher/concurrency-considerations
+    # This sees releases only. The API cannot certify a clean metadata queue.
+    result = api('GET', edit + '/tracks')
+    tracks = result.get('tracks')
+    require(isinstance(tracks, list) and not result.get('nextPageToken'), 'incomplete_track_list')
+    by_name = {}
+    for item in tracks:
+        name = item.get('track')
+        require(isinstance(name, str) and name.strip() and name not in ('.', '..')
+                and '/' not in name and name not in by_name, 'invalid_track_list')
+        by_name[name] = item
+    require({TRACK, 'production'} <= by_name.keys(), 'incomplete_track_list')
+
+    snapshot = {}
+    for name, item in by_name.items():
+        if name == TRACK:
+            continue
+        # Read even empty tracks. An unsent release may not be serving yet.
+        states = summaries(api, name)
+        require(all(state == 'PUBLISHED' and versions for state, versions in states),
+                'unresolved_other_track_release')
+        releases = item.get('releases', [])
+        require(isinstance(releases, list), 'invalid_track_releases')
+        active = []
+        for release in releases:
+            status = release.get('status')
+            versions = release.get('versionCodes')
+            require(status in ('completed', 'inProgress', 'halted') and isinstance(versions, list)
+                    and versions, 'unresolved_other_track_release')
+            active.extend((code(v), status) for v in versions)
+        require(sorted(v for v, _ in active) == sorted(v for _, versions in states for v in versions),
+                'inconsistent_other_track_releases')
+        snapshot[name] = sorted(active)
+    return snapshot
 
 
 def check_lifecycle(api, target):
@@ -159,6 +202,7 @@ def publish(api, target, payload=None):
         us_only(api, edit)
         current = completed_version(api('GET', edit + '/tracks/beta'))
         require(current == previous or (existing and current == target), 'open_test_changed')
+        other_releases = other_tracks(api, edit)
         bundles = api('GET', edit + '/bundles').get('bundles', [])
         matching = [b for b in bundles if code(b['versionCode']) == target]
         require(len(matching) <= 1, 'ambiguous_bundle')
@@ -181,6 +225,7 @@ def publish(api, target, payload=None):
         require(completed_version(updated) == target, 'wrong_updated_track')
         require(api('POST', edit + ':validate').get('id') == edit_id, 'edit_validation_failed')
         us_only(api, edit)
+        require(other_tracks(api, edit) == other_releases, 'other_tracks_changed')
         require(check_lifecycle(api, target) == (previous, None), 'review_changed')
         # The default behavior cancels reviews already underway. Never use that
         # default or retry with changesNotSentForReview after a refusal.

@@ -15,6 +15,9 @@ main, publish, PlayError = (script[key] for key in ('main', 'publish', 'PlayErro
 EDIT = '/edits/abc-123'
 REVIEWS = '/tracks/beta/releases'
 TRACK = EDIT + '/tracks/beta'
+TRACKS = EDIT + '/tracks'
+PRODUCTION = '/tracks/production/releases'
+QA = '/tracks/qa/releases'
 COUNTRIES = EDIT + '/countryAvailability/beta'
 BUNDLES = EDIT + '/bundles'
 UPLOAD = BUNDLES + '?uploadType=media'
@@ -28,8 +31,8 @@ AAB = archive.getvalue()
 BUNDLE = {'versionCode': 14, 'sha256': hashlib.sha256(AAB).hexdigest()}
 
 
-def summary(version=12, state='PUBLISHED'):
-    return {'track': 'beta', 'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_' + state,
+def summary(version=12, state='PUBLISHED', name='beta'):
+    return {'track': name, 'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_' + state,
             'activeArtifacts': [{'versionCode': version}]}
 
 
@@ -46,6 +49,9 @@ class Play:
             ('POST', '/edits'): {'id': 'abc-123'},
             ('GET', COUNTRIES): US,
             ('GET', TRACK): track(),
+            ('GET', TRACKS): {'tracks': [track(), {'track': 'production'}, {**track(9), 'track': 'qa'}]},
+            ('GET', PRODUCTION): {},
+            ('GET', QA): {'releases': [summary(9, name='qa')]},
             ('GET', BUNDLES): {'bundles': []},
             ('POST', UPLOAD): BUNDLE,
             ('PUT', TRACK): lambda data: data,
@@ -103,7 +109,8 @@ class PublisherTests(unittest.TestCase):
     def test_preflight_only_disposes_own_edit(self):
         self.assertEqual(self.cli('--check-only', '--version-code', '14')['result'], 'preflight_passed')
         self.assertEqual(self.api.routes(), [('GET', REVIEWS), ('POST', '/edits'), ('GET', COUNTRIES),
-                                             ('GET', TRACK), ('GET', BUNDLES), ('DELETE', EDIT)])
+                                             ('GET', TRACK), ('GET', TRACKS), ('GET', PRODUCTION),
+                                             ('GET', QA), ('GET', BUNDLES), ('DELETE', EDIT)])
 
     def test_cli_invalid_inputs_cannot_publish(self):
         for args in (['--check-access', '--version-code', '14'], ['--check-only'],
@@ -121,8 +128,63 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(update['track'], 'beta')
         self.assertEqual(update['releases'][0]['versionCodes'], ['14'])
         self.assertEqual(update['releases'][0]['status'], 'completed')
-        self.assertEqual(self.api.routes()[-4:], [('POST', EDIT + ':validate'), ('GET', COUNTRIES),
+        self.assertEqual(self.api.routes()[-7:], [('POST', EDIT + ':validate'), ('GET', COUNTRIES),
+                                                 ('GET', TRACKS), ('GET', PRODUCTION), ('GET', QA),
                                                  ('GET', REVIEWS), ('POST', COMMIT)])
+
+    def test_other_unpublished_changes_block_preflight_and_upload(self):
+        for name, endpoint in (('production', PRODUCTION), ('qa', QA)):
+            for state in ('DRAFT', 'NOT_SENT_FOR_REVIEW', 'IN_REVIEW', 'APPROVED_NOT_PUBLISHED',
+                          'NOT_APPROVED', 'UNSPECIFIED'):
+                for payload in (None, AAB):
+                    api = Play()
+                    api.responses['GET', endpoint] = {'releases': [summary(15, state, name)]}
+                    with self.subTest(name=name, state=state, check=payload is None), self.assertRaises(PlayError):
+                        publish(api, 14, payload)
+                    self.assertNotIn(('POST', UPLOAD), api.routes())
+                    self.assertNotIn(('POST', COMMIT), api.routes())
+                    self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
+
+    def test_custom_track_lookup_is_encoded_and_redacted(self):
+        name = 'wear:fixture-secret QA'
+        self.api.responses['GET', TRACKS]['tracks'].append({'track': name})
+        route = '/tracks/wear:fixture-secret%20QA/releases'
+        self.api.responses['GET', route] = {'releases': [summary(19, 'NOT_SENT_FOR_REVIEW', name)]}
+        result = self.cli('--check-only', '--version-code', '14', expected=1)
+        self.assertEqual(result['error'], 'unresolved_other_track_release')
+        self.assertIn(('GET', route), self.api.routes())
+
+    def test_incomplete_or_ambiguous_other_tracks_fail_closed(self):
+        for endpoint, value in ((TRACKS, {}), (TRACKS, {'tracks': [track()]}),
+                                (TRACKS, {'tracks': [{'track': 'production'}]}),
+                                (TRACKS, {'tracks': [track(), track(), {'track': 'production'}]}),
+                                (TRACKS, {'tracks': [track(), {'track': 'production'}, {'track': '../x'}]}),
+                                (TRACKS, {'tracks': [track(), {**track(1, status='draft'), 'track': 'production'}]}),
+                                (TRACKS, PlayError('play_access_denied', 403)),
+                                (PRODUCTION, PlayError('play_request_failed', 404)),
+                                (PRODUCTION, {'releases': [summary(15, name='production')]}),
+                                (QA, {}), (QA, {'releases': [summary(9, name='production')]}),
+                                (QA, {'releases': [summary(9, name='qa')] * 20}),
+                                (QA, {'releases': [summary(9, name='qa')], 'nextPageToken': 'x'})):
+            api = Play()
+            api.responses['GET', endpoint] = value
+            with self.subTest(endpoint=endpoint, value=value), self.assertRaises(PlayError):
+                publish(api, 14, AAB)
+            self.assertNotIn(('POST', UPLOAD), api.routes())
+            self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
+
+    def test_second_scan_blocks_late_changes_even_after_upload(self):
+        for endpoint, value in ((PRODUCTION, {'releases': [summary(17, 'NOT_SENT_FOR_REVIEW', 'production')]}),
+                                (QA, {'releases': [summary(17, 'IN_REVIEW', 'qa')]}),
+                                (TRACKS, {'tracks': [track(14), {'track': 'production'}]})):
+            api = Play()
+            replies = iter([api.responses['GET', endpoint], value])
+            api.responses['GET', endpoint] = lambda _: next(replies)
+            with self.subTest(endpoint=endpoint), self.assertRaises(PlayError):
+                publish(api, 14, AAB)
+            self.assertIn(('POST', UPLOAD), api.routes())
+            self.assertNotIn(('POST', COMMIT), api.routes())
+            self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
 
     def test_future_release_uses_current_track(self):
         self.api.responses['GET', REVIEWS] = {'releases': [summary(14)]}

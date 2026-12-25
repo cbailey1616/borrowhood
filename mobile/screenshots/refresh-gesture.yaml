@@ -1,9 +1,7 @@
 appId: com.borrowhood.app
 ---
-- launchApp:
-    stopApp: true
-    arguments:
-      BorrowhoodCaptureScreen: ${CAPTURE_SCREEN}
+# capture.py launches the selected screen with simctl before this flow.
+# Wait for the remount when requested, then exercise a real native swipe.
 - extendedWaitUntil:
     visible:
       id: RefreshCapture.ready
