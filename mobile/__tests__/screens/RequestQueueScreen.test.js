@@ -23,6 +23,14 @@ beforeEach(()=>{
 async function review(screen, name = 'Alex') {
  fireEvent.press(await screen.findByLabelText(`Review ${name}'s request`));
 }
+it('uses only the visible first name for the queue avatar',async()=>{
+ api.getRequestQueue.mockResolvedValue({listing:{id:'item-1',title:'Drill',isAvailable:true,status:'active'},
+  requests:[{...item,borrower:{...item.borrower,lastName:'Jones'}}]});
+ const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
+ await screen.findByText('Alex');
+ expect(screen.getByText('A')).toBeTruthy();
+ expect(screen.queryByText('AJ')).toBeNull();
+});
 it('opens a single review sheet for the request and keeps messaging and profile separate from approval',async()=>{
  const screen=render(<Screen route={{params:{listingId:'item-1'}}} navigation={navigation}/>);
  await screen.findByText('Alex');

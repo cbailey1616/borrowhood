@@ -1,5 +1,5 @@
 import RequestFields from '../components/RequestFields';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import useFormDraft from '../hooks/useFormDraft';
 import useNavigationTask from '../hooks/useNavigationTask';
 import DraftStatus from '../components/DraftStatus';
@@ -7,12 +7,16 @@ import usePostAudiences from '../hooks/usePostAudiences';
 import SharingPicker from '../components/SharingPicker';
 import PostingRules, { showPostWarning } from '../components/PostingRules';
 import { postReceipt, returnWithReceipt } from '../utils/postReceipt';
-import { localDate, requestDatePreset, requestDeadlineLabel } from '../utils/requestForm';
+import {
+  localDate, requestDatePreset, requestDeadlineLabel, hasRequestContent,
+  defaultRequestExpiry, refreshRequestDates,
+} from '../utils/requestForm';
 import {
   View,
   Text,
   StyleSheet,
   Keyboard,
+  AppState,
   ActivityIndicator,
   Platform,
 } from 'react-native';
@@ -48,6 +52,12 @@ export default function CreateRequestScreen({ navigation, route }) {
   const projectItemId = PROJECT_ITEM_ID.test(route?.params?.projectItemId) ? route.params.projectItemId : undefined;
   const requestSource = route?.params?.projectItemId ? `project.${route.params.projectItemId}` : route?.params?.initialTitle ? `idea.${route.params.initialTitle}` : 'new';
   const draftScope = user?.id ? `${user.id}.request.${requestSource}` : null;
+  const [datesAdjusted, setDatesAdjusted] = useState(false);
+  const normalizeDraft = useCallback(stored => {
+    const next = refreshRequestDates(stored);
+    setDatesAdjusted(next !== stored);
+    return next;
+  }, []);
   const [formData, setFormData, draft] = useFormDraft(draftScope, {
     type: 'item',
     photoUri: null,
@@ -58,8 +68,8 @@ export default function CreateRequestScreen({ navigation, route }) {
     neededFrom: '',
     neededUntil: '',
     expiresIn: '1w',
-    customExpiry: new Date(Date.now() + 86400000).toISOString(),
-  });
+    customExpiry: defaultRequestExpiry(),
+  }, { hasContent: hasRequestContent, normalizeDraft });
   const [showDetails, setShowDetails] = useState(false);
   const [rangePicker, setRangePicker] = useState(null);
   const audience = usePostAudiences({ user, navigation, formData, setFormData, draft, request: true,
@@ -72,6 +82,21 @@ export default function CreateRequestScreen({ navigation, route }) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const customExpiryDate = new Date(formData.customExpiry);
   const disabled = isSubmitting || Boolean(audience.problem) || !draft.ready;
+
+  // A form can stay mounted overnight while the app is in the background.
+  useEffect(() => {
+    if (!draft.ready || isSubmitting) return;
+    const subscription = AppState.addEventListener('change', status => {
+      if (status !== 'active') return;
+      const next = refreshRequestDates(formData);
+      if (next === formData) return;
+      setFormData(next, { markChanged: false });
+      setDatesAdjusted(true);
+      setRangePicker(null);
+      setShowDatePicker(false);
+    });
+    return () => subscription.remove();
+  }, [draft.ready, isSubmitting, formData, setFormData]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -98,6 +123,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       ? formData.datePreset : 'custom';
   const chooseDate = key => {
     Keyboard.dismiss();
+    setDatesAdjusted(false);
     setShowDatePicker(false);
     if (key === 'custom') return setRangePicker('neededFrom');
     setRangePicker(null);
@@ -109,9 +135,11 @@ export default function CreateRequestScreen({ navigation, route }) {
   const handleSubmit = async () => {
     if (disabled || submitting.current) return;
     const isCurrent = startNavigationTask();
-    if ((formData.expiresIn === 'custom' && customExpiryDate <= new Date()) || (formData.neededUntil && formData.neededUntil < localDate(new Date()))) {
-      setShowDetails(true);
-      return showError({ message: 'This draft’s dates have passed. Choose new dates before posting.' });
+    const currentDates = refreshRequestDates(formData);
+    if (currentDates !== formData) {
+      setFormData(currentDates, { markChanged: false });
+      setDatesAdjusted(true);
+      return showError({ message: 'Some dates have passed. Review the updated dates before posting.' });
     }
     const errors = {
       title: formData.title.trim().length < 3,
@@ -184,6 +212,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       extraScrollHeight={Platform.OS === 'ios' ? 20 : 0}
     >
       <DraftStatus draft={draft} quiet />
+      {draft.restored && !draft.error && <Text style={styles.hint}>Wanted draft restored.</Text>}
 
       <RequestFields formData={formData} updateField={updateField} titleRef={titleRef}
         titleError={fieldErrors.title} disabled={isSubmitting}>
@@ -225,6 +254,7 @@ export default function CreateRequestScreen({ navigation, route }) {
       {/* Date Range */}
       <View style={styles.section}>
         <Text maxFontSizeMultiplier={1.4} style={styles.label}>When do you need it?</Text>
+        {datesAdjusted && <Text accessibilityLiveRegion="polite" style={styles.hint}>Past dates were reset. Check the timing before posting.</Text>}
         <View style={styles.options}>
           {DATE_OPTIONS.map(([key, label]) => {
             const selected = selectedDate === key;
@@ -275,11 +305,16 @@ export default function CreateRequestScreen({ navigation, route }) {
                 key={opt.value} accessibilityRole="radio" accessibilityState={{ checked: isSelected }}
                 style={[styles.option, isSelected && styles.optionActive]}
                 onPress={() => {
-                  updateField('expiresIn', opt.value);
+                  setDatesAdjusted(false);
                   if (opt.value === 'custom') {
+                    // Even a draft with the standard 1-week expiry can carry
+                    // a months-old, unused date in its custom date picker.
+                    setFormData(previous => ({ ...previous, expiresIn: 'custom',
+                      customExpiry: new Date(previous.customExpiry) > new Date()
+                        ? previous.customExpiry : defaultRequestExpiry() }));
                     Keyboard.dismiss();
                     setShowDatePicker(true);
-                  }
+                  } else updateField('expiresIn', opt.value);
                 }}
                 haptic="selection"
               >

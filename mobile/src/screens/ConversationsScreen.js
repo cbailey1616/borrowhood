@@ -1,5 +1,6 @@
 import RefreshControl from '../components/HapticRefreshControl';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import LayeredCard from '../components/LayeredCard';
 import { communityMessageContent } from '../utils/communityChatPhoto';
 import { messagePresentation } from '../utils/conversationContext';
@@ -9,7 +10,6 @@ import {
   Text,
   StyleSheet,
   FlatList,
-  Image,
 } from 'react-native';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
@@ -86,10 +86,12 @@ export default function ConversationsScreen({ navigation, onRead, selectedId, on
         }}
       >
         <View style={styles.avatarContainer}>
-          <ShimmerImage placeholderIcon={item.kind === 'community' ? 'people' : 'person'}
-            source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }}
-            style={styles.avatar}
-          />
+          {item.kind === 'community' ? (
+            <ShimmerImage placeholderIcon="people" source={{ uri: item.photoUrl || item.otherUser?.profilePhotoUrl || null }} style={styles.avatar} />
+          ) : (
+            <NeighborAvatar name={[item.otherUser?.firstName, item.otherUser?.lastName].filter(Boolean).join(' ')}
+              userId={item.otherUser?.id} uri={item.photoUrl || item.otherUser?.profilePhotoUrl} size={50} style={styles.avatar} />
+          )}
           {item.unreadCount > 0 && (
             <View style={styles.unreadBadge}>
               <Text maxFontSizeMultiplier={1.4} style={styles.unreadCount}>

@@ -2,7 +2,7 @@ import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
 import { runWhenIdle } from '../utils/runWhenIdle';
 import useReduceMotion from '../hooks/useReduceMotion';
-import { listingIcon } from '../utils/listingPresentation';
+import { listingIcon, shortAuthorName } from '../utils/listingPresentation';
 import { listingAvailability } from '../utils/listingAvailability';
 import ActionButton from '../components/ActionButton';
 import FeedEmptyState from '../components/FeedEmptyState';
@@ -51,6 +51,7 @@ import ActionSheet from '../components/ActionSheet';
 import WoodlandHeader from '../components/WoodlandHeader';
 import { SkeletonCard } from '../components/SkeletonLoader';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useAuth } from '../context/AuthContext';
 import { haptics } from '../utils/haptics';
 import api from '../services/api';
@@ -574,16 +575,11 @@ export default function FeedScreen({ navigation, route }) {
     );
     const author = item.user || {};
     const reputation = memberReputation(author);
-    const name = `${author.firstName || 'Neighbor'}${author.lastName ? ` ${author.lastName.charAt(0)}.` : ''}`;
-    const initials = `${name.charAt(0)}${author.lastName?.charAt(0) || ''}`.toUpperCase();
+    const name = shortAuthorName(author);
     const inlineTime = !!time && tileWidth >= 340 && fontScale <= 1.1 && !reputation?.rank;
     return (
       <View style={[styles.tileFooterRow, compact && styles.ribbonAuthor]}>
-        {author.profilePhotoUrl
-          ? <ShimmerImage source={{ uri: author.profilePhotoUrl }} placeholderIcon="person" style={styles.sellerAvatar} />
-          : <View style={[styles.sellerAvatar, styles.avatarFallback]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Text maxFontSizeMultiplier={1.4} style={styles.avatarInitial}>{initials}</Text>
-            </View>}
+        <NeighborAvatar name={name} userId={author.id} uri={author.profilePhotoUrl} size={32} />
         <View style={styles.authorNameAndBadge}>
           <View style={[styles.byline, inlineTime && styles.inlineByline]}>
             <Text style={styles.tileFooterText} numberOfLines={1}>{item.isOwner ? 'Your post' : name}</Text>
@@ -1212,7 +1208,6 @@ const styles = StyleSheet.create({
   typeTabIndicator: { position: 'absolute', bottom: 0, left: 0, height: 2, borderRadius: RADIUS.full, backgroundColor: COLORS.primary },
   typeTabText: { ...TYPOGRAPHY.footnote, fontFamily: 'DMSans_500Medium', fontWeight: '500', color: COLORS.textSecondary },
   typeTabTextActive: { fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.primaryDark },
-  sellerAvatar: { width: 32, height: 32, borderRadius: RADIUS.full },
   requestIcon: { width: 40, height: 40, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
   requestTitle: { ...TYPOGRAPHY.title2, lineHeight: 29, fontWeight: '600', fontFamily: 'DMSans_600SemiBold', },
   availabilityText: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary, marginLeft: 'auto' },
@@ -1464,8 +1459,6 @@ const styles = StyleSheet.create({
   tileFooterRow: {
     marginTop: SPACING.md, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 32,
   },
-  avatarFallback: { backgroundColor: COLORS.accentMuted, alignItems: 'center', justifyContent: 'center' },
-  avatarInitial: { ...TYPOGRAPHY.label, color: COLORS.accent },
   byline: { minWidth: 0, flexShrink: 1, alignItems: 'flex-start' },
   inlineByline: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   authorNameAndBadge: {

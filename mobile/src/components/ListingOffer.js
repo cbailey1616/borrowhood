@@ -4,6 +4,24 @@ import ListingTypeIcon from './ListingTypeIcon';
 import { isSaleListing } from '../utils/directFee';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 
+// Keep the owner’s offer and price together, with the full unit spoken aloud.
+export function ListingOfferLine({ listing }) {
+  const { amount, unit } = listingPrice(listing);
+  const price = amount.replace(/\.00$/, '');
+  let label;
+  if (amount === 'Free') label = `Free ${unit}`;
+  else if (isSaleListing(listing)) label = `For sale · ${price}`;
+  else if (unit === 'flat fee') label = `Borrow for ${price} flat`;
+  else label = `Borrow for ${price} ${unit}`;
+
+  return <View accessible accessibilityLabel={label} style={styles.line}>
+    <ListingTypeIcon listing={listing} illustrated size={18} />
+    <Text maxFontSizeMultiplier={1.4} style={styles.lineText}>
+      {label.replace(' per ', '/')}
+    </Text>
+  </View>;
+}
+
 // Free listings need one badge. Paid listings also need the amount and unit.
 export default function ListingOffer({ listing, alignment = 'start', showPrice = true, plain = false, inline = false }) {
   const price = listingPrice(listing);
@@ -19,6 +37,8 @@ export default function ListingOffer({ listing, alignment = 'start', showPrice =
 }
 
 const styles = StyleSheet.create({
+  line: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, maxWidth: '100%' },
+  lineText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flexShrink: 1 },
   offer: { gap: SPACING.sm, alignItems: 'flex-start' },
   end: { alignItems: 'flex-end' },
   inlineOffer: { maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },

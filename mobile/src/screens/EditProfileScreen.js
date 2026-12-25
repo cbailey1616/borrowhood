@@ -1,5 +1,5 @@
 import TextInput from '../components/AppTextInput';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useCallback, useRef, useState } from 'react';
 import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import {
@@ -75,7 +75,7 @@ export default function EditProfileScreen({ navigation }) {
     try {
       await Linking.openURL('mailto:chris@borrowhood.net?subject=Verified%20profile%20correction');
     } catch {
-      showError({ message: 'Email chris@borrowhood.net to correct your verified name or town. Please don’t email a copy of your ID.' });
+      showError({ message: 'Email chris@borrowhood.net to correct your name or town. Please don’t email a copy of your ID.' });
     }
   };
 
@@ -151,10 +151,8 @@ export default function EditProfileScreen({ navigation }) {
         extraScrollHeight={Platform.OS === 'ios' ? 20 : 0}
       >
         <View style={styles.avatarSection}>
-          <ShimmerImage placeholderIcon="person"
-            source={{ uri: selectedPhoto || user?.profilePhotoUrl || null }}
-            style={styles.avatar}
-          />
+          <NeighborAvatar name={formData.displayName.trim() || [formData.firstName, formData.lastName].filter(Boolean).join(' ')}
+            userId={user?.id} uri={selectedPhoto || user?.profilePhotoUrl} size={100} />
           <ActionButton disabled={isLoading} label="Change photo" icon="camera-outline" style={styles.changePhotoButton} onPress={handleChangePhoto} />
           {selectedPhoto && (
             <Text style={styles.photoHint}>New photo will be saved when you save changes</Text>
@@ -166,7 +164,7 @@ export default function EditProfileScreen({ navigation }) {
             <View style={styles.verifiedBanner}>
               <View style={styles.row}>
                 <Ionicons name="lock-closed-outline" size={18} color={COLORS.primary} illustrated={false} />
-                <Text style={styles.verifiedBannerText}>Your legal name and town are locked after verification.</Text>
+                <Text style={styles.verifiedBannerText}>Your first name, last name, and town are locked after verification.</Text>
               </View>
               <HapticPressable accessibilityRole="link" accessibilityHint="Opens an email to Borrowhood support"
                 onPress={requestCorrection} style={styles.correction}>
@@ -304,12 +302,6 @@ const styles = StyleSheet.create({
   avatarSection: {
     alignItems: 'center',
     paddingVertical: SPACING.xl,
-  },
-  avatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: COLORS.primaryMuted,
   },
   changePhotoButton: {
     marginTop: SPACING.md,

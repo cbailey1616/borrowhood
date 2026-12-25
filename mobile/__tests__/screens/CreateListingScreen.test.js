@@ -205,6 +205,43 @@ describe('CreateListingScreen', () => {
     expect(screen.getByText('Resume unfinished item')).toBeTruthy();
     screen.unmount();
     expect(saveDraft).not.toHaveBeenCalled();
+    expect(deleteDraft).not.toHaveBeenCalled();
+  });
+  it('ignores empty stored items and never saves category, audience or whitespace alone', async () => {
+    readDraft.mockResolvedValueOnce({ categoryId: 'cat-1', description: '  ', photos: [], visibility: ['town'] });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByHintText('Visible to Friends.');
+    expect(screen.queryByText('Resume unfinished item')).toBeNull();
+    fireEvent.press(screen.getByLabelText(/Edit item details/));
+    fireEvent.press(screen.getByText('Select a category'));
+    fireEvent.press(screen.getByText('Tools'));
+    fireEvent.changeText(screen.getByLabelText('Listing title'), '   ');
+    fireEvent.press(screen.getByLabelText('Friends'));
+    expect(screen.getByLabelText('Save as draft')).toBeDisabled();
+    screen.unmount();
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+  it.each([
+    { photos: ['file:///tool.jpg'] }, { description: 'Excellent condition' },
+    { listingType: 'sell', salePrice: '25' }, { chargeFee: true, directFeeAmount: '5' },
+  ])('keeps unfinished item content without a title: %j', async fields => {
+    readDraft.mockResolvedValueOnce(fields);
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByText('Resume unfinished item'));
+    expect(screen.getByLabelText('Save as draft')).toBeEnabled();
+  });
+  it('clears the saved item when a resumed title is erased even with a category selected', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'My drill', categoryId: 'cat-1' });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByText('Resume unfinished item'));
+    fireEvent.changeText(screen.getByLabelText('Listing title'), ' ');
+    expect(screen.getByLabelText('Save as draft')).toBeDisabled();
+    screen.unmount();
+    expect(deleteDraft).toHaveBeenCalledWith('user-1.item.new');
+    expect(saveDraft).not.toHaveBeenCalled();
   });
   it('uses neighborhood when town is not available', async () => {
     api.getCommunities.mockResolvedValue([{ id: 'community-1' }]);

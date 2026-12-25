@@ -136,6 +136,24 @@ describe('MyItemsScreen', () => {
     for (const text of ['Sold bike', 'Claimed books', 'Good']) expect(screen.queryByText(text)).toBeNull();
   });
 
+  it.each([
+    [{ listingType: 'giveaway', directFee: { amount: 2, unit: 'day' } }, 'Free to keep'],
+    [{ listingType: 'lend' }, 'Free to borrow'],
+    [{ listingType: 'lend', directFee: { amount: 1, unit: 'day' } }, 'Borrow for $1/day', 'Borrow for $1 per day'],
+    [{ listingType: 'lend', directFee: { amount: 2.5, unit: 'hour' } }, 'Borrow for $2.50/hour', 'Borrow for $2.50 per hour'],
+    [{ listingType: 'lend', directFee: { amount: 5, unit: 'flat' } }, 'Borrow for $5 flat'],
+    [{ listingType: 'lend', isFree: false, pricePerDay: 3 }, 'Borrow for $3/day', 'Borrow for $3 per day'],
+    [{ listingType: 'sell', directFee: { amount: 20, unit: 'flat' } }, 'For sale · $20'],
+    [{ listingType: 'sell' }, 'For sale · Ask for price'],
+  ])('combines the illustrated offer and price on the item for %j', async (offer, label, spoken = label) => {
+    api.getMyListings.mockResolvedValue([{ id: '1', title: 'Ladder', status: 'active', isAvailable: true, ...offer }]);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByLabelText(spoken)).toBeTruthy();
+    expect(screen.queryByText(/^\$[\d.]+$/)).toBeNull();
+  });
+
   it('shows the borrower, return date, pending requests, and audience directly on an item', async () => {
     api.getMyListings.mockResolvedValue([{ id: 'ladder', title: 'Extension ladder', status: 'active',
       listingType: 'lend', isAvailable: false, availabilityStatus: 'borrowed', pendingRequests: 2,

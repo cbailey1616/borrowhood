@@ -11,6 +11,7 @@ jest.mock('../../src/components/ComposerKeyboardView', () => ({children}) => <>{
 const community = { id:'hood', name:'Maple Grove', role:'organizer', memberCount:4, communityType:'town' };
 beforeEach(()=>{
  mockUser.id='me';
+ delete mockUser.isAdmin;
  jest.clearAllMocks();useFocusEffect.mockImplementation(cb=>React.useEffect(cb,[cb]));
  api.getCommunities.mockResolvedValue([community]);
  api.getCommunityChatSummary.mockResolvedValue({lastMessage:null,unreadCount:0});
@@ -136,16 +137,43 @@ it('opens the items feed for the selected neighborhood',async()=>{
  fireEvent.press(await screen.findByLabelText('Neighborhood items'));
  expect(navigation.navigate).toHaveBeenCalledWith('Main',{screen:'Feed',params:{neighborhoodItems:{id:'hood',name:'Maple Grove',requestId:expect.any(String)}}});
 });
-it.each(['organizer','member'])('shows one Manage entry only for an organizer (%s)',async role=>{
+it.each([
+ ['organizer',false,true],
+ ['member',true,true],
+ ['member',false,false],
+])('only shows the management row for authorized users (%s, admin=%s)',async (role,isAdmin,allowed)=>{
+ mockUser.isAdmin=isAdmin;
  api.getCommunities.mockResolvedValue([{...community,role}]);
  const screen=render(<Screen navigation={navigation}/>);
  await screen.findByText('Maple Grove');
- const Header=navigation.setOptions.mock.calls.at(-1)[0].header;
- const header=render(<Header navigation={navigation}/>);
- if(role==='organizer'){
-  fireEvent.press(header.getByLabelText('Manage neighborhood'));
+ expect(navigation.setOptions).not.toHaveBeenCalledWith(expect.objectContaining({header:expect.any(Function)}));
+ const rows=screen.queryAllByRole('button',{name:'Manage neighborhood'});
+ expect(rows).toHaveLength(allowed?1:0);
+ if(allowed){
+  expect(screen.getByText('Members, announcements, and details.')).toBeTruthy();
+  fireEvent.press(rows[0]);
   expect(navigation.navigate).toHaveBeenCalledWith('CommunitySettings',{id:'hood'});
- }else expect(header.queryByText('Manage')).toBeNull();
+ }
+});
+it('keeps the announcement and management permissions scoped to the selected neighborhood',async()=>{
+ api.getCommunities.mockResolvedValue([
+  {...community,role:'member',announcement:'  '},
+  {...community,id:'second',name:'Oak Lane',announcement:'  Block party Sunday  '},
+ ]);
+ const screen=render(<Screen navigation={navigation}/>);
+ await screen.findByText('Say hello to your neighbors.');
+ expect(screen.queryByText('Announcement')).toBeNull();
+ expect(screen.queryByLabelText('Manage neighborhood')).toBeNull();
+ fireEvent.press(screen.getByRole('button',{name:'Oak Lane'}));
+ await screen.findByText('Say hello to your neighbors.');
+ expect(screen.getAllByText('Announcement')).toHaveLength(1);
+ expect(screen.getByText('Block party Sunday')).toBeTruthy();
+ fireEvent.press(screen.getByLabelText('Manage neighborhood'));
+ expect(navigation.navigate).toHaveBeenLastCalledWith('CommunitySettings',{id:'second'});
+ fireEvent.press(screen.getByRole('button',{name:'Maple Grove'}));
+ await screen.findByText('Say hello to your neighbors.');
+ expect(screen.queryByText('Block party Sunday')).toBeNull();
+ expect(screen.queryByLabelText('Manage neighborhood')).toBeNull();
 });
 it('shows an announcement only when one has been posted',async()=>{
  const screen=render(<Screen navigation={navigation}/>);

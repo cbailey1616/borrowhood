@@ -7,7 +7,7 @@ import { Ionicons } from './Icon';
 import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 import Animated from 'react-native-reanimated';
 import HapticPressable, { usePressCompression } from './HapticPressable';
-import ShimmerImage from './ShimmerImage';
+import NeighborAvatar from './NeighborAvatar';
 
 const TAB_ICONS = {
   Feed: { active: 'home', inactive: 'home-outline' },
@@ -25,7 +25,7 @@ const TAB_LABELS = {
   Profile: 'Profile',
 };
 
-function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCount = 0, profilePhotoUrl }) {
+function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCount = 0, profilePhotoUrl, profileName, profileId }) {
   // Keep the label and touch target steady while the illustrated icon presses in.
   const compression = usePressCompression(0.93);
   const icons = TAB_ICONS[route.name] || { active: 'ellipse', inactive: 'ellipse-outline' };
@@ -33,12 +33,12 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
   const label = TAB_LABELS[route.name] || route.name;
   const isSaved = route.name === 'Saved';
   const iconColor = isSaved ? COLORS.savedOutline : isFocused ? COLORS.primary : COLORS.textSecondary;
-  const photo = route.name === 'Profile' ? profilePhotoUrl : null;
+  const showAvatar = route.name === 'Profile' && (profilePhotoUrl || profileName);
   const icon = <Ionicons
     testID={`TabBar.${route.name}.icon`}
     name={iconName}
     size={26}
-    illustrated={isFocused}
+    illustrated
     selected={isSaved && isFocused}
     color={iconColor}
     fillColor={isSaved ? COLORS.saved : undefined}
@@ -60,9 +60,9 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
       accessibilityValue={hasUpdate ? { text: route.name === 'Feed' ? 'New posts' : `${unreadCount} unread update${unreadCount === 1 ? '' : 's'}` } : undefined}
     >
       <Animated.View testID={`TabBar.${route.name}.highlight`}
-        style={[styles.iconContainer, isFocused && !photo && styles.selectedIconContainer, compression.style]}>
-        {photo ? <View style={[styles.avatarRing, isFocused && styles.selectedAvatarRing]}>
-          <ShimmerImage source={{ uri: photo }} style={styles.avatar} placeholderIcon="person" placeholder={icon}
+        style={[styles.iconContainer, isFocused && !showAvatar && styles.selectedIconContainer, compression.style]}>
+        {showAvatar ? <View style={[styles.avatarRing, isFocused && styles.selectedAvatarRing]}>
+          <NeighborAvatar name={profileName} userId={profileId} uri={profilePhotoUrl} size={26}
             testID="TabBar.Profile.photo" accessible={false} />
         </View> : icon}
         {hasUpdate && (route.name === 'Activity'
@@ -83,7 +83,8 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
   );
 }
 
-export default function BlurTabBar({ state, descriptors, navigation, unreadCount = 0, hasNewFeed = false, profilePhotoUrl, windowInsets }) {
+export default function BlurTabBar({ state, descriptors, navigation, unreadCount = 0, hasNewFeed = false,
+  profilePhotoUrl, profileName, profileId, windowInsets }) {
   const deviceInsets = useSafeAreaInsets();
   const insets = windowInsets || deviceInsets;
   const reportHeight = useContext(BottomTabBarHeightCallbackContext);
@@ -123,6 +124,8 @@ export default function BlurTabBar({ state, descriptors, navigation, unreadCount
             hasUpdate={route.name === 'Activity' ? unreadCount > 0 : route.name === 'Feed' ? hasNewFeed : false}
             unreadCount={route.name === 'Activity' ? unreadCount : 0}
             profilePhotoUrl={profilePhotoUrl}
+            profileName={profileName}
+            profileId={profileId}
           />
         );
       })}
@@ -193,7 +196,6 @@ const styles = StyleSheet.create({
     borderColor: 'transparent', padding: 1, alignItems: 'center', justifyContent: 'center',
   },
   selectedAvatarRing: { borderColor: COLORS.primary },
-  avatar: { width: 26, height: 26, borderRadius: 13 },
   label: {
     ...TYPOGRAPHY.label,
     marginTop: 4,

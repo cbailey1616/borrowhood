@@ -16,6 +16,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
@@ -88,15 +89,10 @@ export default function SavedScreen({ navigation, embedded = false, savedOffsetR
             <ListingOffer listing={item} />
             <Text maxFontSizeMultiplier={1.4} style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
             <View style={styles.ownerRow}>
-              {item.owner?.profilePhotoUrl ? (
-                <ShimmerImage placeholderIcon="person" source={{ uri: item.owner.profilePhotoUrl }} style={styles.ownerAvatar} />
-              ) : (
-                <View style={[styles.ownerAvatar, styles.ownerAvatarPlaceholder]}>
-                  <Ionicons name="person" size={10} color={COLORS.textMuted} />
-                </View>
-              )}
+              {!item.ownerMasked && !item.previewOnly && <NeighborAvatar name={item.owner?.firstName}
+                userId={item.owner?.id} uri={item.owner?.profilePhotoUrl} size={18} style={styles.ownerAvatar} />}
               <Text maxFontSizeMultiplier={1.4} style={styles.ownerName} numberOfLines={1}>
-                {item.owner?.firstName || 'Unknown'}
+                {item.ownerMasked || item.previewOnly ? 'Identity hidden' : item.owner?.firstName || 'Unknown'}
               </Text>
             </View>
           </View>
@@ -229,10 +225,6 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 6,
     backgroundColor: COLORS.gray[700],
-  },
-  ownerAvatarPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   ownerName: {
     ...TYPOGRAPHY.caption1,

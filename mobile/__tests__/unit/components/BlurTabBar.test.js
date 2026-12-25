@@ -104,18 +104,15 @@ describe('BlurTabBar', () => {
     expect(screen.getByTestId('TabBar.Activity.badge')).toBeTruthy();
   });
 
-  it.each([0,1])('reserves the honey Ideas illustration for the selected tab, active index %i',activeIndex=>{
-    const Bar=require('../../../src/components/BlurTabBar').default;
-    const screen=render(<Bar {...createTabBarProps(activeIndex)}/>);
-    expect(screen.getByLabelText('Ideas')).toBeTruthy();
-    const source=screen.getByTestId('TabBar.Ideas.icon').props.source;
-    const svg=decodeURIComponent((Array.isArray(source)?source[0]:source).uri);
-    if (activeIndex === 1) {
-      expect(svg).toContain(COLORS.artwork.wood38);
+  it.each([0, 1, 2, 3, 4])('keeps woodland illustrations in color with tab %i selected', activeIndex => {
+    const Bar = require('../../../src/components/BlurTabBar').default;
+    const screen = render(<Bar {...createTabBarProps(activeIndex)} />);
+    const fills = { Feed: 'clay04', Ideas: 'wood38', MyItems: 'wood33', Activity: 'sage47' };
+    for (const [tab, fill] of Object.entries(fills)) {
+      const source = screen.getByTestId(`TabBar.${tab}.icon`).props.source;
+      const svg = decodeURIComponent((Array.isArray(source) ? source[0] : source).uri);
+      expect(svg).toContain(COLORS.artwork[fill]);
       expect(svg).toContain('fill-opacity="1"');
-    } else {
-      expect(svg).toContain(COLORS.textSecondary);
-      expect(svg).not.toContain(COLORS.artwork.wood38);
     }
   });
 
@@ -124,6 +121,14 @@ describe('BlurTabBar', () => {
     const props = createTabBarProps(0);
     const { getByText } = render(<BlurTabBar {...props} unreadCount={5} />);
     expect(getByText('5')).toBeTruthy();
+  });
+
+  it('uses the public name and keeps the profile tab accessible without a photo', () => {
+    const Bar = require('../../../src/components/BlurTabBar').default;
+    const screen = render(<Bar {...createTabBarProps(4)} profileName="Chris B." profileId="member-2" />);
+    expect(screen.getByText('CB')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Profile', selected: true })).toBeTruthy();
+    expect(screen.getByTestId('TabBar.Profile.photo')).toHaveStyle({ width: 26, height: 26 });
   });
 
   it('shows an unnumbered green Home dot and a green unread-update count independently', () => {

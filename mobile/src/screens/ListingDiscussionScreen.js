@@ -4,9 +4,9 @@ import MessageReactions from '../components/MessageReactions';
 import ContentSafetyActions from '../components/ContentSafetyActions';
 import { randomUUID } from 'expo-crypto';
 import DiscussionComposer from '../components/DiscussionComposer';
-import { DISCUSSION_EMOJIS, DISCUSSION_LIGHT_COLORS, sortDiscussion, removeDiscussionBranch, formatDiscussionTime, discussionInitials } from '../utils/discussionThread';
+import { DISCUSSION_EMOJIS, DISCUSSION_LIGHT_COLORS, sortDiscussion, removeDiscussionBranch, formatDiscussionTime } from '../utils/discussionThread';
 import ComposerKeyboardView from '../components/ComposerKeyboardView';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import ConversationContextCard from '../components/ConversationContextCard';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { UNSTABLE_usePreventRemove as usePreventRemove, useIsFocused } from '@react-navigation/native';
@@ -47,7 +47,6 @@ export default function ListingDiscussionScreen({ route, navigation }) {
   const isOwner = target?.isOwner;
   const { user } = useAuth();
   const [posts, setPosts] = useState([]);
-  const [failedAvatars, setFailedAvatars] = useState(new Set());
   const [reactionTarget, setReactionTarget] = useState(null);
   const reacting = useRef(false);
   const [actionTarget, setActionTarget] = useState(null);
@@ -467,12 +466,8 @@ export default function ListingDiscussionScreen({ route, navigation }) {
     const nestedId = parentId && post.replyToId !== parentId && post.replyToId;
     const source = postsById.get(nestedId);
     const profile = () => navigateFromComments('UserProfile', { id: post.user.id });
-    const avatar = post.user.profilePhotoUrl && !failedAvatars.has(post.user.profilePhotoUrl)
-      ? <ShimmerImage placeholderIcon="person" source={{ uri: post.user.profilePhotoUrl }} style={styles.avatar}
-          onError={() => setFailedAvatars(previous => new Set([...previous, post.user.profilePhotoUrl]))} />
-      : <View style={[styles.avatar, styles.fallback]} accessibilityLabel={`${name} avatar`}>
-          <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{discussionInitials(post.user)}</Text>
-        </View>;
+    const avatar = <NeighborAvatar name={name} userId={post.user.id} uri={post.user.profilePhotoUrl}
+      size={32} accessibilityLabel={`${name} avatar`} />;
     return <View testID={`Comments.row.${post.id}`} style={[styles.row, post.id === discussionId && styles.highlight]}>
       <HapticPressable onLongPress={event => openReactions(post, parentId, event)} accessible={false}
         accessibilityRole={undefined} testID={`Comments.message.${post.id}`} style={styles.message}>
@@ -655,9 +650,6 @@ const makeStyles = colors => StyleSheet.create({
   row: { marginHorizontal: SPACING.lg, paddingTop: 14, paddingBottom: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   highlight: { backgroundColor: colors.primaryMuted },
   message: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primaryMuted },
-  fallback: { alignItems: 'center', justifyContent: 'center' },
-  initials: { ...TYPOGRAPHY.buttonCaption, color: colors.primary },
   column: { flex: 1, minWidth: 0 },
   identity: { flexDirection: 'row', alignItems: 'flex-start' },
   byline: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 5 },

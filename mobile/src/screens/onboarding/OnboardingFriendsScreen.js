@@ -1,5 +1,5 @@
 import TextInput from '../../components/AppTextInput';
-import ShimmerImage from '../../components/ShimmerImage';
+import NeighborAvatar, { InitialsAvatar } from '../../components/NeighborAvatar';
 import { useState, useEffect } from 'react';
 import {
   View,
@@ -208,10 +208,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const renderUserRow = (item) => (
     <View style={styles.friendCard} key={item.id}>
       <View style={styles.friendRow}>
-        <ShimmerImage placeholderIcon="person"
-          source={{ uri: item.profilePhotoUrl || null }}
-          style={styles.friendAvatar}
-        />
+        <NeighborAvatar name={[item.firstName, item.lastName].filter(Boolean).join(' ')}
+          userId={item.id} uri={item.profilePhotoUrl} size={44} style={styles.friendAvatar} />
         <View style={styles.friendInfo}>
           <Text maxFontSizeMultiplier={1.4} style={styles.friendName}>{item.firstName} {item.lastName}</Text>
           {item.city && <Text style={styles.friendLocation}>{item.city}, {item.state}</Text>}
@@ -243,9 +241,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
 
   const renderContactRow = (contact) => (
     <View style={styles.contactRow} key={contact.id}>
-      <View style={styles.contactAvatar}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.contactInitial}>{contact.name.charAt(0).toUpperCase()}</Text>
-      </View>
+      <InitialsAvatar name={contact.name} size={40} style={styles.contactAvatar} />
       <View style={styles.friendInfo}>
         <Text maxFontSizeMultiplier={1.4} style={styles.friendName}>{contact.name}</Text>
       </View>
@@ -537,10 +533,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryMuted,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  contactInitial: {
-    ...TYPOGRAPHY.headline,
-    color: COLORS.textSecondary,
   },
   inviteButton: {
     paddingHorizontal: SPACING.md,

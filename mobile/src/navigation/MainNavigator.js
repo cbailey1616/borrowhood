@@ -30,7 +30,10 @@ export default function MainNavigator() {
     <FeedUpdateContext.Provider value={hasNewFeed}>
     <MainViewportContext.Provider value={viewport}>
     <Tab.Navigator
-      tabBar={(props) => <BlurTabBar {...props} windowInsets={insets} profilePhotoUrl={user?.profilePhotoUrl} unreadCount={badgeCounts.messages + badgeCounts.notifications} hasNewFeed={hasNewFeed} />}
+      tabBar={(props) => <BlurTabBar {...props} windowInsets={insets}
+        profileName={user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
+        profileId={user?.id} profilePhotoUrl={user?.profilePhotoUrl}
+        unreadCount={badgeCounts.messages + badgeCounts.notifications} hasNewFeed={hasNewFeed} />}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: COLORS.primary,

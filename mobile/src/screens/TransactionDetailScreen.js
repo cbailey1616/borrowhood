@@ -1,6 +1,7 @@
 import RefreshControl from '../components/HapticRefreshControl';
 import useReduceMotion from '../hooks/useReduceMotion';
 import ListingTypeIcon from '../components/ListingTypeIcon';
+import NeighborAvatar from '../components/NeighborAvatar';
 import ShimmerImage from '../components/ShimmerImage';
 import PendingRequestCard from '../components/PendingRequestCard';
 import useNavigationTask from '../hooks/useNavigationTask';
@@ -18,7 +19,6 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -455,8 +455,8 @@ export default function TransactionDetailScreen({ route, navigation }) {
             <HapticPressable pressedBackgroundColor={COLORS.cardHover}  accessibilityRole="button" style={styles.neighborRow}
               accessibilityLabel={`View ${otherPerson.firstName}'s profile`}
               onPress={() => navigation.navigate('UserProfile', { id: otherPerson.id })}>
-              {otherPerson.profilePhotoUrl ? <Image source={{ uri: otherPerson.profilePhotoUrl }} style={styles.neighborAvatar} />
-                : <View style={[styles.neighborAvatar, styles.avatarPlaceholder]}><Ionicons name="person-outline" size={30} color={COLORS.primary} /></View>}
+              <NeighborAvatar name={[otherPerson.firstName, otherPerson.lastName].filter(Boolean).join(' ')}
+                userId={otherPerson.id} uri={otherPerson.profilePhotoUrl} size={48} style={styles.neighborAvatar} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.detailText}>{roleLabel}</Text>
                 <Text style={styles.neighborName}>{otherPerson.firstName} {otherPerson.lastName}</Text>
@@ -922,11 +922,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   imagePlaceholder: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryMuted,
-  },
-  avatarPlaceholder: {
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: COLORS.primaryMuted,

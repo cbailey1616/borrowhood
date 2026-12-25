@@ -696,6 +696,7 @@ it('explains masked identities once and keeps each Town listing private', async 
     expect(screen.getByText('Get verified to see who’s lending in Town.')).toBeTruthy();
     expect(screen.getAllByText('Town listing · Identity hidden')).toHaveLength(2);
     expect(screen.queryByText('Hidden')).toBeNull();
+    expect(screen.UNSAFE_queryAllByType(require('../../src/components/NeighborAvatar').default)).toHaveLength(0);
     expect(screen.queryByTestId('Feed.save.preview')).toBeNull();
     expect(api.getDiscussions).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Apply'));
@@ -889,7 +890,7 @@ it('aligns ribbon cards with photos and long text with cards that have neither',
  const photo=await screen.findByTestId('Feed.ribbon.card.photo');
  expect(screen.queryByText('Available now')).toBeNull();
  const plain=screen.getByTestId('Feed.ribbon.card.plain');
- expect(within(photo).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
+ expect(within(screen.getByTestId('Feed.request.photo')).UNSAFE_getByType(ShimmerImage).props.contentFit).toBe('contain');
  const {StyleSheet}=require('react-native');
  expect(StyleSheet.flatten(photo.props.style).height).toBe(StyleSheet.flatten(plain.props.style).height);
  fireEvent.press(screen.getByTestId('Feed.request.photo'));

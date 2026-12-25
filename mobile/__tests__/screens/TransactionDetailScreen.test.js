@@ -265,6 +265,8 @@ describe('TransactionDetailScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Waiting for Alice');
     expect(screen.getByText('Oct 1 – Oct 6 · $12.00 flat fee')).toBeTruthy();
+    expect(screen.getByText('A')).toBeTruthy();
+    expect(screen.queryByText('AJ')).toBeNull();
     expect(screen.getByText('Your note')).toBeTruthy();
     expect(screen.getByText('Message Alice')).toBeTruthy();
     expect(screen.getByLabelText('Cancel request')).not.toHaveStyle({ backgroundColor: COLORS.danger });
@@ -280,6 +282,8 @@ describe('TransactionDetailScreen', () => {
     await screen.findByTestId('Transaction.button.support');
     expect(screen.queryByTestId('Transaction.button.message')).toBeNull();
     expect(screen.queryByLabelText("View Alice's profile")).toBeNull();
+    expect(screen.queryByText('A')).toBeNull();
+    expect(screen.queryByText('AJ')).toBeNull();
   });
   it('keeps the item context when messaging from the neighbor card', async () => {
     api.getConversations.mockResolvedValueOnce([{ id: 'chat-1', otherUser: { id: 'user-2' } }]);

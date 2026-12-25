@@ -4,6 +4,110 @@ import { readDraft, saveDraft, deleteDraft } from '../../../src/utils/draftStora
 jest.mock('../../../src/utils/draftStorage', () => ({ readDraft: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn() }));
 beforeEach(() => { jest.clearAllMocks(); readDraft.mockResolvedValue(null); saveDraft.mockResolvedValue(); deleteDraft.mockResolvedValue(); });
 
+const hasContent = draft => Boolean(draft.title?.trim() || draft.photoUri);
+
+it.each([true, false])('ignores empty stored drafts before applying defaults (auto restore: %s)', async restoreAutomatically => {
+  readDraft.mockResolvedValue({ visibility: ['private'], categoryId: 'tools' });
+  const { result, unmount } = renderHook(() => useFormDraft('a.item', { title: 'Template' }, { hasContent, restoreAutomatically }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  expect(result.current[0]).toEqual({ title: 'Template' });
+  expect(result.current[2]).toMatchObject({ saved: false, restored: false, hasPendingDraft: false });
+  unmount();
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('normalizes stored fields before restoring (auto restore: %s)', async restoreAutomatically => {
+  readDraft.mockResolvedValue({ title: 'Ladder', date: 'old' });
+  const normalizeDraft = jest.fn(draft => ({ ...draft, date: '' }));
+  const { result } = renderHook(() => useFormDraft('a.item', { title: '', extra: 'default' },
+    { hasContent, restoreAutomatically, normalizeDraft }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  if (!restoreAutomatically) act(() => result.current[2].resume());
+  expect(normalizeDraft).toHaveBeenCalledWith({ title: 'Ladder', date: 'old' });
+  expect(result.current[0]).toEqual({ title: 'Ladder', date: '', extra: 'default' });
+});
+
+it('never saves blank input, including explicit saves, and protects an unrelated draft', async () => {
+  readDraft.mockResolvedValue({ title: 'My previous item' });
+  const { result, unmount } = renderHook(() => useFormDraft('a.item', { title: '' }, { hasContent, restoreAutomatically: false }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  act(() => result.current[1]({ title: 'New idea' }));
+  act(() => result.current[1]({ title: '   ', categoryId: 'tools' }));
+  await act(async () => { expect(await result.current[2].save()).toBe(false); });
+  unmount();
+  expect(saveDraft).not.toHaveBeenCalled();
+  expect(deleteDraft).not.toHaveBeenCalled();
+});
+
+it('does not delete an unrelated saved item after a failed replacement', async () => {
+  readDraft.mockResolvedValue({ title: 'My previous item' });
+  saveDraft.mockRejectedValueOnce(new Error('full'));
+  const { result, unmount } = renderHook(() => useFormDraft('a.item', { title: '' }, { hasContent, restoreAutomatically: false }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  act(() => result.current[1]({ title: 'New idea' }));
+  await act(async () => { expect(await result.current[2].save()).toBe(false); });
+  act(() => result.current[1]({ title: '' }));
+  await act(async () => result.current[2].retry());
+  unmount();
+  expect(deleteDraft).not.toHaveBeenCalled();
+});
+
+it('removes the current autosave on close when the last photo or text is cleared', async () => {
+  const { result, unmount } = renderHook(() => useFormDraft('a.item', { title: '' }, { hasContent }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  act(() => result.current[1]({ title: '  ', photoUri: 'file:///photo.jpg' }));
+  await waitFor(() => expect(result.current[2].saved).toBe(true));
+  act(() => result.current[1]({ title: '  ', photoUri: null }));
+  unmount();
+  expect(deleteDraft).toHaveBeenCalledTimes(1);
+  expect(deleteDraft).toHaveBeenCalledWith('a.item');
+  expect(saveDraft).toHaveBeenCalledTimes(1);
+});
+
+it('queues removal behind a pending save and ignores its late completion', async () => {
+  let finish;
+  saveDraft.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { result } = renderHook(() => useFormDraft('a.item', { title: '' }, { hasContent }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  act(() => result.current[1]({ title: 'Saw' }));
+  const saving = result.current[2].save();
+  act(() => result.current[1]({ title: '' }));
+  await act(async () => result.current[2].retry());
+  expect(deleteDraft).toHaveBeenCalledWith('a.item');
+  await act(async () => { finish(); expect(await saving).toBe(false); });
+  expect(result.current[2].saved).toBe(false);
+  act(() => result.current[1]({ title: 'Drill' }));
+  await act(async () => result.current[2].retry());
+  expect(saveDraft).toHaveBeenLastCalledWith('a.item', { title: 'Drill' });
+});
+
+it('allows retrying a failed cleanup after clearing restored content', async () => {
+  readDraft.mockResolvedValue({ title: 'Old ladder' });
+  const { result } = renderHook(() => useFormDraft('a.item', { title: '' }, { hasContent }));
+  await waitFor(() => expect(result.current[2].restored).toBe(true));
+  deleteDraft.mockRejectedValueOnce(new Error('busy'));
+  act(() => result.current[1]({ title: '' }));
+  await act(async () => { expect(await result.current[2].retry()).toBe(false); });
+  expect(result.current[2].error).toBe(true);
+  await act(async () => { expect(await result.current[2].retry()).toBe(true); });
+  expect(result.current[2]).toMatchObject({ saved: false, restored: false, error: false });
+  expect(deleteDraft).toHaveBeenCalledTimes(2);
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+it('does not publish or recreate a draft cleared during upload', async () => {
+  let finish;
+  const { result } = renderHook(() => useFormDraft('a.item', { title: 'Saw' }, { hasContent }));
+  await waitFor(() => expect(result.current[2].ready).toBe(true));
+  const upload = result.current[2].prepareSubmission(result.current[0], () => new Promise(resolve => { finish = resolve; }));
+  act(() => result.current[1]({ title: '' }));
+  await act(async () => {
+    finish({ title: 'Saw' });
+    await expect(upload).rejects.toThrow('draft is empty');
+  });
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
 it('leaves photos out of a new form until the saved draft is explicitly resumed', async () => {
   const savedDraft = { title: 'Old ladder', photos: ['file:///ladder.jpg'], visibility: ['private'] };
   readDraft.mockResolvedValue(savedDraft);

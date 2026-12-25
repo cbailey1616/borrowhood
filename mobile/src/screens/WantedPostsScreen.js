@@ -1,14 +1,14 @@
 import RefreshControl from '../components/HapticRefreshControl';
+import { shortAuthorName } from '../utils/listingPresentation';
 import RequestTypeIcon from '../components/RequestTypeIcon';
 import TextInput from '../components/AppTextInput';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
-  Image,
 } from 'react-native';
 import { Ionicons } from '../components/Icon';
 import api from '../services/api';
@@ -70,13 +70,11 @@ export default function WantedPostsScreen({ navigation }) {
       <View style={[styles.cardBox, styles.card]}>
         <View style={styles.cardContent}>
           <View style={styles.cardHeader}>
-            <ShimmerImage placeholderIcon="person"
-              source={{ uri: item.requester.profilePhotoUrl || null }}
-              style={styles.avatar}
-            />
+            {!item.ownerMasked && !item.previewOnly && <NeighborAvatar name={shortAuthorName(item.requester)}
+              userId={item.requester?.id} uri={item.requester?.profilePhotoUrl} size={40} style={styles.avatar} />}
             <View style={styles.requesterInfo}>
               <Text style={styles.requesterName}>
-                {item.requester.firstName} {item.requester.lastName[0]}.
+                {item.ownerMasked || item.previewOnly ? 'Identity hidden' : shortAuthorName(item.requester)}
               </Text>
               <Text maxFontSizeMultiplier={1.4} style={styles.timeAgo}>
                 {new Date(item.createdAt).toLocaleDateString()}

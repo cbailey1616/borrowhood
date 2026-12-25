@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import LayeredCard from '../components/LayeredCard';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import HapticPressable from '../components/HapticPressable';
 import { Ionicons } from '../components/Icon';
 import { createProfileLink } from '../utils/profileLinks';
@@ -37,7 +37,7 @@ export default function MyQRCodeScreen() {
 
   return <ScrollView style={styles.container} contentContainerStyle={styles.content}>
     <LayeredCard style={styles.card}>
-      <ShimmerImage source={{ uri: user?.profilePhotoUrl }} placeholderIcon="person" style={styles.avatar} />
+      <NeighborAvatar name={name} userId={user?.id} uri={user?.profilePhotoUrl} size={64} style={styles.avatar} />
       <Text style={styles.name}>{name}</Text>
       {code ? <>
         <Image testID="MyQRCode.code" source={code} style={{ width: size, height: size }}

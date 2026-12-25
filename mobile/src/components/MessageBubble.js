@@ -2,7 +2,7 @@ import React, { forwardRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import HapticPressable from './HapticPressable';
-import ShimmerImage from './ShimmerImage';
+import NeighborAvatar from './NeighborAvatar';
 import MessageReactions from './MessageReactions';
 import { Ionicons } from './Icon';
 import SwipeToReply from './SwipeToReply';
@@ -13,7 +13,7 @@ import { CARD_SURFACE, COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/conf
 const arrival = FadeIn.duration(130);
 const MessageBubble = forwardRef(function MessageBubble({
   children, own = false, startsGroup = true, senderName, showSender = false,
-  avatarUrl, onProfile, profileAccessibilityLabel, avatarTestID, time, hideTime = false,
+  senderId, avatarUrl, onProfile, profileAccessibilityLabel, avatarTestID, time, hideTime = false,
   deleted = false, onLongPress, reactions = [], userId, onToggleReaction,
   onAddReaction, onReply, replyLabel, replyAccessibilityLabel, replyDisabled,
   onSwipeReply, animateArrival = false, reduceMotion = true,
@@ -23,10 +23,6 @@ const MessageBubble = forwardRef(function MessageBubble({
   const byline = post && startsGroup;
   const showTime = !byline && !hideTime;
   const hasReplies = !!replyLabel && replyLabel !== 'Reply';
-  const avatarStyle = post ? styles.postAvatar : styles.avatar;
-  const initials = (senderName || 'Neighbor').trim().split(/\s+/)
-    .slice(0, 2).map(part => part[0]).join('').toUpperCase();
-
   const canSwipe = !!onSwipeReply && !deleted && !replyDisabled;
   const body = <HapticPressable haptic={null} scaleDown={1} longPressHaptic="selection" accessible={quiet}
     accessibilityLabel={accessibilityLabel}
@@ -53,8 +49,7 @@ const MessageBubble = forwardRef(function MessageBubble({
     {!own && <View style={[styles.avatarSlot, quiet && styles.quietAvatarSlot]}>
       {startsGroup && <HapticPressable haptic={null} scaleDown={1} onPress={onProfile} disabled={!onProfile}
         style={[styles.avatarButton, quiet && styles.quietAvatarButton]} accessibilityLabel={profileAccessibilityLabel || `View ${senderName}’s profile`} testID={avatarTestID}>
-        <ShimmerImage source={{ uri: avatarUrl || null }} placeholderIcon="person" style={avatarStyle}
-          placeholder={<View style={[avatarStyle, styles.initialsAvatar]}><Text maxFontSizeMultiplier={1.4} style={styles.initials}>{initials}</Text></View>} />
+        <NeighborAvatar name={senderName} userId={senderId} uri={avatarUrl} size={post ? 36 : 28} />
       </HapticPressable>}
     </View>}
     <View style={[styles.column, post ? styles.postColumn : quiet && styles.quietColumn, own ? styles.outgoingColumn : styles.incomingColumn]}>
@@ -114,7 +109,6 @@ const styles = StyleSheet.create({
   incoming: { justifyContent: 'flex-start' }, outgoing: { justifyContent: 'flex-end' },
   groupStart: { marginTop: SPACING.sm },
   postColumn: { flex: 1, maxWidth: '100%' },
-  postAvatar: { width: 36, height: 36, borderRadius: RADIUS.full },
   byline: { width: '100%', flexDirection: 'row', alignItems: 'baseline', gap: SPACING.sm, flexWrap: 'wrap' },
   postName: { ...TYPOGRAPHY.buttonSmall, fontFamily: 'DMSans_600SemiBold', fontWeight: '600', color: COLORS.text, flexShrink: 1 },
   postTime: { ...TYPOGRAPHY.caption1, color: COLORS.textSecondary },
@@ -124,9 +118,6 @@ const styles = StyleSheet.create({
   incomingColumn: { alignItems: 'flex-start' }, outgoingColumn: { alignItems: 'flex-end' },
   avatarSlot: { width: 32, alignItems: 'center' },
   avatarButton: { width: 32, minHeight: 44, alignItems: 'center', paddingTop: 4 },
-  avatar: { width: 28, height: 28, borderRadius: RADIUS.full },
-  initialsAvatar: { backgroundColor: COLORS.primaryMuted, alignItems: 'center', justifyContent: 'center' },
-  initials: { ...TYPOGRAPHY.caption2, fontFamily: 'DMSans_500Medium', fontWeight: '500', color: COLORS.primaryDark },
   sender: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary, marginLeft: SPACING.sm, marginBottom: SPACING.xs },
   bubble: { ...CARD_SURFACE, maxWidth: '100%', paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, borderRadius: RADIUS.lg },
   ownBubble: { backgroundColor: COLORS.chatOwn, borderBottomRightRadius: SPACING.xs },

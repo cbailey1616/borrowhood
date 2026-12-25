@@ -7,7 +7,6 @@ import {
   Text,
   StyleSheet,
   FlatList,
-  Image,
   useWindowDimensions,
   ActivityIndicator,
   Linking,
@@ -17,6 +16,7 @@ import { inviteMessage, inviteToBorrowhood } from '../utils/invites';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import { Ionicons } from '../components/Icon';
+import NeighborAvatar, { InitialsAvatar } from '../components/NeighborAvatar';
 import HeroIcon from '../components/HeroIcon';
 import HapticPressable from '../components/HapticPressable';
 import ActionButton from '../components/ActionButton';
@@ -335,7 +335,7 @@ export default function FriendsScreen({ navigation, route }) {
     <LayeredCard style={styles.card}>
       <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.cardContent}
         onPress={() => navigation.navigate('UserProfile', { id: item.id })}>
-        <FriendAvatar uri={item.profilePhotoUrl} />
+        <FriendAvatar user={item} />
         <FriendIdentity user={item} />
       </HapticPressable>
       <HapticPressable style={styles.removeButton}
@@ -354,7 +354,7 @@ export default function FriendsScreen({ navigation, route }) {
       <LayeredCard style={[styles.card, stackPerson && styles.stacked]}>
         <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={[styles.cardContent, stackPerson && { flex: 0 }]}
           onPress={() => navigation.navigate('UserProfile', { id: item.id })}>
-          <FriendAvatar uri={item.profilePhotoUrl} />
+          <FriendAvatar user={item} />
           <FriendIdentity user={item} subtitle={subtitle} />
         </HapticPressable>
         {actionable ? (
@@ -373,7 +373,7 @@ export default function FriendsScreen({ navigation, route }) {
 
   const renderInviteItem = ({ item }) => (
     <LayeredCard style={styles.card}>
-      <FriendAvatar />
+      <InitialsAvatar name={item.name} size={52} style={styles.avatar} />
       <View style={styles.info}>
         <Text maxFontSizeMultiplier={1.4} style={styles.name} numberOfLines={2}>{item.name}</Text>
       </View>
@@ -388,7 +388,7 @@ export default function FriendsScreen({ navigation, route }) {
     <LayeredCard style={styles.requestCard}>
       <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={[styles.cardContent, styles.requestPerson]}
         onPress={() => navigation.navigate('UserProfile', { id: item.id })}>
-        <FriendAvatar uri={item.profilePhotoUrl} />
+        <FriendAvatar user={item} />
         <FriendIdentity user={item} subtitle="Wants to be your friend" />
         <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
       </HapticPressable>
@@ -664,14 +664,9 @@ function FriendIdentity({ user, subtitle }) {
   </View>;
 }
 
-function FriendAvatar({ uri }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [uri]);
-  return uri && !failed ? <Image source={{ uri }} style={styles.avatar} onError={() => setFailed(true)} /> : (
-    <View style={[styles.avatar, styles.avatarPlaceholder]}>
-      <Ionicons name="person" size={28} color={COLORS.primary} />
-    </View>
-  );
+function FriendAvatar({ user }) {
+  return <NeighborAvatar name={[user.firstName, user.lastName].filter(Boolean).join(' ')}
+    userId={user.id} uri={user.profilePhotoUrl} size={52} style={styles.avatar} />;
 }
 
 const styles = StyleSheet.create({
@@ -743,10 +738,6 @@ const styles = StyleSheet.create({
     height: 52,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.primaryMuted,
-  },
-  avatarPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   info: {
     flex: 1,

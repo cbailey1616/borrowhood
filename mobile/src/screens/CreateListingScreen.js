@@ -37,8 +37,9 @@ import ActionSheet from '../components/ActionSheet';
 import { haptics } from '../utils/haptics';
 
 const CONDITIONS = ['like_new', 'good', 'fair', 'worn'];
-const hasItemContent = item => Boolean(item.title.trim() || item.description.trim() || item.photos.length
-  || item.categoryId || item.salePrice || item.directFeeAmount);
+const hasItemContent = item => Boolean(item.title?.trim() || item.description?.trim()
+  || item.photos?.some(uri => uri?.trim())
+  || String(item.salePrice ?? '').trim() || String(item.directFeeAmount ?? '').trim());
 
 export default function CreateListingScreen({ navigation, route }) {
   const reduceMotion = useReduceMotion();
