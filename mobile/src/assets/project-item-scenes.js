@@ -1,10 +1,6 @@
 import { COLORS } from '../utils/config';
-import pantry from './items/pantry';
-import home from './items/home';
-import workshop from './items/workshop';
-import play from './items/play';
-import tech from './items/tech';
-import creative from './items/creative';
+import catalog from './items/catalog';
+
 // Original object drawings for checklist essentials. These stay recognizable
 // at thumbnail size instead of reusing a category or navigation symbol.
 const sage=COLORS.artwork.sage33, moss=COLORS.artwork.sage02, cream=COLORS.artwork.parchment02, gold=COLORS.artwork.honey11, peach=COLORS.artwork.wood36, wood=COLORS.artwork.wood06;
@@ -162,13 +158,16 @@ for(const [name,variants] of Object.entries(aliases)){
 
 // Resolve whole names, not arbitrary substrings. Draw only when requested,
 // and share a single SVG across all the names for an object.
-for (const collection of [pantry, home, workshop, play, tech, creative]) {
+for (const collection of catalog) {
   for (const [names, render] of collection) {
     const draw = () => `<g stroke-width="2.4">${render()}</g>`;
     for (const name of names.split('|')) byName.set(normalize(name), draw);
   }
 }
+// A long feed can visit thousands of distinct items. Retain a bounded
+// window of rendered SVG strings, shared across aliases of the same item.
 const cache = new Map();
+const maxCachedDrawings = 192;
 
 function itemLabel(label) {
   return label
@@ -184,6 +183,7 @@ export function projectItemSvg(label) {
   const draw = byName.get(name) || byName.get(itemLabel(name));
   if (!draw) return null;
   if (!cache.has(draw)) {
+    if (cache.size >= maxCachedDrawings) cache.delete(cache.keys().next().value);
     cache.set(draw, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><ellipse cx="48" cy="82" rx="36" ry="5" fill="${COLORS.artwork.honey37}"/><g stroke="${COLORS.artwork.ink02}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${draw()}</g></svg>`);
   }
   return cache.get(draw);

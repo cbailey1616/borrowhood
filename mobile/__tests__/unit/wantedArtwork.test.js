@@ -5,12 +5,17 @@ import { hasBorrowhoodIcon, iconSvg } from '../../src/assets/borrowhood-icons';
 import { CATEGORY_ICONS } from '../../src/utils/config';
 
 it.each([
+  ['A car charger', 'car charger'], ['Computer keyboard', 'computer keyboard'],
+  ['Looking for a USB hub', 'usb hub'], ['Can I borrow a travel suitcase?', 'suitcase'],
+  ['2 electric bikes', 'electric bike'], ['Sunflower plant', 'potted sunflower'],
+  ['ISO: a T-shirt', 'tshirt'], ['A mason jar', 'mason jar'], ['Loppers', 'loppers'],
   ['2 seltzers – any flavor', 'seltzer'], ['Looking for 2 cans of seltzer, any flavour!', 'seltzer'],
   ['ISO: 4 folding chairs for tomorrow', 'folding chairs'], ['Need a power drill please', 'drill'],
   ['Three soccer balls', 'soccer ball'], ['A dozen eggs', 'eggs'],
   ['Need a step ladder', 'ladder'], ['Can I borrow a tent for the weekend?', 'tent'],
   ['Looking for an air mattress', 'air mattress'], ['ISO: folding chair', 'folding chairs'],
 ])('recognizes the item in “%s” before using its category', (title, item) => {
+  expect(projectItemSvg(item)).toBeTruthy();
   expect(wantedArtwork(title, 'other')).toEqual(projectItemSvg(item));
 });
 
@@ -43,8 +48,8 @@ it('falls back to category art or a note without treating partial matches as ite
 it.each([
   ['Tile cutter', 'tools-hardware'], ['Pasta maker', 'kitchen-cooking'],
   ['Pruners for roses', 'garden-outdoor'], ['Tennis net', 'sports-recreation'],
-  ['USB hub', 'electronics-tech'], ['Birthday decorations', 'party-events'],
-  ['Travel suitcase', 'camping-travel'], ['Toddler toys', 'kids-baby'], ['Steam mop', 'cleaning'],
+  ['USB supplies', 'electronics-tech'], ['Birthday decorations', 'party-events'],
+  ['Travel essentials', 'camping-travel'], ['Toddler toys', 'kids-baby'], ['Steam mop', 'cleaning'],
 ])('uses the general category drawing for %s without a category', (title, slug) => {
   const art = wantedArtwork('Unusual item', slug);
   expect(art).not.toEqual(wantedArtwork('Unusual item'));
@@ -56,8 +61,7 @@ it('respects the selected category and keeps vague or conflicting requests neutr
   expect(wantedArtwork('Garden tools', 'garden-outdoor')).toBe(wantedArtwork('Sprinklers'));
   expect(wantedArtwork('Pasta maker', 'party-events')).toBe(wantedArtwork('Birthday decorations'));
   expect(wantedArtwork('Garden tools')).toBe(wantedArtwork('Sprinklers'));
-  expect(wantedArtwork('Car charger')).toBe(wantedArtwork('Car jack'));
-  expect(wantedArtwork('Computer keyboard')).toBe(wantedArtwork('USB hub'));
+  expect(wantedArtwork('Car parts')).toBe(wantedArtwork('Vehicle parts'));
   expect(wantedArtwork('Tennis or camping gear')).toBe(wantedArtwork('Mystery'));
   expect(wantedArtwork('Competing', 'other')).toBe(wantedArtwork('Mystery'));
 });

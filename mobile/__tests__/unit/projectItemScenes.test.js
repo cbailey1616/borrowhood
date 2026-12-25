@@ -1,10 +1,5 @@
 import { projectItemSvg } from '../../src/assets/project-item-scenes';
-import pantry from '../../src/assets/items/pantry';
-import home from '../../src/assets/items/home';
-import workshop from '../../src/assets/items/workshop';
-import play from '../../src/assets/items/play';
-import tech from '../../src/assets/items/tech';
-import creative from '../../src/assets/items/creative';
+import catalog from '../../src/assets/items/catalog';
 import { wantedArtwork } from '../../src/assets/wanted-artwork';
 
 const everydayItems = [
@@ -42,10 +37,11 @@ it('returns null for incidental words, unknown items and inherited object keys',
   }
 });
 
-it('resolves at least 1,000 distinct names to self-contained artwork in both item and Wanted views', () => {
+it('resolves the expanded catalog to self-contained artwork in both item and Wanted views', () => {
   const names = new Set();
+  // The original checklist has another 65 drawings outside this catalog.
   const illustrations = new Set();
-  for (const entries of [pantry, home, workshop, play, tech, creative]) {
+  for (const entries of catalog) {
     for (const [group, render] of entries) {
       const aliases = group.split('|');
       const svg = projectItemSvg(aliases[0]);
@@ -58,11 +54,17 @@ it('resolves at least 1,000 distinct names to self-contained artwork in both ite
         expect(name).not.toBe('');
         expect(names.has(name)).toBe(false);
         names.add(name);
-        expect(projectItemSvg(alias)).toBe(svg);
+        expect({ alias, svg: projectItemSvg(alias) }).toEqual({ alias, svg });
         expect(wantedArtwork(alias, 'other', 'item')).toBe(svg);
       }
     }
   }
-  expect(names.size).toBeGreaterThanOrEqual(1000);
-  expect(illustrations.size).toBeGreaterThanOrEqual(250);
+  expect(names.size).toBeGreaterThanOrEqual(4000);
+  expect(illustrations.size).toBeGreaterThanOrEqual(1935);
+});
+
+it('resolves the correct alias again after a long feed evicts cached thumbnails', () => {
+  const first = projectItemSvg('bike');
+  for (const [names] of catalog.flat().slice(0, 300)) projectItemSvg(names.split('|')[0]);
+  expect(projectItemSvg('bicycle')).toBe(first);
 });

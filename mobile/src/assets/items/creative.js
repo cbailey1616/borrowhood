@@ -40,7 +40,7 @@ export default [
     r(33,10,30,32,cream,13)+r(39,16,18,27,sage,8)
     + p('M23 29H73L80 80H16Z',peach)+p('M23 29L48 52L73 29Z',cream)
     + p('M48 54C31 36 24 54 48 68C72 54 65 36 48 54Z',clay)],
-  ['school supplies|pencils|pencil|colored pencils|colouring pencils|coloring pencils|pencil case', () =>
+  ['school supplies|pencil case', () =>
     pencil(27,-15,sky)+pencil(48,0,clay)+pencil(69,15,gold)+p('M19 41H77L70 80H26Z',sage)
     +l('M22 50H74')+p('M47 71Q33 68 36 56Q48 59 47 71Q47 57 59 58Q60 69 47 71Z',cream)],
   ['notebook|notebooks|spiral notebook|notepad|journal|sketchbook|writing pad', () =>

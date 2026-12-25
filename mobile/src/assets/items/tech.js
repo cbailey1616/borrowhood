@@ -15,7 +15,7 @@ const battery = (x,y,color) => g(`translate(${x} ${y})`, r(6,-5,10,7,wood,1) + r
   + r(0,0,22,16,gold) + l('M7 8H15M11 4V12M7 46H15',2));
 
 export default [
-  ['camera|cameras|digital camera|dslr|mirrorless camera|photo camera|film camera|dslr camera', () =>
+  ['camera|cameras|digital camera|dslr|mirrorless camera|photo camera|dslr camera', () =>
     r(14,23,14,10,wood) + p('M29 31L37 17H60L67 31Z', cream) + r(9,29,78,45,sage,7)
     + r(9,42,78,21,moss,1) + glass(48,51,20) + r(69,34,11,6,gold,1)],
   ['tripod|tripods|camera tripod|phone tripod|video tripod', () =>
@@ -42,14 +42,14 @@ export default [
   ['phone|smartphone|cell phone|mobile phone|iphone|android phone|cellphone', () =>
     g('rotate(10 48 47)',r(27,8,42,76,moss,8) + r(31,14,34,61,sky,5)
       + r(41,13,14,5,ink) + c(48,41,11,gold) + l('M43 79H53',2))],
-  ['tablet|ipad|android tablet|drawing tablet|tablet computer|tablets', () =>
+  ['tablet|ipad|android tablet|tablet computer|tablets', () =>
     g('rotate(-8 45 46)',r(15,12,54,67,cream,6) + r(20,17,44,53,sky,3) + c(42,74,2,ink)
       + l('M29 39L41 26M29 47L49 26',2))
     + p('M52 78L55 64L80 32L87 37L63 69Z',gold)+l('M55 64L63 69')],
   ['printer|printers|inkjet printer|laser printer|photo printer|color printer', () =>
     r(24,10,48,29,cream,2) + r(9,29,78,38,sage,7) + r(19,45,58,13,moss)
     + p('M25 51H71L76 80H20Z',cream) + l('M33 60H64M32 68H55') + c(75,38,3,clay)],
-  ['router|wifi router|wireless router|internet router|modem|wifi modem', () =>
+  ['router|wifi router|wireless router|internet router', () =>
     l('M15 56L9 23M81 56L87 23',5) + r(10,54,76,22,sky,6)
     + p('M26 24Q48 3 70 24M33 32Q48 18 63 32M41 40Q48 34 55 40','none',4)
     + c(48,46,2,ink) + bars(3,19,63,9,4,4,gold) + l('M60 65H76')],
@@ -65,12 +65,12 @@ export default [
   ['microphone|microphones|mic|karaoke microphone|wireless mic|vocal mic', () =>
     g('rotate(37 48 46)',p('M37 38H59L54 78H42Z',sage) + c(48,28,19,sky)
       + l('M31 28H65M48 54V61M42 75H54M41 18L55 37M55 18L41 37',2))],
-  ['usb cable|usb cord|usb charging cable|usb c cable|usb c cord|phone cable|charging cable|charging cord', () =>
+  ['usb cable|usb cord|usb charging cable|phone cable|charging cable|charging cord', () =>
     lead()+plug(24,28)+port(74,28)],
   ['hdmi cable|hdmi cord|hdmi cables|hdmi', () =>
     lead()+[24,74].map(x=>g(`translate(${x} 10)`,p('M-11 12V4L-7 0H7L11 4V12Z',gold)
       + r(-13,12,26,19,sky,3) + r(-6,31,12,6,moss,2)+l('M-6 20H6',2))).join('')],
-  ['phone charger|wall charger|usb charger|charging block|power adapter|iphone charger|usb c charger', () =>
+  ['phone charger|usb charger|charging block|power adapter|iphone charger|usb c charger', () =>
     g('rotate(-18 45 48)',l('M34 30V12M54 30V12',5)+r(19,29,50,42,cream,7)
       +bolt(44,50) + r(34,70,20,7,sky,2))],
   ['power bank|portable charger|battery pack|external battery|powerbank|portable battery', () =>
@@ -87,7 +87,7 @@ export default [
   ['sd card|memory card|micro sd card|camera memory card|sd cards', () =>
     p('M22 13H61L75 27V79H22Z',moss)+bars(4,30,16,9,6,15,gold)
     +r(28,40,41,31,cream,3)+l('M37 51H60M37 60H50')],
-  ['external hard drive|external drive|hard drive|portable hard drive|ssd|portable ssd', () =>
+  ['external hard drive|external drive|hard drive|portable hard drive|portable ssd', () =>
     r(16,15,56,65,sky,7)+circleDrive()+l('M72 64H82V35',4)+r(76,22,12,16,wood,3)+c(29,71,3,clay)],
   ['remote control|tv remote|television remote|universal remote|remote', () =>
     g('rotate(20 48 48)', r(31,9,34,74,moss,9) + c(41,20,4,clay) + c(48,39,10,cream) + c(48,39,4,gold)
