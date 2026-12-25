@@ -5,6 +5,9 @@ import { hasBorrowhoodIcon, iconSvg } from '../../src/assets/borrowhood-icons';
 import { CATEGORY_ICONS } from '../../src/utils/config';
 
 it.each([
+  ['2 seltzers – any flavor', 'seltzer'], ['Looking for 2 cans of seltzer, any flavour!', 'seltzer'],
+  ['ISO: 4 folding chairs for tomorrow', 'folding chairs'], ['Need a power drill please', 'drill'],
+  ['Three soccer balls', 'soccer ball'], ['A dozen eggs', 'eggs'],
   ['Need a step ladder', 'ladder'], ['Can I borrow a tent for the weekend?', 'tent'],
   ['Looking for an air mattress', 'air mattress'], ['ISO: folding chair', 'folding chairs'],
 ])('recognizes the item in “%s” before using its category', (title, item) => {
@@ -17,6 +20,15 @@ it('uses distinct local drawings for services and handles alternative wording', 
   expect(new Set(artwork).size).toBe(requests.length);
   expect(wantedArtwork('Looking for a house cleaner')).toBe(artwork[0]);
   expect(wantedArtwork('Pet sitter')).toBe(artwork[1]);
+});
+
+it('keeps service requests, mixed requests, and unrelated sentences out of specific item matches', () => {
+  expect(wantedArtwork('Snow shovel', null, 'service')).toBe(wantedArtwork('Snow removal'));
+  expect(wantedArtwork('Snow shovel', null, 'item')).toBe(projectItemSvg('shovel'));
+  expect(wantedArtwork('Fix my phone', null, 'service')).not.toBe(projectItemSvg('phone'));
+  expect(wantedArtwork('2 seltzers and a bag of ice')).not.toBe(projectItemSvg('seltzer'));
+  expect(wantedArtwork('Can someone bring a camera to the event?')).not.toBe(projectItemSvg('camera'));
+  expect(wantedArtwork('Piano lessons')).not.toBe(projectItemSvg('piano'));
 });
 
 it('falls back to category art or a note without treating partial matches as items', () => {

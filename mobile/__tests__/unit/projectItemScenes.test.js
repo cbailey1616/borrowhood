@@ -1,4 +1,11 @@
 import { projectItemSvg } from '../../src/assets/project-item-scenes';
+import pantry from '../../src/assets/items/pantry';
+import home from '../../src/assets/items/home';
+import workshop from '../../src/assets/items/workshop';
+import play from '../../src/assets/items/play';
+import tech from '../../src/assets/items/tech';
+import creative from '../../src/assets/items/creative';
+import { wantedArtwork } from '../../src/assets/wanted-artwork';
 
 const everydayItems = [
   'bike', 'balance bike', 'bike pump', 'stroller', 'vacuum', 'carpet cleaner',
@@ -33,4 +40,29 @@ it('returns null for incidental words, unknown items and inherited object keys',
     'constructor', '__proto__', 'toString', 'hasOwnProperty', '', null, undefined, ['bike'], Object.create(null)]) {
     expect(projectItemSvg(label)).toBeNull();
   }
+});
+
+it('resolves at least 1,000 distinct names to self-contained artwork in both item and Wanted views', () => {
+  const names = new Set();
+  const illustrations = new Set();
+  for (const entries of [pantry, home, workshop, play, tech, creative]) {
+    for (const [group, render] of entries) {
+      const aliases = group.split('|');
+      const svg = projectItemSvg(aliases[0]);
+      expect(svg).toContain(render());
+      expect(svg).not.toMatch(/undefined|NaN|href=|<image|<script/);
+      expect(illustrations.has(svg)).toBe(false);
+      illustrations.add(svg);
+      for (const alias of aliases) {
+        const name = alias.toLowerCase().replace(/[’']s\b/g, 's').replace(/[^a-z0-9]+/g, ' ').trim();
+        expect(name).not.toBe('');
+        expect(names.has(name)).toBe(false);
+        names.add(name);
+        expect(projectItemSvg(alias)).toBe(svg);
+        expect(wantedArtwork(alias, 'other', 'item')).toBe(svg);
+      }
+    }
+  }
+  expect(names.size).toBeGreaterThanOrEqual(1000);
+  expect(illustrations.size).toBeGreaterThanOrEqual(250);
 });

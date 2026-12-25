@@ -1,4 +1,10 @@
 import { COLORS } from '../utils/config';
+import pantry from './items/pantry';
+import home from './items/home';
+import workshop from './items/workshop';
+import play from './items/play';
+import tech from './items/tech';
+import creative from './items/creative';
 // Original object drawings for checklist essentials. These stay recognizable
 // at thumbnail size instead of reusing a category or navigation symbol.
 const sage=COLORS.artwork.sage33, moss=COLORS.artwork.sage02, cream=COLORS.artwork.parchment02, gold=COLORS.artwork.honey11, peach=COLORS.artwork.wood36, wood=COLORS.artwork.wood06;
@@ -112,7 +118,7 @@ const drawings={
   'leaf blower':()=>p('M16 36Q16 24 35 24H54L63 37L56 54H31Q16 52 16 36Z',sage)+p('M33 25V15H51L55 26','none','stroke-width="3"')+p('M60 36L85 48L79 59L55 48Z',gold)+e(33,38,9,9,moss)+p('M27 38H39M33 32V44'),
   'projector':()=>r(16,33,65,34,sage,7)+e(66,48,12,12,wood)+e(66,48,7,7,cream)+p('M24 41H44M24 47H44M24 53H42M25 68V74M71 68V74')+r(29,28,22,5,moss,2),
   'movie screen':()=>r(16,16,65,45,cream,1)+r(21,21,55,35,sage,1)+p('M16 16H82M48 62V76M48 76L26 83M48 76L70 83','none','stroke-width="3"')+p('M43 30L58 39L43 48Z',moss),
-  'extension cords':()=>e(43,48,26,25,gold)+e(43,48,19,18,cream)+e(43,48,12,11,gold)+p('M65 63Q84 73 82 41')+r(74,25,13,16,moss,3)+p('M77 25V18M84 25V18M19 32L11 23M9 17L16 24L8 31L1 24Z',sage),
+  'extension cords':()=>e(46,48,26,25,gold)+e(46,48,19,18,cream)+e(46,48,12,11,gold)+p('M68 63Q84 73 82 41')+r(74,25,13,16,moss,3)+p('M77 25V18M84 25V18M25 34L16 25M14 17L21 24L13 31L6 24Z',sage),
   'blankets or bean bags':()=>p('M18 63Q14 48 35 34Q45 20 66 30Q83 37 81 60Q83 79 48 81Q19 81 18 63Z',peach)+p('M36 36Q43 63 25 69M49 32Q58 51 76 55','none',`stroke="${COLORS.artwork.wood09}"`)+r(27,61,36,15,sage)+p('M31 66H59M34 70H55'),
 };
 // Match whole names only. A request for a bike repair is not a request for a bike.
@@ -153,9 +159,32 @@ const byName=new Map(Object.entries(drawings));
 for(const [name,variants] of Object.entries(aliases)){
   for(const variant of variants)byName.set(variant,drawings[name]);
 }
+
+// Resolve whole names, not arbitrary substrings. Draw only when requested,
+// and share a single SVG across all the names for an object.
+for (const collection of [pantry, home, workshop, play, tech, creative]) {
+  for (const [names, render] of collection) {
+    const draw = () => `<g stroke-width="2.4">${render()}</g>`;
+    for (const name of names.split('|')) byName.set(normalize(name), draw);
+  }
+}
+const cache = new Map();
+
+function itemLabel(label) {
+  return label
+    .replace(/^(?:iso|wanted|looking for|looking to borrow|need to borrow|need|can i borrow|in search of) /, '')
+    .replace(/^(?:a|an|one|two|three|four|five|six|a few|a couple of|\d{1,3}(?: x)?) /, '')
+    .replace(/ (?:for (?:the weekend|this weekend|today|tomorrow)|please|needed)$/, '')
+    .replace(/ (?:any (?:flavou?r|colou?r|brand|size)|any kind)$/, '');
+}
+
 export function projectItemSvg(label) {
-  if(typeof label!=='string')return null;
-  const draw=byName.get(normalize(label));
-  if(!draw)return null;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><ellipse cx="48" cy="82" rx="36" ry="5" fill="${COLORS.artwork.honey37}"/><g stroke="${COLORS.artwork.ink02}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${draw()}</g></svg>`;
+  if (typeof label !== 'string') return null;
+  const name = normalize(label);
+  const draw = byName.get(name) || byName.get(itemLabel(name));
+  if (!draw) return null;
+  if (!cache.has(draw)) {
+    cache.set(draw, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><ellipse cx="48" cy="82" rx="36" ry="5" fill="${COLORS.artwork.honey37}"/><g stroke="${COLORS.artwork.ink02}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${draw()}</g></svg>`);
+  }
+  return cache.get(draw);
 }
