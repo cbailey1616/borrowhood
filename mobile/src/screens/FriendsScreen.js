@@ -51,7 +51,7 @@ export default function FriendsScreen({ navigation, route }) {
   const [friends, setFriends] = useState([]);
   const [friendRequests, setFriendRequests] = useState([]);
   const [contactMatches, setContactMatches] = useState([]);
-  const [nonUserContacts, setNonUserContacts] = useState([]);
+  const [otherContacts, setOtherContacts] = useState([]);
   const [peopleSearch, setPeopleSearch] = useState(null);
   const [contactsError, setContactsError] = useState(false);
   const [searchVersion, setSearchVersion] = useState(0);
@@ -114,7 +114,7 @@ export default function FriendsScreen({ navigation, route }) {
     const version = ++contactVersion.current;
     setContactsError(false);
     setContactMatches([]);
-    setNonUserContacts([]);
+    setOtherContacts([]);
     setIsLoadingContacts(true);
     try {
       // Check current permission without prompting
@@ -130,9 +130,10 @@ export default function FriendsScreen({ navigation, route }) {
       setContactsPermission(permission);
       if (permission.status !== 'granted') return;
 
-      // Get contacts with phone numbers
+      // Read only the fields needed for on-device labels and phone matching.
       const { data } = await Contacts.getContactsAsync({
         fields: [Contacts.Fields.PhoneNumbers, Contacts.Fields.Name, Contacts.Fields.FirstName, Contacts.Fields.LastName],
+        sort: Contacts.SortTypes.FirstName,
       });
 
       if (version !== contactVersion.current || !data.length) return;
@@ -141,7 +142,7 @@ export default function FriendsScreen({ navigation, route }) {
       const matches = contacts.numbers.length ? await api.matchContacts(contacts.numbers) : [];
       if (version !== contactVersion.current) return;
       setContactMatches(matches.map(contacts.withSavedNames));
-      if (ENABLE_PROFILE_SHARING) setNonUserContacts(contacts.unmatched(matches));
+      setOtherContacts(contacts.unmatched(matches));
     } catch {
       if (version === contactVersion.current) setContactsError(true);
     } finally {
@@ -280,7 +281,7 @@ export default function FriendsScreen({ navigation, route }) {
   };
 
   // Saved names stay on the device. Never send the contacts filter to people search.
-  const contactsData = useMemo(() => {
+  const contactSections = useMemo(() => {
     if (!filteringContacts) return NO_RESULTS;
     const term = query.toLowerCase();
     const matchesSavedName = name => normalizeSearch(name || '').toLowerCase().includes(term);
@@ -289,18 +290,13 @@ export default function FriendsScreen({ navigation, route }) {
       if (savedName) return [{ ...person, contactName: savedName }];
       return !term || matchesName(person, term) ? [person] : [];
     });
-    const inviteContacts = nonUserContacts.filter(contact => matchesSavedName(contact.name)).map((contact, idx) => ({
-      ...contact,
-      _inviteKey: `invite-${idx}`,
-    }));
-    // Add a separator header between matched and invite sections
-    const sections = [...matches];
-    if (matches.length > 0 && inviteContacts.length > 0) {
-      sections.push({ _sectionHeader: 'Invite contacts', _inviteKey: '_section-header' });
-    }
-    sections.push(...inviteContacts);
+    const others = otherContacts.filter(contact => matchesSavedName(contact.name));
+    // A local contact ID can equal a member ID. Only server matches get profile actions.
+    const sections = [];
+    if (matches.length) sections.push({ key: 'members', title: 'On Borrowhood', data: matches });
+    if (others.length) sections.push({ key: 'local', title: 'Other contacts', data: others });
     return sections;
-  }, [filteringContacts, contactMatches, nonUserContacts, query]);
+  }, [filteringContacts, contactMatches, otherContacts, query]);
 
   const handleAddFriend = async person => {
     if (adding.current || ['pending', 'accepted'].includes(friendshipStatus(person))) return;
@@ -412,16 +408,22 @@ export default function FriendsScreen({ navigation, route }) {
   const renderContactItem = ({ item }) => renderPersonItem(item, item.contactName ? `In your contacts as “${item.contactName}”` : null);
   const renderSearchItem = ({ item }) => renderPersonItem(item, [item.city, item.state].filter(Boolean).join(', '));
 
-  const renderInviteItem = ({ item }) => (
+  const renderLocalContact = ({ item }) => (
     <LayeredCard style={styles.card}>
       <InitialsAvatar name={item.name} size={52} style={styles.avatar} />
       <View style={styles.info}>
         <Text maxFontSizeMultiplier={1.4} style={styles.name} numberOfLines={2}>{item.name}</Text>
       </View>
-      <HapticPressable style={styles.inviteButton} onPress={() => handleInvite(item)}
-        accessibilityLabel={`Invite ${item.name}`}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.inviteButtonText}>Invite by text</Text>
+      <HapticPressable style={styles.contactButton} onPress={() => switchTab('search')}
+        accessibilityLabel={`Search by name or email for ${item.name}`}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.contactButtonText}>Search</Text>
       </HapticPressable>
+      {ENABLE_PROFILE_SHARING && !!item.phone && (
+        <HapticPressable style={styles.contactButton} onPress={() => handleInvite(item)}
+          accessibilityLabel={`Invite ${item.name}`}>
+          <Text maxFontSizeMultiplier={1.4} style={styles.contactButtonText}>Invite by text</Text>
+        </HapticPressable>
+      )}
     </LayeredCard>
   );
 
@@ -474,9 +476,9 @@ export default function FriendsScreen({ navigation, route }) {
     <View style={styles.searchInputContainer}>
       <Ionicons name="search" size={18} color={COLORS.textMuted} />
       <TextInput ref={searchInputRef} style={styles.searchInput}
-        placeholder={filteringContacts ? 'Saved or profile name' : activeTab === 'friends' ? 'Name or email' : 'Search by name...'}
+        placeholder={filteringContacts ? 'Saved or profile name' : activeTab === 'friends' ? 'Name or email' : 'Search by name or email'}
         placeholderTextColor={COLORS.textMuted} testID="Friends.search.input"
-        accessibilityLabel={filteringContacts ? 'Filter contacts by saved or profile name' : activeTab === 'friends' ? 'Search Borrowhood by name or email' : 'Search people by name'}
+        accessibilityLabel={filteringContacts ? 'Filter contacts by saved or profile name' : activeTab === 'friends' ? 'Search Borrowhood by name or email' : 'Search people by name or email'}
         value={search} onChangeText={setSearch} autoFocus={activeTab === 'search'}
         returnKeyType={filteringContacts ? 'done' : 'search'} onSubmitEditing={filteringContacts ? undefined : submitSearch}
         autoCapitalize="none" autoCorrect={false} />
@@ -533,7 +535,7 @@ export default function FriendsScreen({ navigation, route }) {
         )}
       </View>
 
-      {(activeTab === 'search' || (filteringContacts && contactMatches.length > 0)) && (
+      {(activeTab === 'search' || (filteringContacts && (contactMatches.length > 0 || otherContacts.length > 0))) && (
         <View style={styles.searchContainer}>{searchField}</View>
       )}
       {((activeTab === 'contacts' && contactsError) || searchError) && (
@@ -631,14 +633,19 @@ export default function FriendsScreen({ navigation, route }) {
               <Text style={styles.emptySubtitle}>Checking your contacts...</Text>
             </View>
           ) : (
-            <FlatList keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-              data={contactsData}
-              renderItem={({ item }) =>
-                item._sectionHeader ? (
-                  <Text style={styles.sectionHeader}>{item._sectionHeader}</Text>
-                ) : item.id ? renderContactItem({ item }) : renderInviteItem({ item })
-              }
-              keyExtractor={(item) => item.id || item._inviteKey}
+            <SectionList keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+              sections={contactSections}
+              stickySectionHeadersEnabled={false}
+              renderSectionHeader={({ section }) => (
+                <View>
+                  <Text accessibilityRole="header" style={styles.sectionHeader}>{section.title}</Text>
+                  {section.key === 'local' && (
+                    <Text style={styles.contactHint}>No phone match. Try the name or email they used to sign up.</Text>
+                  )}
+                </View>
+              )}
+              renderItem={row => row.section.key === 'members' ? renderContactItem(row) : renderLocalContact(row)}
+              keyExtractor={(item, index) => String(item.id ?? index)}
               contentContainerStyle={styles.listContent}
               refreshControl={
                 <RefreshControl
@@ -648,19 +655,12 @@ export default function FriendsScreen({ navigation, route }) {
                   colors={[COLORS.spinner]}
                 />
               }
-              ListHeaderComponent={
-                <>
-                  {limitedAccess && (
-                    <View>
-                      <Text style={styles.sectionHeader}>Only selected contacts are available.</Text>
-                      {findByName}
-                    </View>
-                  )}
-                  {contactsData.length > 0 && (
-                    <Text style={styles.sectionHeader}>{contactsData[0].id ? 'On Borrowhood' : 'Invite contacts'}</Text>
-                  )}
-                </>
-              }
+              ListHeaderComponent={limitedAccess || contactsError ? (
+                <View>
+                  {limitedAccess && <Text style={styles.sectionHeader}>Only selected contacts are available.</Text>}
+                  {findByName}
+                </View>
+              ) : null}
               ListFooterComponent={
                 <HapticPressable pressedBackgroundColor={COLORS.cardHover} haptic={null} style={styles.updateAccessButton} onPress={openSettings}>
                   <Ionicons name="settings-outline" size={18} color={COLORS.primary} />
@@ -810,6 +810,7 @@ const styles = StyleSheet.create({
     maxWidth: 760,
     alignSelf: 'center',
   },
+  contactHint: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, marginBottom: SPACING.md },
   sectionHeader: {
     ...TYPOGRAPHY.bodySmall,
     fontWeight: '500',
@@ -900,7 +901,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  inviteButton: {
+  contactButton: {
     maxWidth: '45%', minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: SPACING.lg,
@@ -908,7 +909,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.lg,
     backgroundColor: COLORS.primaryMuted,
   },
-  inviteButtonText: {
+  contactButtonText: {
     ...TYPOGRAPHY.bodySmall, textAlign: 'center',
     fontWeight: '500',
     color: COLORS.primary,

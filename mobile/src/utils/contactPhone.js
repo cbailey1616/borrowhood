@@ -12,7 +12,7 @@ export function contactPhoneKey(number) {
 // used by the optional SMS action stay on this device.
 export function indexPhoneContacts(contacts) {
   const namesByPhone = new Map();
-  const invitations = [];
+  const savedContacts = [];
   for (const contact of contacts) {
     const name = contact.name?.trim() || [contact.firstName, contact.lastName].filter(Boolean).join(' ').trim();
     const keys = [];
@@ -21,13 +21,13 @@ export function indexPhoneContacts(contacts) {
       const key = contactPhoneKey(phone?.number);
       if (!key) continue;
       keys.push(key);
-      if (!namesByPhone.has(key)) {
-        namesByPhone.set(key, new Set());
-        firstPhone ||= phone.number;
-      }
+      firstPhone ||= phone.number;
+      if (!namesByPhone.has(key)) namesByPhone.set(key, new Set());
       if (name) namesByPhone.get(key).add(name);
     }
-    if (name && firstPhone) invitations.push({ id: contact.id, name, phone: firstPhone, keys });
+    // A named contact with no usable phone can still be found by manual search.
+    // Preserve separate local labels even when two records share a phone number.
+    if (name || firstPhone) savedContacts.push({ id: contact.id, name: name || firstPhone, phone: firstPhone, keys });
   }
   return {
     numbers: [...namesByPhone.keys()],
@@ -37,7 +37,7 @@ export function indexPhoneContacts(contacts) {
     },
     unmatched(matches) {
       const matched = new Set(matches.map(person => person.matchedPhone));
-      return invitations.filter(contact => !contact.keys.some(key => matched.has(key)));
+      return savedContacts.filter(contact => !contact.keys.some(key => matched.has(key)));
     },
   };
 }
