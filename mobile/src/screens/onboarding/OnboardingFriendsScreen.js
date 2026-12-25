@@ -1,5 +1,5 @@
 import NeighborAvatar, { InitialsAvatar } from '../../components/NeighborAvatar';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -42,6 +42,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [searchVersion, setSearchVersion] = useState(0);
+  const [searchFocus, setSearchFocus] = useState(0);
   const [addedFriends, setAddedFriends] = useState({});
 
   // Suggested neighbors
@@ -50,8 +51,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
 
   // Contact matching
   const [contactMatches, setContactMatches] = useState([]);
-  const [noMatches, setNoMatches] = useState(false);
-  const [phoneContacts, setPhoneContacts] = useState([]);
+  const [otherContacts, setOtherContacts] = useState([]);
+  const [limitedAccess, setLimitedAccess] = useState(false);
   const [isSyncingContacts, setIsSyncingContacts] = useState(false);
 
   const [addingFriendId, setAddingFriendId] = useState(null);
@@ -107,11 +108,11 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
   const handleSyncContacts = async () => {
     Keyboard.dismiss();
     setIsSyncingContacts(true);
-    setNoMatches(false);
     setContactMatches([]);
-    setPhoneContacts([]);
+    setOtherContacts([]);
+    setLimitedAccess(false);
     try {
-      const { status, canAskAgain } = await Contacts.requestPermissionsAsync();
+      const { status, canAskAgain, accessPrivileges } = await Contacts.requestPermissionsAsync();
       if (status !== 'granted') {
         setErrorSheet({
           visible: true,
@@ -129,7 +130,10 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
 
       // Match every usable number, even without a saved name. Names stay on the device.
       const contacts = indexPhoneContacts(data);
-      if (!contacts.numbers.length) {
+      const matches = contacts.numbers.length ? await api.matchContacts(contacts.numbers) : [];
+      const others = contacts.unmatched(matches);
+      setLimitedAccess(accessPrivileges === 'limited');
+      if (!contacts.numbers.length && !others.length) {
         setErrorSheet({
           visible: true,
           title: 'No phone numbers found',
@@ -138,11 +142,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
         return;
       }
 
-      const matches = await api.matchContacts(contacts.numbers);
       setContactMatches(matches.map(contacts.withSavedNames));
-      const invites = ENABLE_PROFILE_SHARING && !matches.length ? contacts.unmatched(matches) : [];
-      setPhoneContacts(invites);
-      setNoMatches(!matches.length && !invites.length);
+      setOtherContacts(others);
     } catch {
       setErrorSheet({ visible: true, title: 'Couldn’t check contacts', message: 'Try syncing again or search by name or email.' });
     } finally {
@@ -234,6 +235,12 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
     </View>
   );
 
+  // Focus a blank field. A saved label is never a directory search term.
+  const startManualSearch = () => {
+    setSearchQuery('');
+    setSearchFocus(value => value + 1);
+  };
+
   const renderContactRow = (contact) => (
     <View style={styles.contactRow} key={contact.id}>
       <InitialsAvatar name={contact.name} size={40} style={styles.contactAvatar} />
@@ -241,20 +248,42 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
         <Text maxFontSizeMultiplier={1.4} style={styles.friendName}>{contact.name}</Text>
       </View>
       <HapticPressable
-        style={styles.inviteButton}
-        onPress={() => handleInviteContact(contact)}
+        style={styles.addButton}
+        accessibilityLabel={`Search by name or email for ${contact.name}`}
+        onPress={startManualSearch}
         haptic="light"
       >
-        <Text maxFontSizeMultiplier={1.4} style={styles.inviteButtonText}>Invite</Text>
+        <Text maxFontSizeMultiplier={1.4} style={styles.actionButtonText}>Search</Text>
       </HapticPressable>
+      {ENABLE_PROFILE_SHARING && !!contact.phone && (
+        <HapticPressable style={styles.inviteButton} onPress={() => handleInviteContact(contact)} haptic="light">
+          <Text maxFontSizeMultiplier={1.4} style={styles.inviteButtonText}>Invite</Text>
+        </HapticPressable>
+      )}
     </View>
   );
 
-  const matchedIds = new Set(contactMatches.map(person => person.id));
-  const otherSuggestions = suggestedUsers.filter(person => !matchedIds.has(person.id));
-  const showSuggested = !showSearch && otherSuggestions.length > 0;
-  const showContactMatches = !showSearch && contactMatches.length > 0;
-  const showPhoneContacts = !showSearch && phoneContacts.length > 0 && contactMatches.length === 0;
+  const discoveryRows = useMemo(() => {
+    const matchedIds = new Set(contactMatches.map(person => person.id));
+    const neighbors = suggestedUsers.filter(person => !matchedIds.has(person.id));
+    const rows = [];
+    if (contactMatches.length) {
+      rows.push({ type: 'header', key: 'contacts-header', title: 'On Borrowhood' });
+      for (const person of contactMatches) rows.push({ ...person, type: 'user', key: `contact-${person.id}` });
+    }
+    if (neighbors.length) {
+      rows.push({ type: 'header', key: 'suggested-header', title: 'Your Neighbors' });
+      for (const person of neighbors) rows.push({ ...person, type: 'user', key: `suggested-${person.id}` });
+    }
+    if (otherContacts.length) {
+      rows.push({ type: 'header', key: 'other-header', title: 'Other contacts',
+        hint: 'No phone match. Try the name or email they used to sign up.' });
+      otherContacts.forEach((contact, index) => {
+        rows.push({ ...contact, type: 'contact', key: `phone-${contact.id ?? index}` });
+      });
+    }
+    return rows;
+  }, [contactMatches, otherContacts, suggestedUsers]);
 
   return (
     <KeyboardAvoidingView
@@ -278,6 +307,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
         </Text>
 
         <SearchBar
+          key={searchFocus}
+          autoFocus={searchFocus > 0}
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder="Search by name or email"
@@ -316,8 +347,8 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
           </View>
         )}
 
-        {!showSearch && noMatches && (
-          <Text accessibilityLiveRegion="polite" style={styles.noResults}>No matching contacts. Try searching by name or email.</Text>
+        {!showSearch && limitedAccess && (
+          <Text accessibilityLiveRegion="polite" style={styles.emptyText}>Only selected contacts are available.</Text>
         )}
 
         {/* Search results */}
@@ -344,20 +375,16 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
         ) : (
           <FlatList
             keyboardShouldPersistTaps="handled"
-            data={[
-              ...(showContactMatches ? [{ type: 'header', key: 'contacts-header', title: 'From your contacts' }] : []),
-              ...contactMatches.map(u => ({ ...u, type: 'user', key: `contact-${u.id}` })),
-              ...(showSuggested ? [{ type: 'header', key: 'suggested-header', title: 'Your Neighbors' }] : []),
-              ...otherSuggestions.map(u => ({ ...u, type: 'user', key: `suggested-${u.id}` })),
-              ...(showPhoneContacts ? [{ type: 'header', key: 'invite-header', title: 'Invite to Borrowhood' }] : []),
-              ...(showPhoneContacts ? phoneContacts.slice(0, 50).map(c => ({ ...c, type: 'contact', key: `phone-${c.id}` })) : []),
-            ]}
+            data={discoveryRows}
             keyExtractor={(item) => item.key || item.id}
             style={styles.list}
             renderItem={({ item }) => {
               if (item.type === 'header') {
                 return (
-                  <Text style={styles.sectionHeader}>{item.title}</Text>
+                  <View>
+                    <Text accessibilityRole="header" style={styles.sectionHeader}>{item.title}</Text>
+                    {item.hint && <Text style={styles.friendLocation}>{item.hint}</Text>}
+                  </View>
                 );
               }
               if (item.type === 'contact') {
@@ -368,7 +395,7 @@ export default function OnboardingFriendsScreen({ navigation, route }) {
             ListEmptyComponent={
               isLoadingSuggested ? (
                 <ActivityIndicator color={COLORS.spinner} style={styles.loader} />
-              ) : noMatches ? null : (
+              ) : (
                 <View style={styles.emptyPrompt}>
                   <Ionicons name="people-outline" size={22} color={COLORS.gray[600]} />
                   <Text style={styles.emptyText}>

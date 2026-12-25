@@ -1,6 +1,7 @@
 import React from 'react';
-import { Linking, Share } from 'react-native';
+import { FlatList, Linking, Share } from 'react-native';
 import * as Contacts from 'expo-contacts/legacy';
+import * as SMS from 'expo-sms';
 import { APP_STORE_URL } from '../../../src/utils/invites';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';
@@ -21,7 +22,7 @@ beforeEach(() => {
 });
 
 describe('OnboardingFriendsScreen', () => {
-  afterEach(() => { jest.restoreAllMocks(); });
+  afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
   const renderFriends = (params = {}) => {
     const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
     return render(<Screen navigation={mockNavigation} route={{ params }} />);
@@ -51,6 +52,7 @@ describe('OnboardingFriendsScreen', () => {
     expect(screen.getByText('In your contacts as “Coach T”')).toBeTruthy();
     expect(screen.getByText('Request sent')).toBeTruthy();
     expect(screen.getByText('Kai B.')).toBeTruthy();
+    expect(screen.getByLabelText('Search by name or email for No phone')).toBeTruthy();
     expect(screen.queryByText('Your Neighbors')).toBeNull();
     expect(api.searchUsers).not.toHaveBeenCalled();
   });
@@ -74,6 +76,35 @@ describe('OnboardingFriendsScreen', () => {
     expect(screen.getByText('No phone numbers found')).toBeTruthy();
     expect(screen.getByText('Try searching by name or email.')).toBeTruthy();
     expect(api.matchContacts).not.toHaveBeenCalled();
+  });
+
+  it('allows local entries without valid phones while skipping phone matching', async () => {
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'only-email', name: 'Hiking group', emails: [{ email: 'local@example.org' }] },
+      { id: 'short', name: 'Office', phoneNumbers: [{ number: '123' }] },
+    ] });
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(screen.getByText('Other contacts')).toBeTruthy();
+    expect(screen.getByText('Hiking group')).toBeTruthy();
+    expect(screen.getByText('Office')).toBeTruthy();
+    expect(screen.queryByText('No phone numbers found')).toBeNull();
+    expect(api.matchContacts).not.toHaveBeenCalled();
+    expect(api.searchUsers).not.toHaveBeenCalled();
+  });
+
+  it('keeps directory search available if phone matching fails', async () => {
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'work', name: 'Office', phoneNumbers: [{ number: '2025550199' }] },
+    ] });
+    api.matchContacts.mockRejectedValueOnce(new Error('offline'));
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(screen.getByText('Couldn’t check contacts')).toBeTruthy();
+    expect(screen.queryByText('Other contacts')).toBeNull();
+    expect(screen.queryByText('On Borrowhood')).toBeNull();
+    expect(input(screen)).toBeTruthy();
+    expect(api.searchUsers).not.toHaveBeenCalled();
   });
 
   it('distinguishes a failed lookup from zero results and can retry the same email', async () => {
@@ -138,15 +169,56 @@ describe('OnboardingFriendsScreen', () => {
     expect(screen.queryByText('Add friend')).toBeNull();
   });
 
-  it('still checks contacts without offering invitations or showing unmatched contacts', async () => {
-    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ id: '1', firstName: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
-    const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
-    const screen = render(<Screen navigation={mockNavigation} route={mockRoute} />);
+  it('keeps other contacts visible and searches only what the person types', async () => {
+    jest.useFakeTimers();
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'device-1', name: 'Soccer coach', phoneNumbers: [{ number: '2025550167' }], emails: [{ email: 'private@example.org' }] },
+    ] });
+    api.searchUsers.mockResolvedValueOnce([member]);
+    const screen = renderFriends();
     expect(screen.queryByTestId('Onboarding.Friends.invite')).toBeNull();
-    await act(async () => fireEvent.press(screen.getByTestId('Onboarding.Friends.syncContacts')));
-    expect(api.matchContacts).toHaveBeenCalledWith(['5551234567']);
-    expect(screen.getByText(/No matching contacts/)).toBeTruthy();
-    expect(screen.queryByText('Ava')).toBeNull();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(api.matchContacts.mock.calls).toEqual([[['2025550167']]]);
+    expect(screen.getByText('Other contacts')).toBeTruthy();
+    expect(screen.getByText('Soccer coach')).toBeTruthy();
+    expect(screen.queryByText('On Borrowhood')).toBeNull();
+    expect(screen.queryByText('Add friend')).toBeNull();
+    expect(screen.queryByText(/Invite/)).toBeNull();
+    fireEvent.press(screen.getByLabelText('Search by name or email for Soccer coach'));
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(input(screen).props.value).toBe('');
+    expect(api.searchUsers).not.toHaveBeenCalled();
+    expect(api.addFriend).not.toHaveBeenCalled();
+    expect(SMS.sendSMSAsync).not.toHaveBeenCalled();
+    fireEvent.changeText(input(screen), 'taylor@example.org');
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(api.searchUsers.mock.calls).toEqual([['taylor@example.org']]);
+    expect(screen.getByText('Taylor V.')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByText('Add friend')));
+    expect(api.addFriend.mock.calls).toEqual([[member.id]]);
+  });
+
+  it('lists all selected contacts alongside phone matches, even past 50 entries', async () => {
+    Contacts.requestPermissionsAsync.mockResolvedValueOnce({ status: 'granted', accessPrivileges: 'limited' });
+    const others = Array.from({ length: 51 }, (_, index) => ({
+      id: 'device-' + index, name: 'Neighbor ' + index, phoneNumbers: [{ number: String(2025550100 + index) }],
+    }));
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'phone-match', name: 'Coach T', phoneNumbers: [{ number: '2025550199' }] }, ...others,
+    ] });
+    api.matchContacts.mockResolvedValueOnce([{ ...member, matchedPhone: '2025550199' }]);
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(screen.getByText('Only selected contacts are available.')).toBeTruthy();
+    expect(screen.getByText('On Borrowhood')).toBeTruthy();
+    expect(screen.getByText('Taylor V.')).toBeTruthy();
+    expect(screen.getByText('Other contacts')).toBeTruthy();
+    expect(screen.getAllByText('Add friend')).toHaveLength(1);
+    // Virtualized rows after the first page are not mounted in the test renderer.
+    const rows = screen.UNSAFE_getByType(FlatList).props.data.filter(row => row.type === 'contact');
+    expect(rows).toHaveLength(51);
+    expect(rows.map(row => row.name)).toEqual(expect.arrayContaining(others.map(contact => contact.name)));
+    expect(api.searchUsers).not.toHaveBeenCalled();
     expect(screen.queryByText(/Invite/)).toBeNull();
   });
 

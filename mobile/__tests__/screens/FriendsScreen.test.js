@@ -190,8 +190,8 @@ describe('FriendsScreen', () => {
     fireEvent.press(screen.getByRole('tab', { name: 'Requests' }));
     fireEvent.press(screen.getByLabelText('Add friends'));
     fireEvent.press(screen.getByLabelText('Search people'));
-    expect(screen.getByPlaceholderText('Search by name...')).toBeTruthy();
-    fireEvent.changeText(screen.getByPlaceholderText('Search by name...'), 'Alice');
+    expect(screen.getByPlaceholderText('Search by name or email')).toBeTruthy();
+    fireEvent.changeText(screen.getByPlaceholderText('Search by name or email'), 'Alice');
     await waitFor(() => expect(api.searchUsers).toHaveBeenCalledWith('Alice'));
     await act(async () => fireEvent.press(screen.getByLabelText('Back to friends')));
     expect(screen.getByText('Good neighbors start with a hello')).toBeTruthy();
@@ -223,7 +223,7 @@ describe('FriendsScreen', () => {
     expect(Contacts.getContactsAsync).not.toHaveBeenCalled();
     expect(api.matchContacts).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Search by name or email'));
-    expect(screen.getByPlaceholderText('Search by name...').props.value).toBe('');
+    expect(screen.getByPlaceholderText('Search by name or email').props.value).toBe('');
   });
 
   it('rechecks access after returning from Settings without matching contacts on unrelated app resumes', async () => {
@@ -279,7 +279,7 @@ describe('FriendsScreen', () => {
     expect(screen.queryByText('Drew P.')).toBeNull();
     await act(async () => jest.advanceTimersByTime(400));
     fireEvent.press(screen.getByText('Search by name or email'));
-    expect(screen.getByPlaceholderText('Search by name...').props.value).toBe('');
+    expect(screen.getByPlaceholderText('Search by name or email').props.value).toBe('');
     await act(async () => jest.advanceTimersByTime(400));
     expect(api.searchUsers).not.toHaveBeenCalled();
     expect(api.matchContacts).toHaveBeenCalledTimes(1);
@@ -302,18 +302,84 @@ describe('FriendsScreen', () => {
     expect(Contacts.getPermissionsAsync).not.toHaveBeenCalled();
   });
 
-  it('offers search instead of text invites when there are no matching contacts', async () => {
+  it('shows unmatched contacts and starts a blank search without sending the saved name or email', async () => {
+    jest.useFakeTimers();
     Contacts.getPermissionsAsync.mockResolvedValueOnce({ status: 'granted' });
-    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ name: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'local-ava', name: 'Ava from soccer', phoneNumbers: [{ number: '+1 202-555-0109' }], emails: [{ email: 'private@example.org' }] },
+    ] });
     api.matchContacts.mockResolvedValueOnce([]);
+    api.searchUsers.mockResolvedValueOnce([{ id: 'ava-member', firstName: 'Avery', lastName: 'B.' }]);
     const Screen = require('../../src/screens/FriendsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
-    await screen.findByText('No matching contacts');
-    expect(api.matchContacts).toHaveBeenCalledWith(['5551234567']);
-    expect(screen.queryByText('Invite contacts')).toBeNull();
-    expect(screen.queryByLabelText('Invite Ava')).toBeNull();
-    fireEvent.press(screen.getByText('Search by name or email'));
-    expect(screen.getByPlaceholderText('Search by name...')).toBeTruthy();
+    await screen.findByText('Ava from soccer');
+    expect(api.matchContacts.mock.calls).toEqual([[['2025550109']]]);
+    expect(screen.getByText('Other contacts')).toBeTruthy();
+    expect(screen.queryByText('On Borrowhood')).toBeNull();
+    expect(screen.queryByText('No matching contacts')).toBeNull();
+    expect(screen.queryByText('Add friend')).toBeNull();
+    expect(screen.queryByText(/Invite/)).toBeNull();
+    fireEvent.changeText(screen.getByLabelText('Filter contacts by saved or profile name'), 'soccer');
+    await act(async () => jest.advanceTimersByTime(500));
+    fireEvent.press(screen.getByLabelText('Search by name or email for Ava from soccer'));
+    await act(async () => jest.advanceTimersByTime(500));
+    const field = screen.getByLabelText('Search people by name or email');
+    expect(field.props.value).toBe('');
+    expect(api.searchUsers).not.toHaveBeenCalled();
+    expect(api.addFriend).not.toHaveBeenCalled();
+    expect(SMS.sendSMSAsync).not.toHaveBeenCalled();
+    fireEvent.changeText(field, 'avery@example.org');
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(api.searchUsers.mock.calls).toEqual([['avery@example.org']]);
+    await act(async () => fireEvent.press(screen.getByLabelText('Add Avery as a friend')));
+    expect(api.addFriend.mock.calls).toEqual([['ava-member']]);
+  });
+
+  it('separates directory members and saved contacts even when device and account IDs collide', async () => {
+    Contacts.getPermissionsAsync.mockResolvedValueOnce({ status: 'granted' });
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'phone-1', name: 'Garden Club', phoneNumbers: [{ number: '2025550110' }] },
+      { id: 'sam', name: 'Pat', phoneNumbers: [{ number: '2025550111' }] },
+      { id: 'phone-2', name: 'Pat at work', phoneNumbers: [{ number: '+1 202-555-0111' }] },
+    ] });
+    api.matchContacts.mockResolvedValueOnce([
+      { id: 'sam', firstName: 'Sam', lastName: 'B.', matchedPhone: '2025550110' },
+    ]);
+    const Screen = require('../../src/screens/FriendsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
+    await screen.findByText('On Borrowhood');
+    expect(screen.getByText('Other contacts')).toBeTruthy();
+    expect(screen.getByText('In your contacts as “Garden Club”')).toBeTruthy();
+    expect(screen.getAllByText('Add friend')).toHaveLength(1);
+    expect(screen.getByLabelText('Search by name or email for Pat')).toBeTruthy();
+    expect(screen.getByLabelText('Search by name or email for Pat at work')).toBeTruthy();
+    expect(api.matchContacts.mock.calls).toEqual([[['2025550110', '2025550111']]]);
+    await act(async () => fireEvent.press(screen.getByLabelText('Add Sam as a friend')));
+    expect(api.addFriend.mock.calls).toEqual([['sam']]);
+    expect(screen.getByText('Request sent')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Search by name or email for Pat'));
+    expect(screen.getByPlaceholderText('Search by name or email').props.value).toBe('');
+    expect(api.addFriend).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(api.searchUsers).not.toHaveBeenCalled();
+  });
+
+  it('keeps contacts with no usable phone searchable locally without any number lookup', async () => {
+    Contacts.getPermissionsAsync.mockResolvedValueOnce({ status: 'granted' });
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { id: 'email-only', firstName: 'April', lastName: 'Gardener', emails: [{ email: 'private@example.org' }] },
+      { id: 'short', name: 'Desk', phoneNumbers: [{ number: '123' }] },
+    ] });
+    const Screen = require('../../src/screens/FriendsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'contacts' } }} />);
+    await screen.findByText('April Gardener');
+    expect(screen.getByText('Desk')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('Filter contacts by saved or profile name'), '  GARdener ');
+    expect(screen.queryByText('Desk')).toBeNull();
+    expect(screen.getByLabelText('Search by name or email for April Gardener')).toBeTruthy();
+    expect(screen.queryByText(/Invite/)).toBeNull();
+    expect(api.matchContacts).not.toHaveBeenCalled();
+    expect(api.searchUsers).not.toHaveBeenCalled();
   });
 
   const request = { id: 'alice', requestId: 'request-alice', firstName: 'Alice', lastName: 'Jones' };
@@ -386,7 +452,7 @@ it('distinguishes incoming and outgoing requests in search and accepts only the 
   ]);
   const Screen = require('../../src/screens/FriendsScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialTab: 'search' } }} />);
-  fireEvent.changeText(screen.getByLabelText('Search people by name'), 'Al');
+  fireEvent.changeText(screen.getByLabelText('Search people by name or email'), 'Al');
   await screen.findByText('Request sent');
   expect(screen.getByText('Add friend')).toBeTruthy();
   await act(async () => fireEvent.press(screen.getByLabelText('Accept request from Ally')));
