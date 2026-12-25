@@ -385,8 +385,11 @@ export default function CreateListingScreen({ navigation, route }) {
       )}
 
       <DraftStatus draft={draft} quiet />
-      {draft.hasPendingDraft && <HapticPressable accessibilityRole="button" onPress={draft.resume} style={styles.resumeDraft}>
-        <Text style={styles.resumeDraftText}>Resume unfinished item</Text>
+      {draft.hasPendingDraft && <HapticPressable accessibilityRole="button"
+        accessibilityLabel={draft.pendingDraftTitle ? `Continue draft, ${draft.pendingDraftTitle}` : 'Continue draft'}
+        onPress={draft.resume} style={styles.resumeDraft}>
+        <Text style={styles.resumeDraftText}>Continue draft</Text>
+        {!!draft.pendingDraftTitle && <Text numberOfLines={1} style={styles.draftTitle}>{draft.pendingDraftTitle}</Text>}
       </HapticPressable>}
 
       {/* Listing Type */}
@@ -673,8 +676,10 @@ export default function CreateListingScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  resumeDraft: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
-  resumeDraftText: { ...TYPOGRAPHY.subheadline, color: COLORS.primary },
+  resumeDraft: { minHeight: 44, maxWidth: '100%', flexDirection: 'row', alignItems: 'center',
+    alignSelf: 'flex-start', gap: SPACING.sm },
+  resumeDraftText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary, textDecorationLine: 'underline' },
+  draftTitle: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary, flexShrink: 1 },
   typeChoice: { flexGrow: 1, flexBasis: 78, minHeight: 48, padding: SPACING.sm, alignItems: 'center',
     justifyContent: 'center', borderWidth: 1, borderRadius: RADIUS.md, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   typeChoiceSelected: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },

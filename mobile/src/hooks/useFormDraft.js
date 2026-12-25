@@ -164,5 +164,9 @@ export default function useFormDraft(scope, initial, { restoreAutomatically = tr
     assertScope();
     return pending.payload;
   }, [scope, persist, update, hasContent]);
-  return [value, update, { ready, restored, error, saved, hasPendingDraft: Boolean(pendingDraft), resume, retry, save, clear, discard, prepareSubmission }];
+  // Don't expose a previous account's draft title while the new scope loads.
+  const hasPendingDraft = state.current.scope === scope && Boolean(pendingDraft);
+  const pendingDraftTitle = hasPendingDraft && typeof pendingDraft.title === 'string' ? pendingDraft.title.trim() : '';
+  return [value, update, { ready, restored, error, saved, hasPendingDraft, pendingDraftTitle,
+    resume, retry, save, clear, discard, prepareSubmission }];
 }

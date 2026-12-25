@@ -115,6 +115,7 @@ it('leaves photos out of a new form until the saved draft is explicitly resumed'
   await waitFor(() => expect(result.current[2].ready).toBe(true));
   expect(result.current[0].photos).toEqual([]);
   expect(result.current[2].hasPendingDraft).toBe(true);
+  expect(result.current[2].pendingDraftTitle).toBe('Old ladder');
   // Automatic audience defaults must not overwrite an unfinished item's photos.
   act(() => result.current[1](previous => ({ ...previous, visibility: ['town'] }), { markChanged: false }));
   await act(async () => result.current[2].retry());
@@ -124,6 +125,7 @@ it('leaves photos out of a new form until the saved draft is explicitly resumed'
   expect(result.current[0]).toEqual(savedDraft);
   expect(result.current[2].restored).toBe(true);
   expect(result.current[2].hasPendingDraft).toBe(false);
+  expect(result.current[2].pendingDraftTitle).toBe('');
   unmount();
   expect(saveDraft).not.toHaveBeenCalled();
 });
