@@ -62,7 +62,7 @@ function TabButton({ route, isFocused, onPress, onLongPress, hasUpdate, unreadCo
       <Animated.View testID={`TabBar.${route.name}.highlight`}
         style={[styles.iconContainer, isFocused && !showAvatar && styles.selectedIconContainer, compression.style]}>
         {showAvatar ? <View style={[styles.avatarRing, isFocused && styles.selectedAvatarRing]}>
-          <NeighborAvatar name={profileName} userId={profileId} uri={profilePhotoUrl} size={26}
+          <NeighborAvatar name={profileName} userId={profileId} uri={profilePhotoUrl} size={26} showIllustration
             testID="TabBar.Profile.photo" accessible={false} />
         </View> : icon}
         {hasUpdate && (route.name === 'Activity'

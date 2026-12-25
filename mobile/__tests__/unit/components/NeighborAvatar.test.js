@@ -39,6 +39,18 @@ it('uses four local woodland accents and the matching palette on compact discs',
   expect(colors.size).toBe(4);
 });
 
+it('prefers a real photo on Home and falls back to the same woodland art as the profile on error', () => {
+  const screen = render(<NeighborAvatar userId="user-123" name="Sam Lee" size={64} />);
+  const artwork = screen.UNSAFE_getByType(Image).props.source;
+  const uri = 'https://images.example/sam.jpg';
+  screen.rerender(<NeighborAvatar userId="user-123" name="Sam L." size={32} showIllustration uri={uri} testID="author" />);
+  expect(screen.getByTestId('author').props.source).toBe(uri);
+  expect(screen.queryByText('SL')).toBeNull();
+  fireEvent(screen.getByTestId('author'), 'error', { error: 'Offline' });
+  expect(screen.getByText('SL')).toBeTruthy();
+  expect(screen.UNSAFE_getByType(Image).props.source).toEqual(artwork);
+});
+
 it('keeps the same illustration by user ID while the visible name or photo changes', () => {
   const screen = render(<NeighborAvatar userId="user-123" name="Chris B." />);
   const source = screen.UNSAFE_getByType(Image).props.source;

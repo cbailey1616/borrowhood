@@ -579,7 +579,7 @@ export default function FeedScreen({ navigation, route }) {
     const inlineTime = !!time && tileWidth >= 340 && fontScale <= 1.1 && !reputation?.rank;
     return (
       <View style={[styles.tileFooterRow, compact && styles.ribbonAuthor]}>
-        <NeighborAvatar name={name} userId={author.id} uri={author.profilePhotoUrl} size={32} />
+        <NeighborAvatar name={name} userId={author.id} uri={author.profilePhotoUrl} size={32} showIllustration />
         <View style={styles.authorNameAndBadge}>
           <View style={[styles.byline, inlineTime && styles.inlineByline]}>
             <Text style={styles.tileFooterText} numberOfLines={1}>{item.isOwner ? 'Your post' : name}</Text>
@@ -955,8 +955,8 @@ export default function FeedScreen({ navigation, route }) {
             </ScrollView>
           </WoodlandHeader>
         </Animated.View>
+        {/* Refresh reorders Home. Anchoring the old first row would scroll past the new top posts. */}
         <BorrowhoodRefreshList
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           onViewableItemsChanged={onFeedViewable}
           viewabilityConfig={{ itemVisiblePercentThreshold: 50, minimumViewTime: 800 }}
           ref={listRef}

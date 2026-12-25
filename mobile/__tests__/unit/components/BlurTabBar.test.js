@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
 import { COLORS } from '../../../src/utils/config';
 import { haptics } from '../../../src/utils/haptics';
 
@@ -123,12 +124,14 @@ describe('BlurTabBar', () => {
     expect(getByText('5')).toBeTruthy();
   });
 
-  it('uses the public name and keeps the profile tab accessible without a photo', () => {
+  it.each([0, 4])('shows the woodland profile icon without a photo with tab %i selected', activeIndex => {
     const Bar = require('../../../src/components/BlurTabBar').default;
-    const screen = render(<Bar {...createTabBarProps(4)} profileName="Chris B." profileId="member-2" />);
+    const screen = render(<Bar {...createTabBarProps(activeIndex)} profileName="Chris B." profileId="member-2" />);
     expect(screen.getByText('CB')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Profile', selected: true })).toBeTruthy();
-    expect(screen.getByTestId('TabBar.Profile.photo')).toHaveStyle({ width: 26, height: 26 });
+    expect(screen.getByRole('tab', { name: 'Profile', selected: activeIndex === 4 })).toBeTruthy();
+    const avatar = screen.getByTestId('TabBar.Profile.photo');
+    expect(avatar).toHaveStyle({ width: 26, height: 26 });
+    expect(avatar.findByType(Image).props.source.uri).toMatch(/^data:image\/svg\+xml/);
   });
 
   it('shows an unnumbered green Home dot and a green unread-update count independently', () => {

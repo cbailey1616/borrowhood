@@ -3,6 +3,8 @@ import React from 'react';
 import { ActivityIndicator, AppState, FlatList, Platform, RefreshControl, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Crypto from 'expo-crypto';
+import { Image } from 'expo-image';
+import NeighborAvatar from '../../src/components/NeighborAvatar';
 import ShimmerImage from '../../src/components/ShimmerImage';
 import { COLORS } from '../../src/utils/config';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
@@ -74,6 +76,21 @@ describe('FeedScreen', () => {
     });
     fireEvent.press(screen.getByTestId('Feed.create.request'));
     await waitFor(() => expect(mockNavigation.navigate).toHaveBeenCalledWith('CreateRequest'));
+  });
+  it.each(['listing', 'request', 'ribbon'])('shows the woodland avatar on a %s without a photo', async surface => {
+    const item = { id: 'post', type: surface === 'listing' ? 'listing' : 'request',
+      title: 'Garden tools', user: { id: 'neighbor', firstName: 'Sam', lastName: 'Lee' } };
+    api.getFeed.mockResolvedValue(surface === 'ribbon'
+      ? { items: [], requests: [item], hasMore: false }
+      : { items: [item], hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByText('Garden tools');
+    if (surface === 'request') fireEvent.press(screen.getByTestId('Feed.type.requests'));
+    await screen.findByText('SL');
+    const avatar = screen.UNSAFE_getByType(NeighborAvatar);
+    expect(avatar.props.size).toBe(32);
+    expect(avatar.findByType(Image).props.source.uri).toMatch(/^data:image\/svg\+xml/);
   });
   it.each([['listing', 8, '8 comments'], ['request', 1, '1 comment'], ['ribbon', 0, '0 comments']])(
     'shows the discussion count on a %s tile', async (surface, commentCount, label) => {
@@ -696,7 +713,7 @@ it('explains masked identities once and keeps each Town listing private', async 
     expect(screen.getByText('Get verified to see who’s lending in Town.')).toBeTruthy();
     expect(screen.getAllByText('Town listing · Identity hidden')).toHaveLength(2);
     expect(screen.queryByText('Hidden')).toBeNull();
-    expect(screen.UNSAFE_queryAllByType(require('../../src/components/NeighborAvatar').default)).toHaveLength(0);
+    expect(screen.UNSAFE_queryAllByType(NeighborAvatar)).toHaveLength(0);
     expect(screen.queryByTestId('Feed.save.preview')).toBeNull();
     expect(api.getDiscussions).not.toHaveBeenCalled();
     fireEvent.press(screen.getByText('Apply'));
@@ -1221,7 +1238,7 @@ it('keeps loaded pages, request cards, ranking session, and scroll position when
   interact.mockRestore();
 });
 
-it('replaces a paginated feed with a fresh order only on manual refresh', async () => {
+it('starts the refreshed feed at the top without anchoring to the previous first post', async () => {
   const item = id => ({ id, type: 'listing', title: id, user: { id: 'neighbor', firstName: 'Sam' } });
   api.getFeed.mockResolvedValueOnce({ items: [item('First'), item('Second')], hasMore: true })
     .mockResolvedValueOnce({ items: [item('Third')], hasMore: false })
@@ -1233,8 +1250,11 @@ it('replaces a paginated feed with a fresh order only on manual refresh', async 
   const originalSession = api.getFeed.mock.calls[0][0].session;
   fireEvent(screen.getByTestId('Feed.list'), 'endReached');
   await screen.findByText('Third');
+  // Native anchoring would scroll down two rows to keep First in view.
+  expect(screen.getByTestId('Feed.list').props.maintainVisibleContentPosition).toBeUndefined();
   fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh');
   await screen.findByText('New');
+  expect(screen.getByTestId('Feed.list').props.maintainVisibleContentPosition).toBeUndefined();
   const refreshedSession = api.getFeed.mock.calls.at(-1)[0].session;
   expect(refreshedSession).not.toBe(originalSession);
   expect(screen.getByTestId('Feed.list').props.data.filter(item => item.type === 'listing').map(item => item.id)).toEqual(['Second', 'New', 'First']);

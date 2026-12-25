@@ -55,13 +55,13 @@ function initialsFor(name) {
 
 const frame = size => ({ width: size, height: size, borderRadius: size / 2 });
 
-export function InitialsAvatar({ name, userId, size = 40, style, testID, accessibilityLabel, ...props }) {
+export function InitialsAvatar({ name, userId, size = 40, style, showIllustration, testID, accessibilityLabel, ...props }) {
   const display = (name || '').trim().normalize('NFC');
   const initials = initialsFor(display);
   const palette = paletteFor(String(userId ?? '').trim() || display.toLowerCase());
   const width = StyleSheet.flatten(style)?.width;
   const diameter = typeof width === 'number' ? width : size;
-  const illustrated = initials && diameter >= 40;
+  const illustrated = initials && (showIllustration ?? diameter >= 40);
   return (
     <View testID={testID} accessible={Boolean(accessibilityLabel)} accessibilityLabel={accessibilityLabel}
       accessibilityRole="image" {...props}
@@ -78,12 +78,12 @@ export function InitialsAvatar({ name, userId, size = 40, style, testID, accessi
   );
 }
 
-export default function NeighborAvatar({ name, userId, uri, size = 40, style, testID, accessibilityLabel,
+export default function NeighborAvatar({ name, userId, uri, size = 40, style, showIllustration, testID, accessibilityLabel,
   accessible = Boolean(accessibilityLabel), ...props }) {
   return <ShimmerImage {...props} source={{ uri }} style={[frame(size), style]} placeholderIcon="person"
     accessible={accessible} accessibilityLabel={accessibilityLabel} testID={testID}
     placeholder={<InitialsAvatar name={name} userId={userId} size={size} style={style} testID={testID}
-      accessible={accessible} accessibilityLabel={accessibilityLabel} />} />;
+      showIllustration={showIllustration} accessible={accessible} accessibilityLabel={accessibilityLabel} />} />;
 }
 
 const styles = StyleSheet.create({
