@@ -455,7 +455,7 @@ router.patch('/:id', authenticate, screenPost,
         return res.status(403).json({ error: 'Not authorized' });
       }
 
-      if (request.rows[0].moderation_removed_at) return res.status(403).json({ error: 'This post was removed by Borrowhood. Contact chris@borrowhood.net to appeal.' });
+      if (request.rows[0].moderation_removed_at) return res.status(403).json({ error: 'This post was removed by Borrowhood. Contact chris@borrowhood.co to appeal.' });
       if (!['closed', 'fulfilled'].includes(req.body.status) && republishesProhibitedPost(request.rows[0], req.body)) {
         return res.status(422).json(postWarning);
       }

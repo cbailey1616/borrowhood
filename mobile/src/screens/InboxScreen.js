@@ -48,6 +48,14 @@ const PAGE_SIZE = 50;
 const HIDDEN_ACTIVITY_TYPES = new Set(['item_match', 'new_message', 'new_rating', 'rating_received', 'referral_reward', 'subscription_expired', 'verification_expiring']);
 const visibleActivity = item => !HIDDEN_ACTIVITY_TYPES.has(item.type);
 
+// Saved removal notices can contain the previous support address.
+function currentReviewContact(item) {
+  if (item.type !== 'post_removed' || typeof item.body !== 'string') return item;
+  const body = item.body.replace(/To request a review, email chris@borrowhood\.net\.$/,
+    'To request a review, email chris@borrowhood.co.');
+  return { ...item, body };
+}
+
 // A DM may cover several listings. Only show the subject attached to this message.
 function conversationPreview(item) {
   if (typeof item.lastMessage !== 'string' || !item.lastMessage) return 'No messages yet';
@@ -235,7 +243,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
       const responses = activityResult.value;
       const records = responses.flatMap(data => data?.notifications || []);
       const unique = [...new Map(records.map(item => [item.id, item])).values()];
-      activityRecords.current = unique.filter(visibleActivity);
+      activityRecords.current = unique.filter(visibleActivity).map(currentReviewContact);
       const visible = inboxActivity(activityRecords.current, knownTransactions.current, user?.id);
       setNotifications(visible);
       // Only a full page can leave older unread groups off-screen. On the last
@@ -441,10 +449,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
     if (!removalNotice || accountId.current !== removalNotice.userId) return;
     const reference = encodeURIComponent(`Borrowhood notice ${removalNotice.id}`);
     try {
-      await Linking.openURL(`mailto:chris@borrowhood.net?subject=Review%20my%20removed%20post&body=${reference}`);
+      await Linking.openURL(`mailto:chris@borrowhood.co?subject=Review%20my%20removed%20post&body=${reference}`);
     } catch {
       if (accountId.current !== removalNotice.userId) return;
-      showError({ title: 'Couldn’t open your email app', message: 'To request a review, email chris@borrowhood.net.' });
+      showError({ title: 'Couldn’t open your email app', message: 'To request a review, email chris@borrowhood.co.' });
     }
   };
 

@@ -71,7 +71,7 @@ export default function VerifySignupEmailScreen({ route, navigation }) {
         <HapticPressable onPress={() => navigation.goBack()} disabled={!!busy} accessibilityLabel="Back to create account" accessibilityRole="button" style={styles.back}>
           <Icon name="chevron-back" size={22} />
         </HapticPressable>
-        <HapticPressable onPress={() => Linking.openURL('mailto:chris@borrowhood.net').catch(() => setError('Email chris@borrowhood.net for help.'))} accessibilityRole="link" accessibilityLabel="Get help" style={styles.helpButton}>
+        <HapticPressable onPress={() => Linking.openURL('mailto:chris@borrowhood.co').catch(() => setError('Email chris@borrowhood.co for help.'))} accessibilityRole="link" accessibilityLabel="Get help" style={styles.helpButton}>
           <Text maxFontSizeMultiplier={1.4} style={styles.link}>Help</Text>
         </HapticPressable>
       </View>

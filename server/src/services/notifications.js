@@ -7,7 +7,7 @@ import { INCOMING_REQUEST_TYPES, requestQueueCopy } from './requestActivity.js';
 const NOTIFICATION_TEMPLATES = {
   post_removed: {
     title: data => data.postType === 'request' ? 'Your Wanted post was removed' : 'Your listing was removed',
-    body: 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.net.',
+    body: 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.co.',
   },
   verification_failed: { title: 'Verification needs another look', body: () => 'Open Stripe to try verification again.' },
   circle_invite: { title: 'You’re invited', body: data => `${data.inviterName || 'A neighbor'} invited you to ${data.circleName || 'a circle'}.` },
