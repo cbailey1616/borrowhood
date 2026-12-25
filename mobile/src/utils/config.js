@@ -81,6 +81,7 @@ export const COLORS = {
   card: '#FBF6EC', cardHover: '#F8F1E5',
   text: '#343E35', textSecondary: '#5D6659', textMuted: '#636C5B',
   illustration: { ink: '#42594C', sage: '#A7BF98', clay: '#DEA088', honey: '#DFB66F', mist: '#B8C4C3' },
+  avatar: { ink: '#1E3C24', sage: '#CFDCB9', honey: '#FBE5AA', mist: '#C5DCE1', clay: '#F4C6A9' },
   chatOwn: '#DEE7D5', chatOwnText: '#343E35',
   greenBg: '#102F2B', greenSurface: '#1B4039',
   greenText: '#F5FAF8', greenTextMuted: '#BACEC8',
