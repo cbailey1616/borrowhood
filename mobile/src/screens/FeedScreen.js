@@ -8,7 +8,7 @@ import ActionButton from '../components/ActionButton';
 import FeedEmptyState from '../components/FeedEmptyState';
 import { requestPresentation } from '../utils/requestPresentation';
 import WantedDrawing from '../components/WantedDrawing';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useContext } from 'react';
 import { useIsFocused } from '@react-navigation/native';
@@ -645,7 +645,7 @@ export default function FeedScreen({ navigation, route }) {
         </View>
         <View style={styles.listingHeading}>
           <Text style={styles.listingTitle} numberOfLines={2}>{item.title}</Text>
-          <ListingOffer listing={item} plain inline />
+          <ListingOfferLine listing={item} />
         </View>
       </HapticPressable>
       <View style={styles.listingFooter}>
@@ -1396,7 +1396,7 @@ const styles = StyleSheet.create({
   },
   listingLink: { backgroundColor: FEED.bg },
   listingHeading: {
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between',
     columnGap: SPACING.sm, rowGap: SPACING.xs, marginTop: SPACING.md,
   },
   listingTitle: { ...TYPOGRAPHY.title3, color: COLORS.text, maxWidth: '100%' },

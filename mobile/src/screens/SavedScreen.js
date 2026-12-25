@@ -8,7 +8,7 @@ import SwipeActionsRow from '../components/SwipeActionsRow';
 import { listingIcon } from '../utils/listingPresentation';
 import { useState, useRef, useContext } from 'react';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import LayeredCard from '../components/LayeredCard';
 import {
   View,
@@ -86,8 +86,8 @@ export default function SavedScreen({ navigation, embedded = false, savedOffsetR
             )}
           </View>
           <View style={styles.cardInfo}>
-            <ListingOffer listing={item} />
-            <Text maxFontSizeMultiplier={1.4} style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+            <ListingOfferLine listing={item} compact />
             <View style={styles.ownerRow}>
               {!item.ownerMasked && !item.previewOnly && <NeighborAvatar name={item.owner?.firstName}
                 userId={item.owner?.id} uri={item.owner?.profilePhotoUrl} size={18} style={styles.ownerAvatar} />}
@@ -211,7 +211,7 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
   },
   cardTitle: {
-    ...TYPOGRAPHY.buttonSmall,
+    ...TYPOGRAPHY.headline,
     color: COLORS.text,
   },
   ownerRow: {

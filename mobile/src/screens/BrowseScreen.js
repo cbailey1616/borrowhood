@@ -5,7 +5,7 @@ import RequestTypeIcon from '../components/RequestTypeIcon';
 import WantedDrawing from '../components/WantedDrawing';
 import { requestPresentation } from '../utils/requestPresentation';
 import TextInput from '../components/AppTextInput';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import { useState, useEffect, useCallback } from 'react';
 import VerifiedBadge from '../components/VerifiedBadge';
 import {
@@ -98,8 +98,8 @@ export default function BrowseScreen({ navigation }) {
           <ItemPhotoPlaceholder category={item.category} title={item.title} style={styles.cardImage} />
         )}
         <View style={styles.cardContent}>
-          <ListingOffer listing={item} />
-          <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
+          <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+          <ListingOfferLine listing={item} compact />
 
           {item.distanceMiles && (
             <View style={styles.distanceRow}>
@@ -478,31 +478,9 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
   },
   cardTitle: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
+    ...TYPOGRAPHY.headline,
     color: COLORS.text,
     marginBottom: SPACING.xs,
-    fontFamily: 'DMSans_500Medium',
-  },
-  cardCondition: {
-    ...TYPOGRAPHY.caption1,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.sm,
-  },
-  cardPricing: {
-    marginBottom: SPACING.sm,
-  },
-  freeLabel: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
-    color: COLORS.primary,
-    fontFamily: 'DMSans_500Medium',
-  },
-  priceLabel: {
-    ...TYPOGRAPHY.bodySmall,
-    fontWeight: '500',
-    color: COLORS.primary,
-    fontFamily: 'DMSans_500Medium',
   },
   distanceRow: {
     flexDirection: 'row',

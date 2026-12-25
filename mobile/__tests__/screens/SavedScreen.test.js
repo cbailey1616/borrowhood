@@ -113,6 +113,9 @@ describe('SavedScreen', () => {
     const SavedScreen = require('../../src/screens/SavedScreen').default;
     const { findByLabelText, getByText, queryByText } = render(<SavedScreen navigation={mockNavigation} />);
     expect(await findByLabelText('$50.00 one-time price')).toBeTruthy();
+    expect(getByText('$50')).toBeTruthy();
+    expect(queryByText('one-time price')).toBeNull();
+    expect(queryByText(/^\$20/)).toBeNull();
     expect(await findByLabelText('Free to keep')).toBeTruthy();
     expect(getByText('Sold')).toBeTruthy();
     expect(queryByText('Borrowed')).toBeNull();

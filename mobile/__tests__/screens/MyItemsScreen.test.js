@@ -138,20 +138,33 @@ describe('MyItemsScreen', () => {
 
   it.each([
     [{ listingType: 'giveaway', directFee: { amount: 2, unit: 'day' } }, 'Free to keep'],
-    [{ listingType: 'lend' }, 'Free to borrow'],
-    [{ listingType: 'lend', directFee: { amount: 1, unit: 'day' } }, 'Borrow for $1/day', 'Borrow for $1 per day'],
-    [{ listingType: 'lend', directFee: { amount: 2.5, unit: 'hour' } }, 'Borrow for $2.50/hour', 'Borrow for $2.50 per hour'],
-    [{ listingType: 'lend', directFee: { amount: 5, unit: 'flat' } }, 'Borrow for $5 flat'],
-    [{ listingType: 'lend', isFree: false, pricePerDay: 3 }, 'Borrow for $3/day', 'Borrow for $3 per day'],
-    [{ listingType: 'sell', directFee: { amount: 20, unit: 'flat' } }, 'For sale · $20'],
-    [{ listingType: 'sell' }, 'For sale · Ask for price'],
-  ])('combines the illustrated offer and price on the item for %j', async (offer, label, spoken = label) => {
+    [{ listingType: 'lend', isFree: true, pricePerDay: 8 }, 'Free to borrow'],
+    [{ listingType: 'lend', directFee: { amount: 1, unit: 'day' } }, '$1 / day', 'Borrow for $1 per day'],
+    [{ listingType: 'lend', directFee: { amount: 2.5, unit: 'hour' } }, '$2.50 / hour', 'Borrow for $2.50 per hour'],
+    [{ listingType: 'lend', directFee: { amount: 5, unit: 'flat' } }, '$5 flat', 'Borrow for a flat fee of $5'],
+    [{ listingType: 'lend', isFree: false, pricePerDay: 3 }, '$3 / day', 'Borrow for $3 per day'],
+    [{ listingType: 'sell', directFee: { amount: 20, unit: 'day' } }, '$20', '$20.00 one-time price'],
+    [{ listingType: 'sell' }, 'Ask for price'],
+  ])('keeps one short offer with the full spoken price for %j', async (offer, label, spoken = label) => {
     api.getMyListings.mockResolvedValue([{ id: '1', title: 'Ladder', status: 'active', isAvailable: true, ...offer }]);
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     expect(await screen.findByText(label)).toBeTruthy();
     expect(screen.getByLabelText(spoken)).toBeTruthy();
-    expect(screen.queryByText(/^\$[\d.]+$/)).toBeNull();
+    expect(screen.queryByText(/^(To borrow|For sale ·|Borrow for)/)).toBeNull();
+    if (label.startsWith('Free')) {
+      const icon = screen.getByLabelText(spoken).findByType(require('expo-image').Image);
+      const svg = decodeURIComponent(icon.props.source.uri);
+      const { iconSvg } = require('../../src/assets/borrowhood-icons');
+      const name = offer.listingType === 'giveaway' ? 'giveaway-gift' : 'basket';
+      expect(svg).toContain(iconSvg(name, { illustrated: true }));
+      if (name === 'giveaway-gift') {
+        const { COLORS } = require('../../src/utils/config');
+        expect(svg).toContain(COLORS.artwork.honey21);
+        expect(svg).toContain(COLORS.artwork.sage01);
+      }
+      expect(screen.queryByText(/^\$/)).toBeNull();
+    }
   });
 
   it('shows the borrower, return date, pending requests, and audience directly on an item', async () => {

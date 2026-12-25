@@ -122,6 +122,10 @@ const DRAWINGS = {
   filter: c => p('M4 8H8M16 8H28M4 16H18M26 16H28M4 24H6M14 24H28') + circle(12, 8, 4, panel(c)) + circle(22, 16, 4, panel(c)) + circle(10, 24, 4, panel(c)),
   bookmark: c => p('M8 4H24V28L16 23L8 28Z', panel(c)),
   gift: c => rect(5, 13, 22, 16, 2, panel(c)) + rect(3, 9, 26, 6, 2, accent(c)) + p('M16 9V29M16 9C3 11 6 0 12 4ZM16 9C29 11 26 0 20 4Z'),
+  // A honey parcel with a leaf-shaped bow, reserved for items you can keep.
+  'giveaway-gift': c => p('M16 10Q6 11 6 3Q14 2 16 10ZM16 10Q26 11 26 3Q18 2 16 10Z', accent(c))
+    + rect(5, 14, 22, 15, 2, panel(c)) + rect(3, 10, 26, 6, 2, panel(c))
+    + p('M13.5 10H18.5V29H13.5Z', accent(c)),
   leaf: c => p('M26 4C10 2 2 12 7 22C12 31 29 24 26 4Z', panel(c)) + p('M5 29L22 10M12 21V15M17 16H23'),
   location: c => p('M16 29C12 24 6 18 6 12C6-1 26-1 26 12C26 18 20 24 16 29Z', panel(c)) + circle(16, 12, 3.5),
   time: clock,
@@ -312,6 +316,7 @@ const PALETTES = {
   person: [COLORS.artwork.sage35, COLORS.artwork.clay07], leaf: [COLORS.artwork.sage18, COLORS.artwork.sage65],
   'money-bag': [COLORS.artwork.wood38, COLORS.artwork.sage20],
   gift: [COLORS.artwork.wood42, COLORS.artwork.sage34], camera: [COLORS.artwork.sky04, COLORS.artwork.sky05],
+  'giveaway-gift': [COLORS.artwork.honey21, COLORS.artwork.sage01],
   notifications: [COLORS.artwork.wood38, COLORS.artwork.wood17], bulb: [COLORS.artwork.wood38, COLORS.artwork.wood17], 'ideas-bulb': [COLORS.artwork.wood38, COLORS.artwork.wood17],
   bonfire: [COLORS.artwork.clay05, COLORS.artwork.wood38], football: [COLORS.artwork.wood19, COLORS.artwork.wood39],
   hammer: [COLORS.artwork.stone08, COLORS.artwork.wood28], construct: [COLORS.artwork.stone08, COLORS.artwork.wood28],

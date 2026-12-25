@@ -6,7 +6,7 @@ import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
 import NeighborAvatar from '../../src/components/NeighborAvatar';
 import ShimmerImage from '../../src/components/ShimmerImage';
-import { COLORS } from '../../src/utils/config';
+import { COLORS, TYPOGRAPHY } from '../../src/utils/config';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import { setWelcomeNeighborhood } from '../../src/utils/welcomeNeighborhood';
@@ -56,6 +56,21 @@ beforeEach(() => {
 });
 
 describe('FeedScreen', () => {
+  it('keeps the title prominent and uses the same short rate on Home and in search results', async () => {
+    api.getFeed.mockResolvedValue({ items: [{ id: 'ship', type: 'listing', listingType: 'lend', title: 'Tall Ship',
+      directFee: { amount: 500, unit: 'day' }, user: { firstName: 'Kate' } }], hasMore: false });
+    const Screen = require('../../src/screens/FeedScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const price = await screen.findByText('$500 / day');
+    expect(price).toHaveStyle({ color: COLORS.primary, fontSize: TYPOGRAPHY.headline.fontSize });
+    expect(screen.getByText('Tall Ship')).toHaveStyle({ fontSize: TYPOGRAPHY.title3.fontSize });
+    expect(screen.getByLabelText('Borrow for $500 per day')).toBeTruthy();
+    expect(screen.queryByText('To borrow')).toBeNull();
+    expect(screen.queryByText('$500.00')).toBeNull();
+    fireEvent.changeText(screen.getByPlaceholderText('What do you need?'), 'ship');
+    await waitFor(() => expect(api.getFeed).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'ship' })));
+    expect(await screen.findByText('$500 / day')).toBeTruthy();
+  });
   it('keeps the full woodland banner and Post action on an empty Home feed', async () => {
     const Screen = require('../../src/screens/FeedScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
