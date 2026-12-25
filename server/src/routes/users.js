@@ -341,25 +341,66 @@ router.get('/suggested', authenticate, async (req, res) => {
 // Search for users to add as friends
 // ============================================
 router.get('/search', authenticate, async (req, res) => {
-  const { q } = req.query;
-
-  if (!q || q.length < 2) {
-    return res.json([]);
-  }
+  const raw = req.query.q;
+  if (typeof raw !== 'string') return res.json([]);
+  const term = raw.trim().replace(/\s+/g, ' ').replace(/ (\S)\.$/, ' $1');
+  if (term.length < 2 || term.length > 255) return res.json([]);
 
   try {
-    const result = await query(
-      `SELECT id, first_name, last_name, display_name, profile_photo_url, city, state
-       FROM users
-       WHERE id != $1 AND ${unblockedSql('users.id', '$1')}
-         AND (
-           LOWER(COALESCE(display_name, first_name) || ' ' || last_name) LIKE LOWER($2)
-           OR LOWER(first_name || ' ' || last_name) LIKE LOWER($2)
-           OR LOWER(email) LIKE LOWER($2)
+    let result;
+    if (term.includes('@')) {
+      // Email signup normalizes addresses (including Gmail dots and tags).
+      // Social providers may have saved the original spelling. Match either
+      // complete address without exposing the email or listing an entire domain.
+      const input = { body: { email: term } };
+      const validation = await body('email').isEmail().bail().normalizeEmail().run(input);
+      if (!validation.isEmpty()) return res.json([]);
+      result = await query(
+        `SELECT id, first_name, last_name, display_name, profile_photo_url, city, state
+         FROM users
+         WHERE id != $1 AND ${unblockedSql('users.id', '$1')}
+           AND LOWER(email) IN (LOWER($2), LOWER($3))
+         ORDER BY (LOWER(email) = LOWER($2)) DESC, id
+         LIMIT 20`,
+        [req.user.id, term, input.body.email]
+      );
+    } else {
+      // Search both the sign-up and public names. Split prefixes allow
+      // "Sam R" to find "Samuel Rivera". Treat '%' and '_' as literal text.
+      const name = term.replace(/[’‘']/g, '');
+      if (name.length < 2) return res.json([]);
+      const space = name.indexOf(' ');
+      const first = space < 0 ? null : name.slice(0, space);
+      const last = space < 0 ? null : name.slice(space + 1);
+      result = await query(
+        `WITH people AS (
+           SELECT id, first_name, last_name, display_name, profile_photo_url, city, state,
+             LOWER(TRANSLATE(first_name, '’‘''', '')) AS given,
+             LOWER(TRANSLATE(last_name, '’‘''', '')) AS family,
+             LOWER(TRANSLATE(display_name, '’‘''', '')) AS nickname
+           FROM users WHERE id != $1 AND ${unblockedSql('users.id', '$1')}
+         ), names AS (
+           SELECT *, REGEXP_REPLACE(given || ' ' || family, '[[:space:]]+', ' ', 'g') AS full_name,
+             REGEXP_REPLACE(nickname, '[[:space:]]+', ' ', 'g') AS public_name
+           FROM people
          )
-       LIMIT 20`,
-      [req.user.id, `%${q}%`]
-    );
+         SELECT id, first_name, last_name, display_name, profile_photo_url, city, state
+         FROM names
+         WHERE STRPOS(full_name, LOWER($2)) > 0
+            OR STRPOS(public_name, LOWER($2)) > 0
+            OR (STARTS_WITH(family, LOWER($4)) AND
+                (STARTS_WITH(given, LOWER($3)) OR STARTS_WITH(public_name, LOWER($3))))
+         ORDER BY CASE
+           WHEN LOWER($2) IN (full_name, public_name) THEN 0
+           WHEN LOWER($2) IN (given, family) THEN 1
+           WHEN STARTS_WITH(full_name, LOWER($2)) OR STARTS_WITH(public_name, LOWER($2)) THEN 2
+           WHEN STARTS_WITH(family, LOWER($4)) AND
+                (STARTS_WITH(given, LOWER($3)) OR STARTS_WITH(public_name, LOWER($3))) THEN 3
+           ELSE 4 END, COALESCE(public_name, given), id
+         LIMIT 20`,
+        [req.user.id, name, first, last]
+      );
+    }
 
     res.json(await peopleWithFriendship(req.user.id, result.rows));
   } catch (err) {
@@ -380,26 +421,32 @@ router.post('/contacts/match', authenticate, async (req, res) => {
   }
 
   try {
-    // Normalize phone numbers (remove all non-digits)
-    const normalizedNumbers = phoneNumbers
-      .map(p => p.replace(/\D/g, ''))
-      .filter(p => p.length >= 10)
-      .map(p => p.slice(-10)); // Get last 10 digits
-
-    if (normalizedNumbers.length === 0) {
-      return res.json([]);
+    // Use one array parameter even for large address books. Ignore broken
+    // entries, extensions and formatting. Keep non-North-American prefixes
+    // so different international numbers with the same suffix cannot match.
+    const normalizedNumbers = new Set();
+    for (const number of phoneNumbers) {
+      if (typeof number !== 'string') continue;
+      const digits = number.split(/(?:ext\.?|x|#|[,;])/i, 1)[0].replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) continue;
+      normalizedNumbers.add(digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits);
     }
+    if (!normalizedNumbers.size) return res.json([]);
 
-    // Find users with matching phone numbers
-    const placeholders = normalizedNumbers.map((_, i) => `$${i + 2}`).join(', ');
     const result = await query(
-      `SELECT id, first_name, last_name, display_name, profile_photo_url, city, state, phone,
-              RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) as normalized_phone
-       FROM users
-       WHERE id != $1 AND ${unblockedSql('users.id', '$1')}
-         AND phone IS NOT NULL
-         AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) IN (${placeholders})`,
-      [req.user.id, ...normalizedNumbers]
+      `WITH contacts AS (
+         SELECT id, first_name, last_name, display_name, profile_photo_url, city, state,
+           REGEXP_REPLACE(REGEXP_REPLACE(phone, '(ext[.]?|x|#|[,;]).*$', '', 'i'), '[^0-9]', '', 'g') AS digits
+         FROM users WHERE phone IS NOT NULL AND id != $1 AND ${unblockedSql('users.id', '$1')}
+       ), normalized AS (
+         SELECT *, CASE WHEN LENGTH(digits) = 11 AND LEFT(digits, 1) = '1'
+                        THEN RIGHT(digits, 10) ELSE digits END AS normalized_phone
+         FROM contacts
+       )
+       SELECT id, first_name, last_name, display_name, profile_photo_url, city, state, normalized_phone
+       FROM normalized WHERE normalized_phone = ANY($2::text[])
+       ORDER BY COALESCE(display_name, first_name), id`,
+      [req.user.id, [...normalizedNumbers]]
     );
 
     res.json(await peopleWithFriendship(req.user.id, result.rows));
