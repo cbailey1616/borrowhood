@@ -51,6 +51,14 @@
         "autoIncrement": "versionCode"
       }
     },
+    "android-store": {
+      "distribution": "store",
+      "environment": "production",
+      "android": {
+        "buildType": "app-bundle",
+        "autoIncrement": false
+      }
+    },
     "duo-qa": {
       "extends": "preview",
       "ios": {
