@@ -46,4 +46,4 @@ if __name__ == '__main__':
     platform, result, requested_id = sys.argv[1:]
     print(verify(platform, json.loads(Path(result).read_text()), json.loads(Path('app.json').read_text())['expo'], requested_id, os.getenv('GITHUB_SHA')))
     if platform == 'android':
-        print('The AAB still needs a separate Play Console upload and release review.')
+        print('Signed AAB verified. See the U.S. open testing job for Google submission status.')

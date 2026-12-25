@@ -1,0 +1,231 @@
+"""Send only Borrowhood's U.S. open test to Play using a short-lived OAuth token.
+
+Use the androidpublisher scope and serialize this service identity's edits.
+--check-access reads release state without opening an edit.
+--check-only reads an isolated edit and discards it without uploading or committing.
+A successful commit requests review. Only subsequent Play evidence establishes availability.
+"""
+import argparse
+import hashlib
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import zipfile
+
+PACKAGE = 'com.borrowhood.app'
+TRACK = 'beta'
+ROOT = '/androidpublisher/v3/applications/' + PACKAGE
+LIFECYCLE = '/tracks/beta/releases'
+MAX_VERSION = 2_100_000_000
+STATES = {'DRAFT', 'NOT_SENT_FOR_REVIEW', 'IN_REVIEW', 'APPROVED_NOT_PUBLISHED',
+          'NOT_APPROVED', 'PUBLISHED'}
+
+
+class PlayError(Exception):
+    """Only fixed, non-sensitive error codes are included in job output."""
+
+    def __init__(self, reason, status=None):
+        super().__init__(reason)
+        self.status = status
+
+
+def require(condition, reason):
+    if not condition:
+        raise PlayError(reason)
+
+
+def request(method, route, data=None):
+    token = os.environ.get('PLAY_ACCESS_TOKEN', '')
+    require(token and not any(c.isspace() for c in token), 'missing_or_invalid_access_token')
+    headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
+    media = isinstance(data, bytes)
+    if media:
+        headers['Content-Type'] = 'application/octet-stream'
+    elif data is not None:
+        headers['Content-Type'] = 'application/json'
+        data = json.dumps(data).encode()
+    # A fixed HTTPS origin and no redirects keep Authorization on Google's API.
+    path = ('/upload' if media else '') + ROOT + route
+    connection = http.client.HTTPSConnection('androidpublisher.googleapis.com', timeout=240 if media else 60)
+    commit = ':commit?' in route
+    try:
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            # Never log Google error bodies, which can include caller or release data.
+            if response.status in (401, 403):
+                raise PlayError('play_access_denied', response.status)
+            if commit:
+                raise PlayError('commit_outcome_unknown' if response.status >= 500 else
+                                'commit_blocked_check_existing_review', response.status)
+            raise PlayError('play_request_failed', response.status)
+        raw = response.read()
+        if method == 'DELETE':
+            return {}
+        result = json.loads(raw)
+        require(isinstance(result, dict), 'invalid_response')
+        return result
+    except (OSError, http.client.HTTPException, ValueError):
+        raise PlayError('commit_outcome_unknown' if commit else 'play_connection_or_response_error') from None
+    finally:
+        connection.close()
+
+
+def code(value):
+    require(re.fullmatch(r'[1-9][0-9]{0,9}', str(value)) and int(value) <= MAX_VERSION,
+            'invalid_version_code')
+    return int(value)
+
+
+def summaries(api):
+    # https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases/list
+    items = api('GET', LIFECYCLE).get('releases', [])
+    require(isinstance(items, list) and len(items) < 20, 'uncertain_release_history')
+    states = []
+    for release in items:
+        require(release.get('track') == TRACK, 'wrong_track')
+        state = release.get('releaseLifecycleState', '').removeprefix('RELEASE_LIFECYCLE_STATE_')
+        require(state in STATES, 'unknown_review_state')
+        versions = [code(a['versionCode']) for a in release.get('activeArtifacts', [])]
+        states.append((state, versions))
+    return states
+
+
+def check_lifecycle(api, target):
+    live = []
+    existing = None
+    for state, versions in summaries(api):
+        require(len(versions) == 1, 'ambiguous_release')
+        if state == 'PUBLISHED':
+            live.extend(versions)
+        elif versions == [target] and state in {'IN_REVIEW', 'APPROVED_NOT_PUBLISHED'} and not existing:
+            existing = state
+        else:
+            raise PlayError('unresolved_open_test_release')
+    require(len(live) == 1, 'expected_one_published_release')
+    if live[0] == target and not existing:
+        return target, 'PUBLISHED'
+    require(live[0] < target, 'newer_release_present')
+    if target == 14:
+        require(live[0] == 12, 'build_12_must_be_published')
+    return live[0], existing
+
+
+def us_only(api, edit):
+    result = api('GET', edit + '/countryAvailability/beta')
+    require(result.get('restOfWorld', False) is False and result.get('syncWithProduction', False) is False
+            and [item['countryCode'] for item in result.get('countries', [])] == ['US'],
+            'open_test_must_target_only_the_us')
+
+
+def completed_version(track):
+    releases = track.get('releases', [])
+    require(track.get('track') == TRACK and len(releases) == 1, 'expected_single_open_test')
+    release = releases[0]
+    versions = release.get('versionCodes', [])
+    require(release.get('status') == 'completed' and len(versions) == 1
+            and 'userFraction' not in release and 'countryTargeting' not in release,
+            'expected_completed_full_rollout')
+    return code(versions[0])
+
+
+def read_bundle(path):
+    data = path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        require({'base/manifest/AndroidManifest.xml', 'BundleConfig.pb'} <= set(archive.namelist()),
+                'expected_android_app_bundle')
+    return data
+
+
+def verify_bundle(bundle, target, digest):
+    require(code(bundle['versionCode']) == target, 'wrong_uploaded_version')
+    require(bundle.get('sha256', '').lower() == digest, 'wrong_bundle_sha256')
+
+
+def publish(api, target, payload=None):
+    """None means preflight. No mutation outside a fresh disposable edit."""
+    target = code(target)
+    require(target >= 14, 'release_must_be_14_or_later')
+    previous, existing = check_lifecycle(api, target)
+    edit_id = api('POST', '/edits', {})['id']
+    require(isinstance(edit_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', edit_id), 'invalid_edit_id')
+    edit = '/edits/' + edit_id
+    committed = False
+    try:
+        us_only(api, edit)
+        current = completed_version(api('GET', edit + '/tracks/beta'))
+        require(current == previous or (existing and current == target), 'open_test_changed')
+        bundles = api('GET', edit + '/bundles').get('bundles', [])
+        matching = [b for b in bundles if code(b['versionCode']) == target]
+        require(len(matching) <= 1, 'ambiguous_bundle')
+        if payload is None:
+            require(not matching and not existing, 'target_version_already_present')
+            return 'preflight_passed'
+        digest = hashlib.sha256(payload).hexdigest()
+        if matching:
+            verify_bundle(matching[0], target, digest)
+        else:
+            require(not existing, 'cannot_verify_existing_bundle')
+            uploaded = api('POST', edit + '/bundles?uploadType=media', payload)
+            verify_bundle(uploaded, target, digest)
+        if existing:
+            return 'already_' + existing.lower()
+
+        release = {'name': f'Borrowhood {target} – U.S. open testing',
+                   'versionCodes': [str(target)], 'status': 'completed'}
+        updated = api('PUT', edit + '/tracks/beta', {'track': TRACK, 'releases': [release]})
+        require(completed_version(updated) == target, 'wrong_updated_track')
+        require(api('POST', edit + ':validate').get('id') == edit_id, 'edit_validation_failed')
+        us_only(api, edit)
+        require(check_lifecycle(api, target) == (previous, None), 'review_changed')
+        # The default behavior cancels reviews already underway. Never use that
+        # default or retry with changesNotSentForReview after a refusal.
+        # https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit
+        result = api('POST', edit + ':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW')
+        require(result.get('id') == edit_id, 'commit_outcome_unknown')
+        committed = True
+        return 'submitted_for_review'
+    finally:
+        if not committed:
+            # Delete only an edit created by this run. Retain the original error.
+            failing = sys.exc_info()[0] is not None
+            try:
+                api('DELETE', edit)
+            except PlayError:
+                if not failing:
+                    raise PlayError('edit_cleanup_failed') from None
+                print(json.dumps({'warning': 'edit_cleanup_unconfirmed'}), file=sys.stderr)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument('--check-access', action='store_true')
+    modes.add_argument('--check-only', action='store_true')
+    modes.add_argument('--bundle', type=Path)
+    parser.add_argument('--version-code')
+    args = parser.parse_args(argv)
+    report = {'package': PACKAGE, 'track': TRACK}
+    try:
+        if args.check_access:
+            require(args.version_code is None, 'access_check_takes_no_version')
+            report.update(result='release_state_readable', releases=summaries(request))
+        else:
+            version = code(args.version_code)
+            report['versionCode'] = version
+            report['result'] = publish(request, version, read_bundle(args.bundle) if args.bundle else None)
+    except PlayError as error:
+        report.update(error=str(error), httpStatus=error.status)
+    except (KeyError, TypeError, AttributeError, OSError, ValueError, zipfile.BadZipFile):
+        report['error'] = 'invalid_bundle_or_unexpected_play_response'
+    failed = 'error' in report
+    print(json.dumps(report), file=sys.stderr if failed else sys.stdout)
+    return int(failed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

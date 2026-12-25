@@ -4,11 +4,19 @@ Copy this page for each release. Record **Pass**, **Fail**, or **Pending** separ
 
 ## Start a pair
 
-Run [Paired test builds](../../.github/workflows/testflight.yml) once on the chosen commit with both numbers set to `auto`, or push a fresh `testflight-release/<iOS build number>` branch from that commit. To specify both numbers, use `testflight-release/<iOS build number>-<Android version code>`. Use one trigger per release. The workflow checks both histories, prepares the version files once, then starts two signed Expo builds. It also renders both store galleries. Ordinary merges and artwork checks never start signed builds.
+Before starting or retrying, confirm the U.S. open test is active and check **Publishing overview** in Play Console. Stop if there are unrelated drafts ready to send, pending changes, or a review in progress. Keep the console free of edits until submission finishes. [Google includes other ready changes when an API edit is committed](https://developers.google.com/android-publisher/concurrency-considerations). The workflow refuses to cancel an active review.
 
-TestFlight submission waits for the iOS archive audit and both signed builds to pass. The Android job produces a signed Play bundle and leaves all tracks unchanged. A failed job leaves the pair incomplete. Review the other jobs before retrying so a successful build or submission is never repeated by mistake. Use **Re-run failed jobs** for a failed capture, or rerun [Store artwork and device captures](../../.github/workflows/store-artwork.yml) on the same commit.
+Run [Paired test builds](../../.github/workflows/testflight.yml) once on main with both numbers set to `auto`, or push a fresh `testflight-release/<iOS build number>` branch from that commit. To specify both numbers, use `testflight-release/<iOS build number>-<Android version code>`. Use one trigger per release. The workflow checks both histories, prepares the version files once, then starts two signed Expo builds. It also renders both store galleries. Ordinary merges and artwork checks never start signed builds.
+
+Before signing, the workflow verifies Play access, U.S. targeting and the prior test release. Both signed builds, the iOS archive audit and both galleries must pass. It then downloads the verified Android bundle into a temporary runner directory and submits it to open testing. TestFlight submission follows once Google accepts the submission. Each store controls its own review timing. A failed job leaves the pair incomplete. Review the other jobs before retrying so a successful build or submission is never repeated by mistake. Use **Re-run failed jobs** on the original run for a failed capture. A standalone [store artwork check](../../.github/workflows/store-artwork.yml) can diagnose capture failures but cannot resume a submission.
 
 The initial pairs are iOS 322 with Android 12 and iOS 323 with Android 13. The second pair includes the new Friends screen. The next pair, iOS 324 and Android 14, adds Other contacts and explicit search. Wait for Android 12 to clear U.S. open testing review before starting that pair.
+
+## Verify automatic Play submission
+
+Use a dedicated service account with access only to Borrowhood in Play Console. Grant app information read access and testing release rights. Keep production, financial data, administration and tester management disabled. The Google Cloud identity provider must restrict GitHub tokens to this repository, owner and the paired workflow on authorized refs. The repository variables `PLAY_IDENTITY_PROVIDER` and `PLAY_TEST_SERVICE_ACCOUNT` contain the full provider resource name and service account email. Each Play job requests a short-lived token. Keep JSON keys, tokens and signed download links out of Git and job logs.
+
+Pushing a new `play-access-check/<name>` branch from the reviewed workflow runs a read-only open-track request. It never builds, uploads or submits. If the check fails, inspect permissions before starting a pair. When Google requires manual review or another edit is pending, check Publishing overview before retrying. Leave unrelated changes and production releases untouched.
 
 ## Match the builds
 
