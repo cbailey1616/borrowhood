@@ -230,7 +230,7 @@ describe('Identity Verification API', () => {
       }
     });
 
-    it('should update user name and address from verified outputs', async () => {
+    it('keeps the signup name while updating the verified address', async () => {
       const { query } = await import('../../src/utils/db.js');
 
       const webhookUser2 = await createTestUser({
@@ -270,8 +270,8 @@ describe('Identity Verification API', () => {
           'SELECT first_name, last_name, city, state, zip_code FROM users WHERE id = $1',
           [webhookUser2.userId]
         );
-        expect(row.rows[0].first_name).toBe('RealFirst');
-        expect(row.rows[0].last_name).toBe('RealLast');
+        expect(row.rows[0].first_name).toBe('Old');
+        expect(row.rows[0].last_name).toBe('Name');
         expect(row.rows[0].city).toBe('VerifiedCity');
         expect(row.rows[0].state).toBe('VS');
         expect(row.rows[0].zip_code).toBe('99999');
