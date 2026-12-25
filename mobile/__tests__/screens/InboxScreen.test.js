@@ -569,7 +569,7 @@ describe('InboxScreen', () => {
   });
 
   it.each(['Your listing was removed', 'Your Wanted post was removed'])('opens %s privately and waits for the author to request review', async title => {
-    const body = 'This post broke our community rules. To request a review, email chris@borrowhood.net.';
+    const body = 'This post broke our community rules. To request a review, email chris@borrowhood.co.';
     api.getNotifications.mockResolvedValue({ notifications: [
       { id: 'notice-1', type: 'post_removed', title, body, isRead: false },
       { id: 'other', type: 'friend_accepted', title: 'Alex accepted', isRead: false },
@@ -588,8 +588,28 @@ describe('InboxScreen', () => {
       expect(screen.getByText('Activity (1)')).toBeTruthy();
       expect(open).not.toHaveBeenCalled();
       await act(async () => chooseAction(screen, 'Request review'));
-      expect(open).toHaveBeenCalledWith('mailto:chris@borrowhood.net?subject=Review%20my%20removed%20post&body=Borrowhood%20notice%20notice-1');
+      expect(open).toHaveBeenCalledWith('mailto:chris@borrowhood.co?subject=Review%20my%20removed%20post&body=Borrowhood%20notice%20notice-1');
     } finally { open.mockRestore(); }
+  });
+
+  it('updates saved removal notices without rewriting other activity or messages', async () => {
+    const saved = 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.net.';
+    const current = 'This post didn’t meet our community rules. To request a review, email chris@borrowhood.co.';
+    api.getNotifications.mockResolvedValue({ notifications: [
+      { id: 'notice', type: 'post_removed', title: 'Your listing was removed', body: saved, isRead: true },
+      { id: 'other', type: 'friend_request', title: 'New friend request', body: saved, isRead: true },
+    ], unreadCount: 0 });
+    api.getConversations.mockResolvedValue([{ id: 'chat', otherUser: { firstName: 'Sam' }, lastMessage: saved, unreadCount: 0 }]);
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    const row = await screen.findByRole('button', { name: `Your listing was removed. ${current}` });
+    expect(screen.getByText(current)).toBeTruthy();
+    expect(screen.getByRole('button', { name: `New friend request. ${saved}` })).toBeTruthy();
+    fireEvent.press(row);
+    expect(visibleMenu(screen).props.message).toBe(current);
+    act(() => visibleMenu(screen).props.onClose());
+    fireEvent.press(screen.getByRole('tab', { name: 'Messages' }));
+    expect(screen.getByText(saved)).toBeTruthy();
   });
 
   it('shows a manual review address if the device cannot compose email', async () => {
@@ -601,7 +621,7 @@ describe('InboxScreen', () => {
       const screen = render(<Screen navigation={mockNavigation} />);
       fireEvent.press(await screen.findByText(notice.title));
       await act(async () => chooseAction(screen, 'Request review'));
-      expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.net') }));
+      expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('chris@borrowhood.co') }));
       expect(api.markNotificationRead).not.toHaveBeenCalled();
     } finally { open.mockRestore(); }
   });

@@ -9,6 +9,10 @@ export const giveawayCompleteBody = ({ itemTitle } = {}) =>
 // read state, participant context, or the historical record in the database.
 export function currentNotificationBody(type, body, data = {}) {
   if (typeof body !== 'string') return body;
+  if (type === 'post_removed') return body.replace(
+    /To request a review, email chris@borrowhood\.net\.$/,
+    'To request a review, email chris@borrowhood.co.'
+  );
   if (['return_confirmed', 'giveaway_complete'].includes(type)) {
     return body.replace(/Tap to leave a rating(?: for your neighbor)?\./gi, 'Tap to view your exchange.');
   }

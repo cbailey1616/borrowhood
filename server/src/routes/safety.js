@@ -7,7 +7,7 @@ import rateLimit from 'express-rate-limit';
 const router = Router();
 router.use(authenticate);
 const reportLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
-  keyGenerator: req => req.user.id, message: { error: 'Please try again later or contact chris@borrowhood.net.' } });
+  keyGenerator: req => req.user.id, message: { error: 'Please try again later or contact chris@borrowhood.co.' } });
 router.get('/content/:type/:id/report', async (req, res) => {
   const { type, id } = req.params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
@@ -98,7 +98,7 @@ router.delete('/:userId/block', async (req, res) => {
 });
 router.post('/:userId/report', rateLimit({ windowMs: 60 * 60 * 1000, max: 10,
   standardHeaders: true, legacyHeaders: false, keyGenerator: req => req.user.id,
-  message: { error: 'You have submitted several reports. Please try again later or contact chris@borrowhood.net.' },
+  message: { error: 'You have submitted several reports. Please try again later or contact chris@borrowhood.co.' },
 }), async (req, res) => {
   if (!['Scam or fraud','Harassment','Unsafe behavior','Inappropriate content'].includes(req.body.reason)) return res.status(400).json({ error: 'Choose a reason' });
   try {

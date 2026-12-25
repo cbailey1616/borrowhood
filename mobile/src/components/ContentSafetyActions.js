@@ -48,7 +48,7 @@ export default function ContentSafetyActions({ type, id, onBlocked, open = false
     await api.reportContent(type, id, reason);
     if (currentTarget.current !== target) return;
     setReportStatus({ target, value: 'submitted' });
-    setFeedback({ title: 'Report submitted', message: 'Borrowhood will review this content. Your report is private. For urgent help, contact chris@borrowhood.net.' });
+    setFeedback({ title: 'Report submitted', message: 'Borrowhood will review this content. Your report is private. For urgent help, contact chris@borrowhood.co.' });
     showSheet('feedback');
     });
   };

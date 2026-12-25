@@ -38,7 +38,7 @@ export async function authenticate(req, res, next) {
     const user = result.rows[0];
 
     if (user.status === 'suspended') {
-      return res.status(403).json({ error: 'Account suspended. Contact chris@borrowhood.net for help.', code: 'ACCOUNT_SUSPENDED' });
+      return res.status(403).json({ error: 'Account suspended. Contact chris@borrowhood.co for help.', code: 'ACCOUNT_SUSPENDED' });
     }
 
     // Check if token was issued before a password reset invalidated all sessions

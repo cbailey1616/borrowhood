@@ -314,8 +314,8 @@ export default function ProfileScreen({ navigation, route }) {
           <GroupedListItem
             icon="help-circle-outline"
             title="Help & support"
-            onPress={() => Linking.openURL('mailto:chris@borrowhood.net')
-              .catch(() => showError({ message: 'Email chris@borrowhood.net for help.' }))}
+            onPress={() => Linking.openURL('mailto:chris@borrowhood.co')
+              .catch(() => showError({ message: 'Email chris@borrowhood.co for help.' }))}
           />
         </GroupedListSection>
 

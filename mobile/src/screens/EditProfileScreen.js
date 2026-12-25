@@ -73,9 +73,9 @@ export default function EditProfileScreen({ navigation }) {
 
   const requestCorrection = async () => {
     try {
-      await Linking.openURL('mailto:chris@borrowhood.net?subject=Verified%20profile%20correction');
+      await Linking.openURL('mailto:chris@borrowhood.co?subject=Verified%20profile%20correction');
     } catch {
-      showError({ message: 'Email chris@borrowhood.net to correct your name or town. Please don’t email a copy of your ID.' });
+      showError({ message: 'Email chris@borrowhood.co to correct your name or town. Please don’t email a copy of your ID.' });
     }
   };
 
