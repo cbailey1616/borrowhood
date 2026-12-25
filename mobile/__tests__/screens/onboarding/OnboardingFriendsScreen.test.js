@@ -1,5 +1,5 @@
 import React from 'react';
-import { Share } from 'react-native';
+import { Linking, Share } from 'react-native';
 import * as Contacts from 'expo-contacts/legacy';
 import { APP_STORE_URL } from '../../../src/utils/invites';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
@@ -17,10 +17,127 @@ beforeEach(() => {
   api.matchContacts.mockResolvedValue([]);
   api.searchUsers.mockResolvedValue([]);
   api.addFriend.mockResolvedValue({});
+  api.acceptFriendRequest.mockResolvedValue({});
 });
 
 describe('OnboardingFriendsScreen', () => {
   afterEach(() => { jest.restoreAllMocks(); });
+  const renderFriends = (params = {}) => {
+    const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
+    return render(<Screen navigation={mockNavigation} route={{ params }} />);
+  };
+  const contactButton = screen => screen.getByTestId('Onboarding.Friends.syncContacts');
+  const input = screen => screen.getByPlaceholderText('Search by name or email');
+  const member = { id: 'member-2', firstName: 'Taylor', lastName: 'V.' };
+
+  it('checks secondary and nameless numbers once, with aliases kept on the phone and neighbors listed only once', async () => {
+    api.getSuggestedUsers.mockResolvedValueOnce([member]);
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [
+      { name: 'Coach T', phoneNumbers: [{ number: '2025550111' }, { number: '+1 (202) 555-0112 x321' }] },
+      { phoneNumbers: [{ number: '2025550112' }, { number: '2025550113' }, {}, { number: '911' }] },
+      { firstName: 'No phone' },
+    ] });
+    api.matchContacts.mockResolvedValueOnce([
+      { ...member, matchedPhone: '2025550112', friendship: { status: 'pending' } },
+      { id: 'member-3', firstName: 'Kai', lastName: 'B.', matchedPhone: '2025550113' },
+    ]);
+    const screen = renderFriends({ joinedCommunityId: 'community' });
+    await screen.findByText('Taylor V.');
+    expect(Contacts.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(Contacts.getContactsAsync).not.toHaveBeenCalled();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(api.matchContacts).toHaveBeenCalledWith(['2025550111', '2025550112', '2025550113']);
+    expect(screen.getAllByText('Taylor V.')).toHaveLength(1);
+    expect(screen.getByText('In your contacts as “Coach T”')).toBeTruthy();
+    expect(screen.getByText('Request sent')).toBeTruthy();
+    expect(screen.getByText('Kai B.')).toBeTruthy();
+    expect(screen.queryByText('Your Neighbors')).toBeNull();
+    expect(api.searchUsers).not.toHaveBeenCalled();
+  });
+
+  it('offers search after denied contact access without opening settings automatically', async () => {
+    const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    Contacts.requestPermissionsAsync.mockResolvedValueOnce({ status: 'denied', canAskAgain: false });
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(screen.getByText(/still search by name or email/)).toBeTruthy();
+    expect(screen.getByText('Open Settings')).toBeTruthy();
+    expect(settings).not.toHaveBeenCalled();
+    expect(Contacts.getContactsAsync).not.toHaveBeenCalled();
+    expect(api.matchContacts).not.toHaveBeenCalled();
+  });
+
+  it('offers name or email search when there are no usable numbers', async () => {
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ phoneNumbers: [null, {}, { number: '123' }] }] });
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    expect(screen.getByText('No phone numbers found')).toBeTruthy();
+    expect(screen.getByText('Try searching by name or email.')).toBeTruthy();
+    expect(api.matchContacts).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a failed lookup from zero results and can retry the same email', async () => {
+    api.searchUsers.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
+    const screen = renderFriends();
+    fireEvent.changeText(input(screen), '  taylor@example.org  ');
+    await screen.findByText('Couldn’t search for people.');
+    expect(screen.queryByText(/No people found/)).toBeNull();
+    fireEvent.press(screen.getByText('Retry'));
+    await screen.findByText(/No people found/);
+    expect(api.searchUsers.mock.calls).toEqual([['taylor@example.org'], ['taylor@example.org']]);
+    expect(Contacts.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('ignores a stale result that arrives after a newer name search', async () => {
+    let resolveOld;
+    api.searchUsers.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+      .mockResolvedValueOnce([member]);
+    const screen = renderFriends();
+    fireEvent.changeText(input(screen), '   T  ');
+    expect(screen.queryByText(/No people found/)).toBeNull();
+    fireEvent.changeText(input(screen), 'Ta');
+    await waitFor(() => expect(api.searchUsers).toHaveBeenCalledWith('Ta'));
+    fireEvent.changeText(input(screen), ' Taylor    Vale ');
+    await screen.findByText('Taylor V.');
+    expect(api.searchUsers).toHaveBeenLastCalledWith('Taylor Vale');
+    await act(async () => resolveOld([{ id: 'old', firstName: 'Tara', lastName: 'D.' }]));
+    expect(screen.getByText('Taylor V.')).toBeTruthy();
+    expect(screen.queryByText('Tara D.')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Clear search'));
+    expect(screen.queryByText('Taylor V.')).toBeNull();
+    expect(contactButton(screen)).toBeTruthy();
+  });
+
+  it('accepts an incoming request without sending another and keeps existing friendships non-actionable', async () => {
+    api.searchUsers.mockResolvedValueOnce([
+      { ...member, friendship: { status: 'received', requestId: 'incoming' } },
+      { id: 'member-3', firstName: 'Taylor', lastName: 'B.', friendship: { status: 'accepted' } },
+    ]);
+    const screen = renderFriends();
+    fireEvent.changeText(input(screen), 'Taylor');
+    await screen.findByText('Accept request');
+    expect(screen.queryByText('Add friend')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByText('Accept request')));
+    expect(api.acceptFriendRequest).toHaveBeenCalledWith('incoming');
+    expect(api.addFriend).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Friends')).toHaveLength(2);
+  });
+
+  it('carries a sent request across search and contact results', async () => {
+    Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ phoneNumbers: [{ number: '2025550113' }] }] });
+    api.matchContacts.mockResolvedValueOnce([{ ...member, matchedPhone: '2025550113' }]);
+    api.searchUsers.mockResolvedValueOnce([member]);
+    const screen = renderFriends();
+    await act(async () => fireEvent.press(contactButton(screen)));
+    await act(async () => fireEvent.press(screen.getByText('Add friend')));
+    expect(screen.getByText('Request sent')).toBeTruthy();
+    fireEvent.changeText(input(screen), 'Taylor');
+    await screen.findByText('Request sent');
+    expect(api.addFriend).toHaveBeenCalledTimes(1);
+    expect(api.addFriend).toHaveBeenCalledWith(member.id);
+    expect(screen.queryByText('Add friend')).toBeNull();
+  });
+
   it('still checks contacts without offering invitations or showing unmatched contacts', async () => {
     Contacts.getContactsAsync.mockResolvedValueOnce({ data: [{ id: '1', firstName: 'Ava', phoneNumbers: [{ number: '5551234567' }] }] });
     const Screen = require('../../../src/screens/onboarding/OnboardingFriendsScreen').default;
