@@ -39,12 +39,65 @@ def run(*args, check=True, timeout=180):
     return subprocess.run(['xcrun', 'simctl', *args], check=check, timeout=timeout)
 
 def prepare_device(udid):
-    run('bootstatus', udid, '-b', timeout=300)
+    # Cold runners can spend several minutes in first-boot data migration.
+    # bootstatus -b starts a shutdown simulator and waits for SpringBoard.
+    run('bootstatus', udid, '-b', timeout=480)
     # Dismiss the simulator's first-use swipe-typing introduction so the
     # capture shows the real keyboard and its accessory toolbar.
     run('spawn', udid, 'defaults', 'write', 'com.apple.keyboard.preferences', 'DidShowContinuousPathIntroduction', '-bool', 'true')
     run('ui', udid, 'appearance', 'light')
     run('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3', '--cellularMode', 'active', '--cellularBars', '4', '--batteryState', 'discharging', '--batteryLevel', '100')
+
+def create_simulator(name, runtime):
+    # A retry must use the same device model and runtime, so it cannot
+    # silently substitute a different screen size or OS.
+    types = json.loads(subprocess.check_output(
+        ['xcrun', 'simctl', 'list', 'devicetypes', '--json'], timeout=60))['devicetypes']
+    device_type = next((item['identifier'] for item in types if item['name'] == name), None)
+    if not device_type:
+        raise RuntimeError(f'No simulator device type for {name}')
+    return subprocess.check_output(
+        ['xcrun', 'simctl', 'create', f'Borrowhood capture {name}', device_type, runtime],
+        text=True, timeout=120).strip()
+
+
+def release_simulator(udid, created):
+    # Never delete a pre-existing simulator or let a hung shutdown hide
+    # the original capture error.
+    for command in (['shutdown', 'delete'] if created else ['shutdown']):
+        try:
+            run(command, udid, check=False, timeout=45)
+        except subprocess.TimeoutExpired:
+            print(f'::warning::simctl {command} timed out for {udid}', flush=True)
+
+
+def ready_simulator(name):
+    matches = [(runtime, device['udid']) for runtime, group in devices.items() if '.iOS-' in runtime
+               for device in group if device['name'] == name and device.get('isAvailable')]
+    if matches:
+        runtime, udid = max(matches, key=lambda match: tuple(map(int, match[0].split('iOS-')[1].split('-'))))
+    else:
+        runtimes = json.loads(subprocess.check_output(
+            ['xcrun', 'simctl', 'list', 'runtimes', '--json'], timeout=60))['runtimes']
+        available = [item for item in runtimes if '.iOS-' in item['identifier'] and item.get('isAvailable')]
+        if not available:
+            raise RuntimeError(f'No available simulator runtime for {name}')
+        runtime = max(available, key=lambda item: tuple(map(int, item['version'].split('.'))))['identifier']
+        udid = create_simulator(name, runtime)
+    created = not matches
+    for attempt in (1, 2):
+        print(f'Preparing {name} on {runtime} ({udid}), attempt {attempt} of 2', flush=True)
+        try:
+            prepare_device(udid)
+            return runtime, udid, created
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            release_simulator(udid, created)
+            if attempt == 2:
+                raise
+            print(f'::warning::{name} setup failed ({error}). Retrying with a fresh simulator.', flush=True)
+            udid = create_simulator(name, runtime)
+            created = True
+
 
 def launch_capture(udid, route):
     args = ('launch', '--terminate-running-process', udid, 'com.borrowhood.app', '-BorrowhoodCaptureScreen', route)
@@ -55,7 +108,6 @@ def launch_capture(udid, route):
         # Retry once after a clean boot; a second failure still fails the job.
         print(f'Launch timed out for {route}; restarting the simulator once', flush=True)
         run('shutdown', udid, check=False)
-        run('boot', udid)
         prepare_device(udid)
         run(*args)
 
@@ -64,29 +116,10 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
         continue
     if (review_only or refresh_only) and folder == 'ipad-pro-13':
         continue
-    matches = [(runtime, device) for runtime, group in devices.items() if '.iOS-' in runtime for device in group if device['name'] == name and device.get('isAvailable')]
-    created_device = False
-    if not matches:
-        # Hosted Macs may not pre-create older screen sizes. Capture natively
-        # on the requested device instead of resizing another phone's layout.
-        types = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devicetypes', '--json']))['devicetypes']
-        device_type = next((item['identifier'] for item in types if item['name'] == name), None)
-        runtimes = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'runtimes', '--json']))['runtimes']
-        available = [item for item in runtimes if '.iOS-' in item['identifier'] and item.get('isAvailable')]
-        if not device_type or not available:
-            raise RuntimeError(f'No available simulator configuration for {name}')
-        runtime = max(available, key=lambda item: tuple(map(int, item['version'].split('.'))))['identifier']
-        udid = subprocess.check_output(['xcrun', 'simctl', 'create', f'Borrowhood capture {name}', device_type, runtime], text=True).strip()
-        matches = [(runtime, {'udid': udid, 'state': 'Shutdown'})]
-        created_device = True
-    runtime, device = sorted(matches, key=lambda match: tuple(map(int, match[0].split('iOS-')[1].split('-'))))[-1]
-    udid = device['udid']
     destination = output / folder
     destination.mkdir(exist_ok=True)
+    runtime, udid, created_device = ready_simulator(name)
     try:
-        if device['state'] != 'Booted':
-            run('boot', udid)
-        prepare_device(udid)
         run('install', udid, str(app))
         hashes = set()
         device_screens = refresh_screens if refresh_only else screens if store_only else review_screens if review_only or folder == 'iphone-se' else screens + (review_screens if folder == 'iphone-pro-max' else [])
@@ -128,7 +161,5 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
             manifest.append({'file': str(target.relative_to(output)), 'device': name, 'runtime': runtime, 'width': size[0], 'height': size[1], 'mode': 'RGB', 'sha256': digest,
                              'sourceCommit': source_commit, 'capturedAt': datetime.now(timezone.utc).isoformat()})
     finally:
-        run('shutdown', udid, check=False)
-        if created_device:
-            run('delete', udid, check=False)
+        release_simulator(udid, created_device)
 (output / 'capture-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

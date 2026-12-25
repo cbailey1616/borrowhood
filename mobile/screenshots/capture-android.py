@@ -5,11 +5,13 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from xml.etree import ElementTree
 
 from PIL import Image
 
@@ -65,27 +67,85 @@ def prepare_device(apk):
         raise RuntimeError('Expected the network-disabled screenshot APK')
 
 
-def capture_scene(route, size, seen):
-    response = adb('shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
-                   '-d', 'bhcapture://screen/' + route, '-n', PACKAGE + '/.MainActivity')
-    if b'Status: ok' not in response:
-        raise RuntimeError(f'Could not launch {route}')
-    # Allow the bundled photos, fonts, and navigation transitions to finish.
-    time.sleep(12)
-    windows = adb('shell', 'dumpsys', 'window').splitlines()
-    if not any(b'mCurrentFocus' in line and PACKAGE.encode() in line for line in windows):
-        raise RuntimeError(f'App not in foreground for {route}')
-    image = Image.open(io.BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
-    if image.size != size:
-        raise RuntimeError(f'Expected {size}, got {image.size}')
-    # Ignore changing system chrome when checking for stuck navigation.
+# A short two-column checklist or list can occupy only the top of a 10" tablet.
+# Require visible controls from the specific offline scene as well as dense pixels
+# in that region. Never crop the store image or accept repeated screen bodies.
+SPARSE_SCENES = {
+    'plan': ('A little home refresh', 'Your checklist', 'Edit checklist'),
+    'friends': ('Friends', 'Requests', 'Search'),
+    'comments': ('View original post', 'Comment options for Jamie', 'Comment options for Taylor'),
+}
+
+
+def populated_tablet(route, image):
+    labels = SPARSE_SCENES.get(route)
+    if not labels:
+        return False
+    path = '/data/local/tmp/borrowhood-screen.xml'
+    try:
+        adb('shell', 'rm', '-f', path)
+        adb('shell', 'uiautomator', 'dump', path, timeout=15)
+        hierarchy = ElementTree.fromstring(adb('exec-out', 'cat', path))
+    except (subprocess.SubprocessError, ElementTree.ParseError):
+        return False
+    visible = set()
+    for node in hierarchy.iter('node'):
+        if node.get('package') != PACKAGE or node.get('visible-to-user') == 'false':
+            continue
+        bounds = re.findall(r'-?\d+', node.get('bounds', ''))
+        if len(bounds) != 4:
+            continue
+        x, y, right, bottom = map(int, bounds)
+        words = set(labels).intersection((node.get('text'), node.get('content-desc')))
+        if words and 0 <= x < right <= image.width and 0 <= y < bottom <= image.height:
+            # Android accessibility geometry is in full-screen pixels. Check
+            # actual ink inside the label box, even if the layout tree is stale.
+            if image.crop((x, y, right, bottom)).convert('L').entropy() >= 0.3:
+                visible.update(words)
+    return visible.issuperset(labels)
+
+
+def capture_scene(route, size, seen, diagnostics):
     width, height = size
-    body = image.crop((0, height // 15, width, height - height // 15))
-    digest = hashlib.sha256(body.tobytes()).digest()
-    if digest in seen or body.convert('L').entropy() < 0.3:
-        raise RuntimeError(f'Blank or duplicate {route} screen')
-    seen.add(digest)
-    return image
+    for attempt in range(2):
+        image = last = None
+        response = adb('shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
+                       '-d', 'bhcapture://screen/' + route, '-n', PACKAGE + '/.MainActivity')
+        if b'Status: ok' not in response:
+            reason = 'launch failed'
+            continue
+        # Wait for the real app and two settled frames. Cold-start once more
+        # if the emulator stalls or the previous screen is still visible.
+        for sample in range(7):
+            time.sleep(10 if sample == 0 else 2)
+            windows = adb('shell', 'dumpsys', 'window').splitlines()
+            if not any(b'mCurrentFocus' in line and PACKAGE.encode() in line for line in windows):
+                reason = 'app not in foreground'
+                last = None
+                continue
+            image = Image.open(io.BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
+            if image.size != size:
+                raise RuntimeError(f'Expected {size}, got {image.size}')
+            body = image.crop((0, height // 15, width, height - height // 15))
+            digest = hashlib.sha256(body.tobytes()).digest()
+            gray = body.convert('L')
+            entropy = gray.entropy()
+            if digest in seen:
+                reason = f'duplicate of {seen[digest]}'
+            elif digest != last:
+                reason = 'waiting for stable frame'
+            elif entropy < 0.3 and not (size == PROFILES['tablet10'][:2] and populated_tablet(route, image)):
+                reason = 'blank or missing expected visible content'
+            else:
+                print(f'Accepted {route} after {sample + 1} frames (entropy {entropy:.3f})', flush=True)
+                seen[digest] = route
+                return image
+            last = digest
+            print(f'{route} attempt {attempt + 1}, frame {sample + 1}: {reason} (entropy {entropy:.3f})', flush=True)
+        if image is not None:
+            diagnostics.mkdir(parents=True, exist_ok=True)
+            image.save(diagnostics / f'{route}-attempt-{attempt + 1}.png')
+    raise RuntimeError(f'{route} failed after two launches: {reason}')
 
 
 def capture_device(apk, output, profile, revision):
@@ -93,14 +153,14 @@ def capture_device(apk, output, profile, revision):
     folder = output / profile
     folder.mkdir()
     manifest = []
-    seen = set()
+    seen = {}
     prepare_device(apk)
     runtime = adb('shell', 'getprop', 'ro.build.version.release').decode().strip()
     if f'Physical density: {density}' not in adb('shell', 'wm', 'density').decode():
         raise RuntimeError(f'Unexpected density on {profile}')
     for filename, route in SCENES.items():
         print(f'Capturing {profile} {route}', flush=True)
-        image = capture_scene(route, (width, height), seen)
+        image = capture_scene(route, (width, height), seen, output.parent / 'play-diagnostics' / profile)
         path = folder / (filename + '.png')
         image.save(path)
         manifest.append({

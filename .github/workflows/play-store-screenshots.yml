@@ -57,6 +57,14 @@ jobs:
           cd "$RUNNER_TEMP/borrowhood-capture"
           "$RUNNER_TEMP/capture-python/bin/python" screenshots/capture-android.py \
             android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/play-store-screenshots"
+      - name: Save rejected emulator frames for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: borrowhood-play-capture-diagnostics
+          path: ${{ runner.temp }}/play-diagnostics
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Save native PNGs and provenance for review
         uses: actions/upload-artifact@v4
         with:

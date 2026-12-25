@@ -66,6 +66,10 @@ jobs:
           candidate="$REQUESTED_BUILD_NUMBER"
           if [ -z "$candidate" ]; then
             candidate="${GITHUB_REF_NAME#testflight-release/}"
+            if [[ "$candidate" =~ ^([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+              candidate="${BASH_REMATCH[1]}"
+              ANDROID_VERSION_CODE="${BASH_REMATCH[2]}"
+            fi
           fi
           python3 scripts/prepare-cloud-release.py "$candidate" "$RUNNER_TEMP/ios-builds.json"
           python3 scripts/prepare-android-release.py "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-builds.json"
@@ -132,11 +136,57 @@ jobs:
         if: matrix.platform == 'ios'
         id: native-audit
         run: python3 scripts/audit-ios-payments.py "$RUNNER_TEMP/finished-build.json"
-      - name: Submit audited build to TestFlight
+      - name: Record the audited iOS build ID
         if: matrix.platform == 'ios'
         env:
           AUDITED_BUILD_ID: ${{ steps.native-audit.outputs.build_id }}
-        run: eas submit --platform ios --profile testflight --id "$AUDITED_BUILD_ID" --non-interactive --wait
+        run: |
+          test -n "$AUDITED_BUILD_ID"
+          printf '%s\n' "$AUDITED_BUILD_ID" > "$RUNNER_TEMP/audited-ios-id.txt"
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'ios'
+        with:
+          name: audited-ios-id
+          path: ${{ runner.temp }}/audited-ios-id.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  submit:
+    name: Submit the audited iOS build after both signed builds pass
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - uses: actions/download-artifact@v4
+        with:
+          name: audited-ios-id
+          path: ${{ runner.temp }}
+      - name: Submit the verified build to TestFlight
+        run: |
+          build_id="$(cat "$RUNNER_TEMP/audited-ios-id.txt")"
+          [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]]
+          eas build:view "$build_id" --json > "$RUNNER_TEMP/confirmed-ios.json"
+          python3 scripts/verify-store-build.py ios "$RUNNER_TEMP/confirmed-ios.json" "$build_id" >> "$GITHUB_STEP_SUMMARY"
+          eas submit --platform ios --profile testflight --id "$build_id" --non-interactive --wait
 
   artwork:
     needs: checks
