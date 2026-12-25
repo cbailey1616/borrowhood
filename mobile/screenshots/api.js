@@ -1,6 +1,6 @@
 import { seasonalProjects, matchesProjectItem } from '../src/preview/projectIdeas';
 import { friends, comments, user, listings, requests, conversation, messages, threadReplies, reviewExchanges, neighborhood, neighborhoodChatSummary, neighborhoodMembers } from './fixtures';
-import { Settings } from 'react-native';
+import { captureScreen } from './captureScreen';
 const noop = async () => ({});
 let feedback = { canRate: true };
 let preferences = {
@@ -8,7 +8,6 @@ let preferences = {
   new_item_requests_source_friends: true, new_item_requests_source_neighborhood: true, new_item_requests_source_town: false,
   new_service_requests_source_friends: true, new_service_requests_source_neighborhood: false, new_service_requests_source_town: false,
 };
-const captureScreen = Settings.get('BorrowhoodCaptureScreen');
 const waiting = [listings[0].owner, { ...listings[2].owner, isVerified: false }].map((borrower, index) => ({
   id: `demo-queue-${index}`, status: 'pending', listingType: 'giveaway', listing: listings[4], borrower, lender: user, isBorrower: false,
   isLender: true, position: index + 1, canChoose: captureScreen !== 'reserved-queue', message: index === 0 ? 'Could I pick it up this afternoon?' : 'Tomorrow morning works for me.', createdAt: new Date(Date.now() - (2-index)*60000).toISOString(),

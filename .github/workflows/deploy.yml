@@ -76,6 +76,8 @@ jobs:
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci
+      - name: Test native release configuration
+        run: python3 mobile/scripts/test-android-release.py
       - name: Test every mobile suite, including smoke tests
         working-directory: mobile
         run: npm run test:full -- --watch=false

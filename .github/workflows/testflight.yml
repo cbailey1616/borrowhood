@@ -1,4 +1,4 @@
-name: TestFlight cloud release
+name: Paired test builds
 
 on:
   workflow_dispatch:
@@ -7,11 +7,16 @@ on:
         description: New iOS build number, or auto to use the next number
         required: true
         type: string
+      android_version_code:
+        description: Next Android version code, or auto to use the next number
+        default: auto
+        type: string
   push:
     branches: ['testflight-release/*']
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: borrowhood-testflight-release
@@ -20,10 +25,10 @@ concurrency:
 jobs:
   checks:
     uses: ./.github/workflows/deploy.yml
-  release:
+  prepare:
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: mobile
@@ -47,32 +52,92 @@ jobs:
           eas-version: 24.2.0
           token: ${{ secrets.EXPO_TOKEN }}
       - run: npm ci
-      - name: Check existing iOS builds
+      - name: Check both Expo build histories
         run: |
           eas whoami
-          if ! eas build:list --platform ios --limit 50 --json --non-interactive > /tmp/borrowhood-ios-builds.json; then
-            python3 -c "import os,pathlib; message=pathlib.Path('/tmp/borrowhood-ios-builds.json').read_text(); token=os.environ.get('EXPO_TOKEN'); print(message.replace(token, '[REDACTED]')[:4000] if token else message[:4000])"
-            exit 1
-          fi
-      - name: Set an explicit unused build number
+          for platform in ios android; do
+            eas build:list --platform "$platform" --limit 50 --json --non-interactive > "$RUNNER_TEMP/$platform-builds.json"
+          done
+      - name: Prepare one set of versioned inputs for both builds
         env:
+          ANDROID_VERSION_CODE: ${{ inputs.android_version_code || 'auto' }}
           REQUESTED_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           candidate="$REQUESTED_BUILD_NUMBER"
           if [ -z "$candidate" ]; then
             candidate="${GITHUB_REF_NAME#testflight-release/}"
           fi
-          python3 scripts/prepare-cloud-release.py "$candidate" /tmp/borrowhood-ios-builds.json
-      - name: Build signed iOS app
-        run: eas build --platform ios --profile testflight --non-interactive --wait --json > /tmp/borrowhood-current-build.json
-      - name: Refresh the signed archive download
+          python3 scripts/prepare-cloud-release.py "$candidate" "$RUNNER_TEMP/ios-builds.json"
+          python3 scripts/prepare-android-release.py "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-builds.json"
+          node -e 'const {expo} = require("./app.json"); console.log("Commit", process.env.GITHUB_SHA, "· iOS", expo.ios.buildNumber, "· Android", expo.android.versionCode)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Share only versioned project files
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-build-inputs
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            mobile/app.json
+            mobile/eas.json
+            mobile/ios/Borrowhood/Info.plist
+            mobile/ios/Borrowhood.xcodeproj/project.pbxproj
+
+  release:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    name: Signed ${{ matrix.platform }} test build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - name: Build signed test app
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          build_id="$(python3 -c "import json,re; b=json.load(open('/tmp/borrowhood-current-build.json')); b=b[0] if isinstance(b,list) and len(b)==1 else b; value=b['id']; assert re.fullmatch(r'[0-9a-f-]{36}',value); print(value)")"
-          eas build:view "$build_id" --json > /tmp/borrowhood-finished-build.json
+          case "$PLATFORM" in
+            android) profile=android-store ;;
+            ios) profile=testflight ;;
+            *) exit 1 ;;
+          esac
+          eas build --platform "$PLATFORM" --profile "$profile" --non-interactive --wait --json > "$RUNNER_TEMP/build-result.json"
+      - name: Check the exact completed build before reporting it
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          build_id="$(python3 scripts/verify-store-build.py --id "$RUNNER_TEMP/build-result.json")"
+          eas build:view "$build_id" --json > "$RUNNER_TEMP/finished-build.json"
+          python3 scripts/verify-store-build.py "$PLATFORM" "$RUNNER_TEMP/finished-build.json" "$build_id" >> "$GITHUB_STEP_SUMMARY"
       - name: Check signed app for unused payment frameworks
+        if: matrix.platform == 'ios'
         id: native-audit
-        run: python3 scripts/audit-ios-payments.py /tmp/borrowhood-finished-build.json
+        run: python3 scripts/audit-ios-payments.py "$RUNNER_TEMP/finished-build.json"
       - name: Submit audited build to TestFlight
+        if: matrix.platform == 'ios'
         env:
           AUDITED_BUILD_ID: ${{ steps.native-audit.outputs.build_id }}
         run: eas submit --platform ios --profile testflight --id "$AUDITED_BUILD_ID" --non-interactive --wait
+
+  artwork:
+    needs: checks
+    uses: ./.github/workflows/store-artwork.yml

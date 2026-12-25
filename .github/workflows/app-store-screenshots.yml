@@ -1,10 +1,7 @@
 name: App Store screenshots
 
 on:
-  pull_request:
-    paths:
-      - mobile/screenshots/**
-      - .github/workflows/app-store-screenshots.yml
+  workflow_call:
   workflow_dispatch:
 
 permissions:

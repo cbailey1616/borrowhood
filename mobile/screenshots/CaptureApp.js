@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { RefreshControl, Settings, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
@@ -16,6 +16,7 @@ import ExchangeEndorsement from '../src/components/ExchangeEndorsement';
 import RankInfoSheet from '../src/components/RankInfoSheet';
 import AppTextInput from '../src/components/AppTextInput';
 import { listings, user } from './fixtures';
+import { captureScreen as requested } from './captureScreen';
 import api from '../src/services/api';
 import RootNavigator from '../src/navigation/RootNavigator';
 import { COLORS, TYPOGRAPHY } from '../src/utils/config';
@@ -24,7 +25,6 @@ import { memberReputation } from '../src/utils/reputation';
 const navigation = createNavigationContainerRef();
 const tabs = ['Feed', 'Ideas', 'MyItems', 'Activity', 'Profile'];
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, primary: COLORS.primary, background: COLORS.background, card: COLORS.surface, text: COLORS.text, border: COLORS.border, notification: COLORS.danger } };
-const requested = Settings.get('BorrowhoodCaptureScreen') || 'home';
 const ReviewStack = createNativeStackNavigator();
 // Exercise the real iOS control, including Fabric's recycled native views.
 // Keep this surface empty so the capture can verify the spinner's actual pixels.

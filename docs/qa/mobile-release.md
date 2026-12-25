@@ -2,6 +2,14 @@
 
 Copy this page for each release. Record **Pass**, **Fail**, or **Pending** separately for each platform. Keep untested or blocked checks pending. Link failures to steps, expected and actual results, and redacted evidence. Repeat affected checks when a build or backend changes.
 
+## Start a pair
+
+Run [Paired test builds](../../.github/workflows/testflight.yml) once on the chosen commit with both numbers set to `auto`, or push a fresh `testflight-release/<iOS build number>` branch from that commit. Use one trigger per release. The workflow checks both histories, prepares the version files once, then starts two signed Expo builds. It also renders both store galleries. Ordinary merges and artwork checks never start signed builds.
+
+The signed iOS app goes through the archive audit and TestFlight submission. The Android job produces a signed Play bundle and leaves all tracks unchanged. A failed job leaves the pair incomplete. Review the other jobs before retrying so a successful build or submission is never repeated by mistake. Use **Re-run failed jobs** for a failed capture, or rerun [Store artwork and device captures](../../.github/workflows/store-artwork.yml) on the same commit.
+
+The initial pairs are iOS 322 with Android 12 and iOS 323 with Android 13. The second pair includes the new Friends screen. Keep the earlier open-test draft separate.
+
 ## Match the builds
 
 | Record | iOS | Android |
@@ -13,7 +21,16 @@ Copy this page for each release. Record **Pass**, **Fail**, or **Pending** separ
 
 Use the same app source for both builds. If commits differ, compare the mobile trees and record each difference. Check screens, bundled assets, dependencies, feature flags, native configuration and backend compatibility. Record the deployed API revision. Build numbers advance independently.
 
-[Borrowhood checks](../../.github/workflows/deploy.yml) runs the full mobile Jest suite once and exports production JavaScript for iOS and Android. Verify both export steps and the server checks for the candidate commit. The TestFlight workflow calls these checks. An Android build started separately in Expo needs its own check of the commit and CI result. Record native build, store processing and device results separately.
+[Borrowhood checks](../../.github/workflows/deploy.yml) runs the full mobile Jest suite once and exports production JavaScript for iOS and Android. Verify both export steps and the server checks for the candidate commit. Paired test builds runs these checks before signing. An Android build started separately in Expo needs its own check of the commit and CI result. Record native build, store processing and device results separately.
+
+## Review the store artwork
+
+Use the matching run’s `borrowhood-app-store-promotional` and `borrowhood-play-store-promotional` artifacts. Each includes a contact sheet and a manifest linked to the source screens. Check 15 native scenes on each device and compare the first eight promotional pages in order. Apple adds Ideas and Plans. Check the hat logo, colors, photos, text legibility, safe areas and current UI. Review the Play feature graphic, store icons, descriptions, privacy links and contact information separately. Keep the upload and release decisions separate from generating these files.
+
+| Gallery | Generated and checked | Visual review | Confirmed in store console |
+| --- | --- | --- | --- |
+| iPhone and iPad | Pending | Pending | Pending |
+| Android phone, 7-inch and 10-inch tablets | Pending | Pending | Pending |
 
 ## Device checks
 
