@@ -134,10 +134,8 @@ async function handleIdentityVerified(session) {
     throw new Error('Missing customer_id in identity verification metadata');
   }
 
-  // Extract verified data
+  // Document names must not replace the member's chosen profile name.
   const verifiedData = session.verified_outputs || {};
-  const firstName = verifiedData.first_name;
-  const lastName = verifiedData.last_name;
   const dob = verifiedData.dob;
   const address = verifiedData.address;
 
@@ -152,25 +150,21 @@ async function handleIdentityVerified(session) {
       verification_status = 'verified',
       stripe_identity_session_id = $1,
       verified_at = NOW(),
-      first_name = COALESCE($2, first_name),
-      last_name = COALESCE($3, last_name),
-      address_line1 = COALESCE($4, address_line1),
-      city = COALESCE($5, city),
-      state = COALESCE($6, state),
-      zip_code = COALESCE($7, zip_code),
-      date_of_birth = COALESCE($9, date_of_birth)
-     WHERE stripe_customer_id = $8
+      address_line1 = COALESCE($2, address_line1),
+      city = COALESCE($3, city),
+      state = COALESCE($4, state),
+      zip_code = COALESCE($5, zip_code),
+      date_of_birth = COALESCE($6, date_of_birth)
+     WHERE stripe_customer_id = $7
      RETURNING id`,
     [
       session.id,
-      firstName,
-      lastName,
       address?.line1,
       address?.city,
       address?.state,
       address?.postal_code,
-      customerId,
       dobDate,
+      customerId,
     ]
   );
 

@@ -19,9 +19,9 @@ it('sends branded HTML, plain text, and a working reply address through every cu
   await email.sendSignupCodeEmail('person@example.test', '012345');
   expect(mocks.send).toHaveBeenCalledTimes(4);
   for (const [message] of mocks.send.mock.calls) {
-    expect(message).toMatchObject({ from: 'Borrowhood <noreply@borrowhood.net>', replyTo: 'chris@borrowhood.net', to: 'person@example.test' });
+    expect(message).toMatchObject({ from: 'Borrowhood <noreply@borrowhood.co>', replyTo: 'chris@borrowhood.co', to: 'person@example.test' });
     expect(message.html).toContain('YOUR BORROWHOOD ACCOUNT');
-    expect(message.text).toContain('Contact chris@borrowhood.net');
+    expect(message.text).toContain('Contact chris@borrowhood.co');
   }
 });
 

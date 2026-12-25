@@ -3,8 +3,8 @@ import { logger } from '../utils/logger.js';
 import { socialLinkCodeEmail, resetCodeEmail, accountHintEmail, signupCodeEmail } from './emailTemplates.js';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
-const FROM = 'Borrowhood <noreply@borrowhood.net>';
-const REPLY_TO = 'chris@borrowhood.net';
+const FROM = 'Borrowhood <noreply@borrowhood.co>';
+const REPLY_TO = 'chris@borrowhood.co';
 
 async function sendMail(to, message) {
   if (!resend) throw new Error('Email service unavailable');
