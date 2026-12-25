@@ -124,3 +124,95 @@ it('acknowledges a retried outgoing request without notifying the recipient twic
   expect(retry.body).toEqual({ success: true, status: 'pending' });
   expect(sendNotification).toHaveBeenCalledTimes(1);
 });
+
+// Standalone accounts with no shared neighborhood, phone permission or ID check.
+async function newMembers() {
+  await state.db.exec('TRUNCATE friendships, community_memberships');
+  await state.db.query(`UPDATE users SET first_name='Samuel', last_name='Rivera', email='samrivera@gmail.com',
+    city=NULL, state=NULL, phone=NULL, status='pending', is_verified=false WHERE id=$1`, [owner]);
+  await state.db.query(`UPDATE users SET first_name='Jordan', last_name='Quinn', display_name='Jay', email='jay@example.org',
+    city='Portland', state='OR', phone='+1 (555) 111-2233', is_verified=false WHERE id=$1`, [viewer]);
+}
+const findPeople = (q, who = viewer) => get('/search', who).query({ q }).expect(200);
+const matchPhones = (phoneNumbers, who = viewer) => request(app).post('/users/contacts/match')
+  .set('x-user', who).send({ phoneNumbers }).expect(200);
+
+it('finds unrelated new members in either direction and returns only public names', async () => {
+  await newMembers();
+  for (const q of ['  saMUEL   riVERA   ', 'Sam Rivera', 'Samuel R.', 'Rivera', 'Sam R', 'SAMRIVERA@gmail.com', 'sam.rivera+news@gmail.com']) {
+    const { body: results } = await findPeople(q);
+    expect(results, q).toHaveLength(1);
+    expect(results[0]).toEqual({
+      id: owner, firstName: 'Samuel', lastName: 'R.', profilePhotoUrl: null, city: null, state: null,
+      friendship: { status: 'none' }, isFriend: false, requestPending: false,
+    });
+  }
+  for (const q of ['Jay', 'Jay Q.', 'Jordan Quinn', 'JAY@EXAMPLE.ORG']) {
+    const { body: results } = await findPeople(q, owner);
+    expect(results, q).toHaveLength(1);
+    expect(results[0]).toMatchObject({ id: viewer, firstName: 'Jay', lastName: '' });
+    expect(JSON.stringify(results)).not.toMatch(/Jordan|Quinn|example.org|555/);
+  }
+  expect((await matchPhones(['5551112233'])).body).toEqual([]);
+  expect((await matchPhones(['5551112233'], owner)).body.map(p => p.id)).toEqual([viewer]);
+});
+
+it('handles apostrophes, multi-word names and literal punctuation without wildcard or domain searches', async () => {
+  await newMembers();
+  await state.db.query("UPDATE users SET first_name='Mary  Ann',last_name='O’Neil' WHERE id=$1", [owner]);
+  for (const q of ["Mary Ann O'Neil", 'mary ann oneil', 'O’Neil', 'Mary O.']) {
+    expect((await findPeople(q)).body.map(p => p.id), q).toEqual([owner]);
+  }
+  for (const q of [' ', ' a  ', '__', '%%', '@gmail.com', 'jay@example.org', 'samrivera@', 'Jordan Quinn']) {
+    expect((await findPeople(q)).body, q).toEqual([]);
+  }
+});
+
+it('ranks an exact name ahead of 25 similar names before the page limit', async () => {
+  await newMembers();
+  await state.db.exec(`INSERT INTO users(id, first_name, last_name)
+    SELECT gen_random_uuid(), 'A Samuel', 'Rivera' || i FROM generate_series(1, 25) i`);
+  const { body: results } = await findPeople('Samuel Rivera');
+  expect(results).toHaveLength(20);
+  expect(results[0].id).toBe(owner);
+  expect((await findPeople('samrivera@gmail.com')).body.map(p => p.id)).toEqual([owner]);
+});
+
+it('deduplicates contact matches, tolerates malformed entries and preserves international prefixes', async () => {
+  await newMembers();
+  await state.db.query("UPDATE users SET phone='(555) 222-3344 ext. 10' WHERE id=$1", [owner]);
+  await state.db.query("UPDATE users SET phone='+44 555 222 3344' WHERE id=$1", [other]);
+  const contacts = [null, '', 123, '555', '5551112233', '+1 555-222-3344 x7', '1.555.222.3344', '5552223344'];
+  const { body: matches } = await matchPhones(contacts);
+  expect(matches).toHaveLength(1);
+  expect(matches[0]).toMatchObject({ id: owner, matchedPhone: '5552223344', firstName: 'Samuel', lastName: 'R.' });
+  expect(matches[0]).not.toHaveProperty('phone');
+  expect(matches[0]).not.toHaveProperty('email');
+  expect((await matchPhones(['+44 555 222 3344'])).body.map(p => p.id)).toEqual([other]);
+  expect((await matchPhones(['+33 555 222 3344', null, '2223344'])).body).toEqual([]);
+});
+
+it('connects new members via search, keeps retries idempotent and shows the accepted friend on both sides', async () => {
+  await newMembers();
+  const add = () => request(app).post('/users/me/friends').set('x-user', viewer).send({friendId: owner});
+  expect((await add()).body.status).toBe('pending');
+  expect((await add()).body.status).toBe('pending');
+  expect((await findPeople('Samuel')).body[0].friendship.status).toBe('pending');
+  const incoming = (await findPeople('Jay', owner)).body[0].friendship;
+  expect(incoming.status).toBe('received');
+  expect((await get('/me/friend-requests', owner)).body.map(p => p.requestId)).toEqual([incoming.requestId]);
+  await request(app).post('/users/me/friend-requests/' + incoming.requestId + '/accept').set('x-user', owner).expect(200);
+  expect((await findPeople('Jay', owner)).body[0].friendship.status).toBe('accepted');
+  expect((await findPeople('Samuel')).body[0].friendship.status).toBe('accepted');
+  expect((await get('/me/friends', viewer)).body.map(p => p.id)).toEqual([owner]);
+  expect((await get('/me/friends', owner)).body.map(p => p.id)).toEqual([viewer]);
+  expect((await get('/me/friend-requests', owner)).body).toEqual([]);
+});
+it.each([[viewer, owner], [owner, viewer]])('respects blocks even with an exact account email or phone', async (blocker, blocked) => {
+  await newMembers();
+  await state.db.query('INSERT INTO user_blocks VALUES($1, $2)', [blocker, blocked]);
+  expect((await findPeople('samrivera@gmail.com')).body).toEqual([]);
+  expect((await findPeople('jay@example.org', owner)).body).toEqual([]);
+  expect((await matchPhones(['5551112233'], owner)).body).toEqual([]);
+  expect((await findPeople('Sam Rivera')).body).toEqual([]);
+});
