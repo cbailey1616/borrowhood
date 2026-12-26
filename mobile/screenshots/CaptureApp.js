@@ -28,7 +28,7 @@ const tabs = ['Feed', 'Ideas', 'MyItems', 'Activity', 'Profile'];
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, primary: COLORS.primary, background: COLORS.background, card: COLORS.surface, text: COLORS.text, border: COLORS.border, notification: COLORS.danger } };
 const ReviewStack = createNativeStackNavigator();
 // Exercise the real iOS control, including Fabric's recycled native views.
-// Keep this surface empty so the capture can verify the spinner's actual pixels.
+// The capture uses neutral text only so it can verify the spinner's actual pixels.
 function RefreshCapture() {
   return <NativeRefreshCapture remount={requested === 'refresh-remount'} />;
 }

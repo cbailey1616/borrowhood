@@ -23,10 +23,29 @@ describe('native refresh capture readiness', () => {
     expect(screen.queryByTestId('RefreshCapture.ready')).toBeNull();
     act(() => scroll.props.onContentSizeChange(390, 1800));
     expect(screen.getByTestId('RefreshCapture.ready')).toBeTruthy();
+    expect(screen.getByTestId('RefreshCapture.pullTarget')).toBeTruthy();
     expect(screen.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
     act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
     expect(screen.getByTestId('RefreshCapture.refreshing')).toBeTruthy();
     expect(screen.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(true);
+  });
+
+  it('records a native drag without faking the refresh callback', () => {
+    const screen = render(<NativeRefreshCapture />);
+    measure(screen);
+    const scroll = screen.UNSAFE_getByType(ScrollView);
+    const offset = y => ({ nativeEvent: { contentOffset: { y } } });
+    expect(screen.getByText('ready · no drag received')).toBeTruthy();
+    act(() => {
+      scroll.props.onScrollBeginDrag(offset(0));
+      scroll.props.onScroll(offset(-85));
+      scroll.props.onScrollEndDrag(offset(-62));
+    });
+    expect(screen.getByText('ready · pull 85 pt')).toBeTruthy();
+    expect(screen.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
+    expect(screen.queryByTestId('RefreshCapture.refreshing')).toBeNull();
+    act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+    expect(screen.getByTestId('RefreshCapture.refreshing')).toBeTruthy();
   });
 
   it('actually unmounts the first measured control and waits for the replacement', () => {

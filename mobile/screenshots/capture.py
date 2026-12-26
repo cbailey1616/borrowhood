@@ -3,6 +3,7 @@ import hashlib
 import base64
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -137,11 +138,17 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
                 # Never accept a failed gesture or skip the green-pixel gate.
                 for attempt in (1, 2):
                     launch_capture(udid, route)
+                    debug = target.parent / 'gesture-diagnostics' / f'{route}-attempt-{attempt}'
+                    debug.mkdir(parents=True, exist_ok=True)
                     try:
                         subprocess.run(['maestro', '--device', udid, 'test',
+                                        f'--debug-output={debug}', f'--test-output-dir={debug}',
                                         str(Path(__file__).with_name('refresh-gesture.yaml'))],
                                        check=True, timeout=900,
                                        env={**os.environ, 'MAESTRO_CLI_NO_ANALYTICS': '1'})
+                        # Keep diagnostic logs only for failed gestures. The
+                        # success proof is the native screenshot/manifest below.
+                        shutil.rmtree(debug, ignore_errors=True)
                         break
                     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                         # Preserve both failed attempts for diagnosis.
@@ -163,14 +170,15 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
                     raise RuntimeError(f'{name}: expected {size}, got {original.size}')
                 original.convert('RGB').save(target, optimize=True)
                 if route.startswith('refresh-'):
-                    # Only the real native spinner can be green on this empty
-                    # fixture. Gray/default/hidden controls must fail the check.
+                    # Only the real native spinner can be green on this neutral
+                    # fixture (the pull target and diagnostic text are gray).
+                    # Gray/default/hidden controls must fail the check.
                     wheel = original.convert('RGB').crop((size[0] * 0.35, 0, size[0] * 0.65, size[1] * 0.4))
                     green = sum(1 for r, g, b in wheel.getdata() if g < 170 and g - r >= 10 and g - b >= 7)
                     if green < 30:
-                        # This fixture contains only the native wheel and system
-                        # chrome. Preserve a readable diagnostic when artifact
-                        # downloads are unavailable to the reviewer.
+                        # This fixture contains only the native wheel, neutral text,
+                        # and system chrome. Preserve a readable diagnostic when
+                        # artifact downloads are unavailable to the reviewer.
                         print('NATIVE_REFRESH_SCREENSHOT:' + base64.b64encode(target.read_bytes()).decode(), flush=True)
                         raise RuntimeError(f'{name}/{route}: native refresh spinner is not visibly green ({green} pixels)')
                     print(f'{name}/{route}: native green spinner verified ({green} pixels)', flush=True)
