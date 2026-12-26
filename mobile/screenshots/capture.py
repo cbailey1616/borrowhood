@@ -130,24 +130,32 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
             target.parent.mkdir(parents=True, exist_ok=True)
             # Use the same bounded simctl launch for all scenes. A cold iOS app
             # can exceed Maestro's launch timeout before it attempts a swipe.
-            launch_capture(udid, route)
             if route.startswith('refresh-'):
-                try:
-                    subprocess.run(['maestro', '--device', udid, 'test',
-                                    str(Path(__file__).with_name('refresh-gesture.yaml'))],
-                                   check=True, timeout=900,
-                                   env={**os.environ, 'MAESTRO_CLI_NO_ANALYTICS': '1'})
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    # Preserve the actual failed state in the job's existing
-                    # evidence directory. A failed gesture must still fail QA.
+                # A hosted simulator can miss a touch even when Maestro sees
+                # the ready marker. Retry once from a fresh process, including
+                # the real unmount/remount sequence for the remount route.
+                # Never accept a failed gesture or skip the green-pixel gate.
+                for attempt in (1, 2):
+                    launch_capture(udid, route)
                     try:
-                        run('io', udid, 'screenshot', '--type=png',
-                            str(target.with_suffix('.failed.png')), check=False, timeout=30)
-                    except subprocess.TimeoutExpired:
-                        print(f'Could not capture failure for {name}/{route}', flush=True)
-                    raise
+                        subprocess.run(['maestro', '--device', udid, 'test',
+                                        str(Path(__file__).with_name('refresh-gesture.yaml'))],
+                                       check=True, timeout=900,
+                                       env={**os.environ, 'MAESTRO_CLI_NO_ANALYTICS': '1'})
+                        break
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                        # Preserve both failed attempts for diagnosis.
+                        try:
+                            run('io', udid, 'screenshot', '--type=png',
+                                str(target.with_suffix(f'.attempt-{attempt}.failed.png')), check=False, timeout=30)
+                        except subprocess.TimeoutExpired:
+                            print(f'Could not capture failure for {name}/{route}', flush=True)
+                        if attempt == 2:
+                            raise
+                        print(f'::warning::{name}/{route}: native gesture failed ({error}); retrying once from a fresh launch.', flush=True)
                 time.sleep(2)
             else:
+                launch_capture(udid, route)
                 time.sleep(15)
             run('io', udid, 'screenshot', '--type=png', str(target))
             with Image.open(target) as original:

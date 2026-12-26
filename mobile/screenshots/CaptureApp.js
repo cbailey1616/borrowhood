@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
@@ -17,6 +17,7 @@ import RankInfoSheet from '../src/components/RankInfoSheet';
 import AppTextInput from '../src/components/AppTextInput';
 import { listings, user } from './fixtures';
 import { captureScreen as requested } from './captureScreen';
+import NativeRefreshCapture from './NativeRefreshCapture';
 import api from '../src/services/api';
 import RootNavigator from '../src/navigation/RootNavigator';
 import { COLORS, TYPOGRAPHY } from '../src/utils/config';
@@ -29,24 +30,7 @@ const ReviewStack = createNativeStackNavigator();
 // Exercise the real iOS control, including Fabric's recycled native views.
 // Keep this surface empty so the capture can verify the spinner's actual pixels.
 function RefreshCapture() {
-  const [refreshing, setRefreshing] = useState(false);
-  const [generation, setGeneration] = useState(0);
-  // The capture driver performs a real downward swipe. Starting this in a
-  // timer does not exercise the same UIKit path as the user's pull gesture.
-  useEffect(() => {
-    if (requested !== 'refresh-remount') return;
-    const remove = setTimeout(() => { setRefreshing(false); setGeneration(-1); }, 2500);
-    const mount = setTimeout(() => setGeneration(1), 4000);
-    return () => { clearTimeout(remove); clearTimeout(mount); };
-  }, []);
-  const ready = generation >= (requested === 'refresh-remount' ? 1 : 0);
-  return <View accessible testID={`RefreshCapture.${refreshing ? 'refreshing' : ready ? 'ready' : 'preparing'}`}
-    style={{ flex: 1, backgroundColor: COLORS.background, paddingTop: 80 }}>
-    {generation >= 0 && <ScrollView key={generation} style={{ flex: 1 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => setRefreshing(true)} tintColor={COLORS.spinner} colors={[COLORS.spinner]} />}>
-      <View style={{ height: 1800 }} />
-    </ScrollView>}
-  </View>;
+  return <NativeRefreshCapture remount={requested === 'refresh-remount'} />;
 }
 function FeedbackCapture() {
   const [endorsement, setEndorsement] = useState({ canRate: true });

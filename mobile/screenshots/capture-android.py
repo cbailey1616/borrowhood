@@ -73,21 +73,19 @@ def prepare_device(apk):
 SPARSE_SCENES = {
     'plan': ('A little home refresh', 'Your checklist', 'Edit checklist'),
     'friends': ('Friends', 'Requests', 'Search'),
-    'comments': ('View original post', 'Comment options for Sam', 'Comment options for Taylor'),
+    # A tiny ellipsis on a high-density tablet can have very little entropy
+    # even when both comments are rendered correctly. Validate the actual
+    # fixture text (and original-post card) instead of the option icons.
+    'comments': (
+        'View original post',
+        'Does it come with a masonry bit? Hoping to put up a shelf this weekend.',
+        'Borrowed this last week. Made my little project so much easier. Thank you!',
+    ),
 }
 
 
-def populated_tablet(route, image):
-    labels = SPARSE_SCENES.get(route)
-    if not labels:
-        return False
-    path = '/data/local/tmp/borrowhood-screen.xml'
-    try:
-        adb('shell', 'rm', '-f', path)
-        adb('shell', 'uiautomator', 'dump', path, timeout=15)
-        hierarchy = ElementTree.fromstring(adb('exec-out', 'cat', path))
-    except (subprocess.SubprocessError, ElementTree.ParseError):
-        return False
+def visible_scene_labels(hierarchy, image, labels):
+    """Return labels supported by both the accessibility tree and actual pixels."""
     visible = set()
     for node in hierarchy.iter('node'):
         if node.get('package') != PACKAGE or node.get('visible-to-user') == 'false':
@@ -96,13 +94,38 @@ def populated_tablet(route, image):
         if len(bounds) != 4:
             continue
         x, y, right, bottom = map(int, bounds)
-        words = set(labels).intersection((node.get('text'), node.get('content-desc')))
+        # Normalize line breaks inserted by Android's text accessibility bridge.
+        words = set(labels).intersection(
+            ' '.join(node.get(attribute, '').split()) for attribute in ('text', 'content-desc')
+        )
         if words and 0 <= x < right <= image.width and 0 <= y < bottom <= image.height:
             # Android accessibility geometry is in full-screen pixels. Check
             # actual ink inside the label box, even if the layout tree is stale.
             if image.crop((x, y, right, bottom)).convert('L').entropy() >= 0.3:
                 visible.update(words)
-    return visible.issuperset(labels)
+    return visible
+
+
+def populated_tablet(route, image, diagnostics):
+    labels = SPARSE_SCENES.get(route)
+    if not labels:
+        return False
+    path = '/data/local/tmp/borrowhood-screen.xml'
+    try:
+        adb('shell', 'rm', '-f', path)
+        adb('shell', 'uiautomator', 'dump', path, timeout=15)
+        xml = adb('exec-out', 'cat', path)
+        hierarchy = ElementTree.fromstring(xml)
+    except (subprocess.SubprocessError, ElementTree.ParseError) as error:
+        print(f'{route}: could not inspect sparse scene hierarchy: {error}', flush=True)
+        return False
+    visible = visible_scene_labels(hierarchy, image, labels)
+    missing = set(labels) - visible
+    if missing:
+        diagnostics.mkdir(parents=True, exist_ok=True)
+        (diagnostics / f'{route}-hierarchy.xml').write_bytes(xml)
+        print(f'{route}: missing sparse scene evidence: {sorted(missing)}', flush=True)
+    return not missing
 
 
 def capture_scene(route, size, seen, diagnostics):
@@ -134,7 +157,7 @@ def capture_scene(route, size, seen, diagnostics):
                 reason = f'duplicate of {seen[digest]}'
             elif digest != last:
                 reason = 'waiting for stable frame'
-            elif entropy < 0.3 and not (size == PROFILES['tablet10'][:2] and populated_tablet(route, image)):
+            elif entropy < 0.3 and not (size == PROFILES['tablet10'][:2] and populated_tablet(route, image, diagnostics)):
                 reason = 'blank or missing expected visible content'
             else:
                 print(f'Accepted {route} after {sample + 1} frames (entropy {entropy:.3f})', flush=True)
