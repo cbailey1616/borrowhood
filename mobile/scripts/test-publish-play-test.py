@@ -106,6 +106,23 @@ class PublisherTests(unittest.TestCase):
             self.https.return_value.request.side_effect = TimeoutError('fixture-secret')
             self.cli('--check-access', expected=1)
 
+    def test_empty_release_list_204_only(self):
+        response = self.https.return_value.getresponse.return_value
+        response.status = 204
+        response.read.return_value = b''
+        with patch.dict(main.__globals__, {'request': script['request']}):
+            self.assertEqual(self.cli('--check-access')['releases'], [])
+            self.assertEqual(script['request']('GET', PRODUCTION), {'releases': []})
+            with self.assertRaises(PlayError):
+                script['request']('GET', TRACK)
+            response.status = 200
+            self.assertEqual(self.cli('--check-access', expected=1)['error'],
+                             'play_connection_or_response_error')
+            response.status = 204
+            response.read.return_value = b'not empty'
+            self.assertEqual(self.cli('--check-access', expected=1)['error'],
+                             'play_connection_or_response_error')
+
     def test_preflight_only_disposes_own_edit(self):
         self.assertEqual(self.cli('--check-only', '--version-code', '14')['result'], 'preflight_passed')
         self.assertEqual(self.api.routes(), [('GET', REVIEWS), ('POST', '/edits'), ('GET', COUNTRIES),

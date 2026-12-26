@@ -68,6 +68,12 @@ def request(method, route, data=None):
         raw = response.read()
         if method == 'DELETE':
             return {}
+        # When all releases are obsolete, this list endpoint can return HTTP 204.
+        # Accept only a meaningfully empty release-list response; preflight also
+        # independently cross-checks the edit's track and other tracks.
+        if (method == 'GET' and re.fullmatch(r'/tracks/[^/]+/releases', route)
+                and response.status == 204 and raw == b''):
+            return {'releases': []}
         result = json.loads(raw)
         require(isinstance(result, dict), 'invalid_response')
         return result
