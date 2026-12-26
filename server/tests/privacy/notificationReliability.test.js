@@ -291,6 +291,48 @@ describe('device ownership and durable delivery', () => {
     await state.db.exec("UPDATE push_deliveries SET status='sending',lease_until=NOW()-INTERVAL '1 minute' WHERE status='pending'");
     await processPushDeliveries(); expect(fetch).toHaveBeenCalledTimes(7);
   });
+  it('checks an idle push queue in one database call', async () => {
+    const query = vi.spyOn(state.db, 'query');
+    try {
+      await processPushDeliveries();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+    }
+  });
+  it('expires stale sends without claiming them, while checking old receipts and respecting leases', async () => {
+    await registerPushDevice(A,'ExponentPushToken[phone]',phone,secret);
+    const pending = await sendNotification(A,'friend_request',{});
+    const sending = await sendNotification(A,'friend_request',{});
+    const receipt = await sendNotification(A,'friend_request',{});
+    const live = await sendNotification(A,'friend_request',{});
+    const leased = await sendNotification(A,'friend_request',{});
+    await state.db.query(`UPDATE push_deliveries SET created_at=NOW()-INTERVAL '25 hours'
+      WHERE notification_id IN ($1,$2,$3)`, [pending,sending,receipt]);
+    await state.db.query(`UPDATE push_deliveries SET status='sending', attempts=1,
+      lease_until=CASE WHEN notification_id=$1 THEN NOW()-INTERVAL '1 minute' ELSE NOW()+INTERVAL '1 minute' END
+      WHERE notification_id IN ($1,$2)`, [sending,leased]);
+    await state.db.query(`UPDATE push_deliveries SET status='receipt', attempts=2,
+      ticket_id='accepted', ticket_at=NOW()-INTERVAL '15 minutes' WHERE notification_id=$1`, [receipt]);
+    fetch.mockImplementation(async url => ({ ok: true, json: async () => ({
+      data: url.endsWith('/getReceipts') ? { accepted: { status: 'ok' } } : { status: 'ok', id: 'fresh' },
+    }) }));
+
+    await processPushDeliveries();
+    const jobs = new Map((await rows(`SELECT notification_id,status,attempts,ticket_id,lease_until,last_error
+      FROM push_deliveries`)).map(job => [job.notification_id,job]));
+    const expired = { status: 'failed', last_error: 'Delivery retry window expired', lease_until: null };
+    expect(jobs.get(pending)).toMatchObject({ ...expired, attempts: 0 });
+    expect(jobs.get(sending)).toMatchObject({ ...expired, attempts: 1 });
+    expect(jobs.get(receipt)).toMatchObject({ status: 'delivered', attempts: 2, ticket_id: 'accepted' });
+    expect(jobs.get(live)).toMatchObject({ status: 'receipt', attempts: 1, ticket_id: 'fresh' });
+    expect(jobs.get(leased)).toMatchObject({ status: 'sending', attempts: 1 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const sends = fetch.mock.calls.filter(([url]) => url.endsWith('/send'));
+    expect(sends).toHaveLength(1);
+    expect(JSON.parse(sends[0][1].body).data.notificationId).toBe(live);
+  });
   it('handles top-level errors and permanent HTTP failures explicitly', async () => {
     fetch.mockResolvedValueOnce({ok:true,json:async()=>({errors:[{message:'failure'}]})});
     await expect(expoRequest('send',{})).rejects.toThrow('invalid response');
@@ -496,6 +538,65 @@ it('combines neighborhood channels with direct messages and counts each unread c
   await state.db.query('UPDATE community_memberships SET chat_muted=true WHERE community_id=$1',[hood]);
   expect((await request(app).get('/notifications/badge-count').set('x-user',A)).body.messages).toBe(0);
 });
+
+it('gets all badge counts in one query without loading community message previews', async () => {
+  await state.db.query("INSERT INTO communities(id,name) VALUES($1,'Maple'),($2,'Cedar')", [phone,tablet]);
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$3),($2,$3)',[phone,tablet,A]);
+  await state.db.query(`INSERT INTO community_chat_messages(community_id,sender_id,content,client_request_id)
+    VALUES($1,$3,'First',gen_random_uuid()),($1,$3,'Second',gen_random_uuid()),($2,$3,'Third',gen_random_uuid())`,[phone,tablet,B]);
+  await state.db.query('INSERT INTO conversations(id,user1_id,user2_id) VALUES($1,$2,$3)', [root,A,B]);
+  await state.db.query("INSERT INTO messages(conversation_id,sender_id,content) VALUES($1,$2,'Hello'),($1,$2,'Again')",[root,B]);
+  await state.db.query("INSERT INTO notifications(user_id,type,title) VALUES($1,'friend_accepted','Friend joined')",[A]);
+  await state.db.query("INSERT INTO borrow_transactions(id,listing_id,lender_id,borrower_id,status) VALUES($1,$2,$3,$4,'pending')",[reply,item,A,B]);
+
+  // This fixture stubs authentication, so only the badge query reaches PGlite.
+  const query = vi.spyOn(state.db, 'query');
+  try {
+    const badge = await request(app).get('/notifications/badge-count').set('x-user',A).expect(200);
+    expect(badge.body).toEqual({ messages: 3, notifications: 1, actions: 1, total: 4 });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).not.toMatch(/\bcontent\b|banner_url|JOIN LATERAL/i);
+  } finally {
+    query.mockRestore();
+  }
+});
+
+it('matches the inbox when read receipts, visibility or membership change', async () => {
+  const hood = '99999999-9999-4999-8999-999999999997';
+  const check = async expected => {
+    const inbox = await request(app).get('/messages/conversations').set('x-user',A).expect(200);
+    expect(inbox.body.filter(c => c.unreadCount > 0)).toHaveLength(expected);
+    const badge = await request(app).get('/notifications/badge-count').set('x-user',A).expect(200);
+    expect(badge.body.messages).toBe(expected);
+  };
+  await state.db.query("INSERT INTO communities(id,name) VALUES($1,'Oak')", [hood]);
+  await state.db.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2)',[hood,A]);
+  await state.db.query(`INSERT INTO community_chat_messages(id,community_id,sender_id,content,client_request_id,deleted_at)
+    VALUES(gen_random_uuid(),$1,$2,'Mine',gen_random_uuid(),NULL),
+          (gen_random_uuid(),$1,$3,'Deleted',gen_random_uuid(),NOW()),
+          ($4,$1,$3,'Root',gen_random_uuid(),NULL)`,[hood,A,B,root]);
+  await state.db.query(`INSERT INTO community_chat_messages(id,community_id,sender_id,content,client_request_id,parent_id)
+    VALUES($1,$2,$3,'Reply',gen_random_uuid(),$4)`,[reply,hood,C,root]);
+  await check(1);
+  await state.db.query('INSERT INTO user_blocks VALUES($1,$2)',[B,A]);
+  await check(0); // The root and its otherwise visible reply are both blocked.
+  await state.db.exec('DELETE FROM user_blocks');
+  await state.db.query('UPDATE community_memberships SET chat_read_sequence=(SELECT sequence FROM community_chat_messages WHERE id=$1)',[root]);
+  await check(1);
+  await state.db.query('INSERT INTO user_blocks VALUES($1,$2)',[A,C]);
+  await check(0);
+  await state.db.exec('DELETE FROM user_blocks');
+  await state.db.query('INSERT INTO community_chat_seen(message_id,user_id) VALUES($1,$2)',[reply,A]);
+  await check(0);
+  await state.db.exec('DELETE FROM community_chat_seen');
+  await state.db.query('UPDATE communities SET is_active=false WHERE id=$1',[hood]);
+  await check(0);
+  await state.db.query('UPDATE communities SET is_active=true WHERE id=$1',[hood]);
+  await check(1);
+  await state.db.query('DELETE FROM community_memberships WHERE user_id=$1',[A]);
+  await check(0);
+});
+
 it('does not give new neighborhood members an old preview or notification badge', async () => {
   const hood = '99999999-9999-4999-8999-999999999998';
   await state.db.query("INSERT INTO communities(id,name) VALUES($1,'New neighborhood')", [hood]);

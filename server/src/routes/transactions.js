@@ -310,6 +310,13 @@ const returnReportSummary = t => t.report_status ? {
   appealStatus: t.report_appeal,
 } : null;
 
+// Keep the default history response for existing apps. The compact lists must
+// include pending queues, authorized returns and unresolved borrower reports.
+// Chat still references picked-up transfers, so include those in active reads.
+const activeExchangeSql = `t.status IN ('pending','approved','paid','picked_up','return_pending','disputed')
+  OR (t.status = 'returned' AND t.payment_status = 'authorized')
+  OR (t.borrower_id = $1 AND rr.status = 'open' AND rr.response_at IS NULL AND rr.resolved_at IS NULL)`;
+
 // ============================================
 // GET /api/transactions
 // Get user's transactions
@@ -334,16 +341,30 @@ router.get('/', authenticate, async (req, res) => {
       whereClause += ` AND t.status = $${params.length}`;
     }
 
+    const { view } = req.query;
+    const compact = ['home', 'active', 'inbox'].includes(view);
+    if (compact) {
+      // Inbox also uses closed exchanges to render historical notification
+      // status and destinations. This condition never widens the role filter.
+      const history = view === 'inbox'
+        ? ' OR t.id IN (SELECT transaction_id FROM notifications WHERE user_id = $1 AND transaction_id IS NOT NULL)'
+        : '';
+      whereClause += ` AND (${activeExchangeSql}${history})`;
+    }
+
     const result = await query(
-      `SELECT t.*, ${returnReportColumns},
+      `SELECT t.id, t.listing_id, t.borrower_id, t.lender_id, t.status, t.created_at,
+              t.requested_start_date, t.requested_end_date, t.actual_pickup_at, t.pickup_review_at,
+              t.payment_status, t.rental_days, t.rental_fee, t.deposit_amount, ${returnReportColumns},
               l.title as listing_title, l.listing_type, l.direct_fee,
-              (SELECT url FROM listing_photos WHERE listing_id = l.id ORDER BY sort_order LIMIT 1) as photo_url,
+              ${view === 'home' ? '' : '(SELECT url FROM listing_photos WHERE listing_id = l.id ORDER BY sort_order LIMIT 1) as photo_url,'}
+              ${compact ? '' : 'b.profile_photo_url AS borrower_photo, lnd.profile_photo_url AS lender_photo,'}
               COALESCE(b.display_name, b.first_name) as borrower_first_name,
               CASE WHEN b.display_name IS NOT NULL THEN '' ELSE b.last_name END as borrower_last_name,
-              b.profile_photo_url as borrower_photo, b.is_verified AS borrower_verified,
+              b.is_verified AS borrower_verified,
               COALESCE(lnd.display_name, lnd.first_name) as lender_first_name,
               CASE WHEN lnd.display_name IS NOT NULL THEN '' ELSE lnd.last_name END as lender_last_name,
-              lnd.profile_photo_url as lender_photo, lnd.is_verified AS lender_verified,
+              lnd.is_verified AS lender_verified,
               (SELECT id FROM disputes WHERE transaction_id = t.id ORDER BY created_at DESC LIMIT 1) AS dispute_id
        FROM borrow_transactions t
        JOIN listings l ON t.listing_id = l.id

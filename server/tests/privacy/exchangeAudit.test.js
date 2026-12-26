@@ -32,7 +32,7 @@ beforeAll(async () => {
       requested_start_date DATE, requested_end_date DATE, scheduled_pickup_date DATE, scheduled_return_date DATE, rental_days INT,
       daily_rate NUMERIC, rental_fee NUMERIC, deposit_amount NUMERIC, platform_fee NUMERIC, lender_payout NUMERIC, borrower_message TEXT,
       lender_response TEXT, status TEXT DEFAULT 'pending', payment_status TEXT DEFAULT 'none', stripe_payment_intent_id TEXT,
-      accepted_at TIMESTAMPTZ, endorsement_started_at TIMESTAMPTZ, actual_pickup_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW());
+      accepted_at TIMESTAMPTZ, endorsement_started_at TIMESTAMPTZ, actual_pickup_at TIMESTAMPTZ, pickup_review_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW());
     CREATE TABLE listing_photos(listing_id UUID, url TEXT, sort_order INT);
     CREATE TABLE ratings(transaction_id UUID, rater_id UUID, rating NUMERIC, comment TEXT);
     CREATE TABLE return_reports(transaction_id UUID UNIQUE, status TEXT, response_due_at TIMESTAMPTZ,

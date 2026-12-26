@@ -1,4 +1,4 @@
-import { communityConversations } from '../services/communityChat.js';
+import { UNREAD_COMMUNITY_COUNT_SQL } from '../services/communityChat.js';
 import { Router } from 'express';
 import { registerPushDevice, unregisterPushDevice, revokePushDevice, validPushToken, validInstallationId } from '../services/pushDevices.js';
 import { query } from '../utils/db.js';
@@ -93,31 +93,23 @@ router.get('/badge-count', authenticate, async (req, res) => {
   const userId = req.user.id;
 
   try {
-    const [messagesResult, notificationsResult, actionsResult] = await Promise.all([
-      query(
-        `SELECT COUNT(DISTINCT m.conversation_id) AS count FROM messages m
+    // Read all counts in one round trip, from the same database snapshot.
+    const { rows: [counts] } = await query(
+      `SELECT
+        (SELECT COUNT(DISTINCT m.conversation_id) FROM messages m
          JOIN conversations c ON m.conversation_id = c.id
          WHERE m.is_read = false AND m.sender_id != $1
-         AND (c.user1_id = $1 OR c.user2_id = $1)`,
-        [userId]
-      ),
-      query(
-        UNREAD_ACTIVITY_SQL,
-        [userId]
-      ),
-      query(
-        `SELECT COUNT(*) FROM borrow_transactions WHERE (
+         AND (c.user1_id = $1 OR c.user2_id = $1)) + (${UNREAD_COMMUNITY_COUNT_SQL}) AS messages,
+        (${UNREAD_ACTIVITY_SQL}) AS notifications,
+        (SELECT COUNT(*) FROM borrow_transactions WHERE
          (lender_id = $1 AND status = 'pending')
          OR (borrower_id = $1 AND status = 'approved')
-         OR (lender_id = $1 AND status = 'return_pending'))`,
-        [userId]
-      ),
-    ]);
-
-    const groups = await communityConversations(userId);
-    const messages = parseInt(messagesResult.rows[0].count) + groups.filter(group => group.unreadCount > 0).length;
-    const notifications = parseInt(notificationsResult.rows[0].count);
-    const actions = parseInt(actionsResult.rows[0].count);
+         OR (lender_id = $1 AND status = 'return_pending')) AS actions`,
+      [userId]
+    );
+    const messages = Number(counts.messages);
+    const notifications = Number(counts.notifications);
+    const actions = Number(counts.actions);
 
     res.json({
       messages,

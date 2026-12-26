@@ -31,13 +31,33 @@ beforeAll(async()=>{
     SELECT $1,'Tool '||n,'2026-01-01 12:00:00.123456+00'::timestamptz+n*INTERVAL '1 microsecond' FROM generate_series(1,225) n`,[owner]);
 },15000);
 afterAll(async()=>{await state.db.close();vi.unstubAllEnvs();});
+it('uses the latest visible listing or request in one unfiltered summary', async () => {
+  const createdAt = '2026-03-01T00:00:00.000Z';
+  const latest = async () => (await get({ summary: 'true' }).expect(200)).body.latestPostAt;
+  expect(await latest()).toBe('2026-01-01T12:00:00.123Z');
+  const { rows: [inserted] } = await state.db.query(
+    "INSERT INTO item_requests(user_id,title,created_at) VALUES($1,'Newer ask',$2) RETURNING id",
+    [owner, createdAt]);
+  try {
+    expect(await latest()).toBe(createdAt);
+    await state.db.query("UPDATE item_requests SET visibility='private' WHERE id=$1", [inserted.id]);
+    expect(await latest()).toBe('2026-01-01T12:00:00.123Z');
+  } finally {
+    await state.db.query('DELETE FROM item_requests WHERE id=$1', [inserted.id]);
+  }
+});
+
 it('scrolls beyond a bounded ranking window without duplicates, truncation, or reshuffling',async()=>{
   const session=randomUUID();const ids=[];
   for(let page=1;page<=12;page++){
+    state.maxCandidates = 0;
     const res=await get({session,page,layout:'sections'});
     expect(res.status).toBe(200);
     ids.push(...res.body.items.map(item=>item.id));
     expect(res.body.hasMore).toBe(page<12);
+    expect(state.maxCandidates).toBeLessThanOrEqual(201);
+    // The tenth page should only read its remaining 20 unexpired listings.
+    if (page === 10) expect(state.maxCandidates).toBe(20);
   }
   expect(ids).toHaveLength(225);expect(new Set(ids).size).toBe(225);
   const again=await get({session,layout:'sections'});

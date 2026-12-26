@@ -65,7 +65,7 @@ describe('protected photo delivery', () => {
     expect(send).not.toHaveBeenCalled();
   });
   it('streams an authorized S3 image only after permission checks', async () => {
-    query.mockResolvedValue({ rows: [{ id }] });
+    query.mockResolvedValue({ rows: [{ id, is_listing: true }] });
     send.mockResolvedValue({ ContentType: 'image/jpeg', Body: Readable.from(Buffer.from('test-image')) });
     const photo = 'https://borrowhood-uploads.s3.us-east-1.amazonaws.com/listings/owner/item.jpg';
     const url = new URL(privatePhotoUrl(photo, id));
@@ -73,7 +73,7 @@ describe('protected photo delivery', () => {
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(response.body.toString()).toBe('test-image');
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledTimes(1);
   });
   it('denies media after the viewer session is revoked', async () => {
@@ -89,7 +89,7 @@ describe('protected photo delivery', () => {
     expect(send).not.toHaveBeenCalled();
   });
   it('distinguishes missing objects from storage outages after checking access', async () => {
-    query.mockResolvedValue({ rows: [{ id }] });
+    query.mockResolvedValue({ rows: [{ id, is_listing: true }] });
     const url = new URL(privatePhotoUrl('https://borrowhood-uploads.s3.us-east-1.amazonaws.com/listings/owner/item.jpg', id));
     send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'NoSuchKey' }));
     expect((await request(app).get(url.pathname)).status).toBe(404);
@@ -97,7 +97,7 @@ describe('protected photo delivery', () => {
     expect((await request(app).get(url.pathname)).status).toBe(503);
   });
   it('never fetches arbitrary external hosts even with a valid signature', async () => {
-    query.mockResolvedValue({ rows: [{ id }] });
+    query.mockResolvedValue({ rows: [{ id, is_listing: true }] });
     expect((await request(app).get(new URL(privatePhotoUrl('http://example.invalid/private.jpg', id)).pathname)).status).toBe(404);
     expect(send).not.toHaveBeenCalled();
   });
@@ -107,25 +107,27 @@ describe('protected photo delivery', () => {
     expect(send).not.toHaveBeenCalled();
   });
   it('rechecks permissions instead of treating a saved image URL as access', async () => {
-    query.mockResolvedValueOnce({ rows: [{ id }] }).mockResolvedValueOnce({ rows: [{ exists: 1 }] });
+    query.mockResolvedValueOnce({ rows: [{ id, is_listing: true }] });
     expect((await request(app).get(new URL(privatePhotoUrl(source, id)).pathname)).status).toBe(404);
-    expect(query.mock.calls[2][0]).toContain('listing_shares');
-    expect(query.mock.calls[2][0]).toContain('privacy_version = 1');
+    expect(query.mock.calls[0][0]).toContain('EXISTS (SELECT 1 FROM listing_photos WHERE url = $3)');
+    expect(query.mock.calls[0][1]).toEqual([id, expect.any(Number), source]);
+    expect(query.mock.calls[1][0]).toContain('listing_shares');
+    expect(query.mock.calls[1][0]).toContain('privacy_version = 1');
     expect(send).not.toHaveBeenCalled();
   });
   it('returns 404 rather than a server error for a non-admin without photo access', async () => {
-    query.mockResolvedValueOnce({ rows: [{ id, is_admin: false }] }).mockResolvedValueOnce({ rows: [{ exists: 1 }] });
+    query.mockResolvedValueOnce({ rows: [{ id, is_admin: false, is_listing: false }] });
     expect((await request(app).get(new URL(privatePhotoUrl(source, id)).pathname)).status).toBe(404);
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledTimes(2);
     expect(send).not.toHaveBeenCalled();
   });
   it('permits administrator access only when the inaccessible photo is attached to a safety report', async () => {
     const url = new URL(privatePhotoUrl('https://borrowhood-uploads.s3.us-east-1.amazonaws.com/listings/owner/evidence.jpg', id));
-    query.mockResolvedValueOnce({ rows: [{ id, is_admin: true }] }).mockResolvedValueOnce({ rows: [] })
+    query.mockResolvedValueOnce({ rows: [{ id, is_admin: true, is_listing: false }] })
       .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
     expect((await request(app).get(url.pathname)).status).toBe(404);
     expect(send).not.toHaveBeenCalled();
-    query.mockResolvedValueOnce({ rows: [{ id, is_admin: true }] }).mockResolvedValueOnce({ rows: [] })
+    query.mockResolvedValueOnce({ rows: [{ id, is_admin: true, is_listing: false }] })
       .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ exists: 1 }] });
     send.mockResolvedValue({ ContentType:'image/jpeg', Body:Readable.from(Buffer.from('reported-photo')) });
     const result=await request(app).get(url.pathname);
@@ -153,6 +155,37 @@ describe('protected photo delivery', () => {
     expect(result.owner.profilePhotoUrl).toContain('/api/private-photos/');
     expect(result.evidence.photoUrls[0]).toContain('/api/private-photos/');
     expect(result.publicUrl).toBe(source);
+  });
+  it('signs each distinct managed photo once per response and never shares links across responses', () => {
+    const replacement = source + '?v=2';
+    const external = 'https://example.invalid/avatar.jpg';
+    const data = {
+      rows: Array.from({ length: 40 }, () => ({ profilePhotoUrl: source, listing: { photoUrl: replacement } })),
+      photos: [source, replacement, external],
+      publicUrl: source,
+    };
+    const respond = user => {
+      const res = { json: value => value, set: vi.fn() };
+      protectMediaResponses({ user }, res, () => {});
+      return res.json(data);
+    };
+    const sign = vi.spyOn(jwt, 'sign');
+    try {
+      const first = respond({ id });
+      expect(sign).toHaveBeenCalledTimes(2);
+      const [avatar, listing] = first.photos;
+      expect(originalPhotoUrl(avatar, id)).toBe(source);
+      expect(originalPhotoUrl(listing, id)).toBe(replacement);
+      expect(first.rows.every(r => r.profilePhotoUrl === avatar && r.listing.photoUrl === listing)).toBe(true);
+      expect(first.photos[2]).toBe(external);
+      expect(first.publicUrl).toBe(source);
+      expect(respond({ id }).photos[0]).not.toBe(avatar);
+      expect(respond({ id: 'other-viewer' }).photos[0]).not.toBe(avatar);
+      expect(respond(null).photos).toEqual([null, null, external]);
+      expect(sign).toHaveBeenCalledTimes(6);
+    } finally {
+      sign.mockRestore();
+    }
   });
   it('rejects borrowing another owner’s storage reference for a new item', async () => {
     await expect(ownedPhotoReferences(['https://borrowhood-uploads.s3.us-east-1.amazonaws.com/listings/other-owner/item.jpg'], id)).rejects.toThrow(/own item/);

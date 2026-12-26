@@ -1,23 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import logger from '../utils/logger.js';
-import { databasePoolMetrics, withBackgroundDatabase, query } from '../utils/db.js';
+import { databasePoolMetrics, withBackgroundDatabase, withRequestDiagnostics, query } from '../utils/db.js';
 
-export const safeRoute = path => path
-  .replace(/\/private-photos\/[^/]+/, '/private-photos/:token')
-  .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id');
+// This middleware runs before routing. Only known labels are safe to log,
+// even for unrecognized paths, bearer tokens and non-UUID identifiers.
+const apiFamilies = new Set([
+  'admin', 'auth', 'badges', 'bundles', 'categories', 'circles', 'communities',
+  'disputes', 'earnings', 'feed', 'identity', 'insights', 'library', 'listings',
+  'messages', 'notifications', 'onboarding', 'payment-methods', 'payments',
+  'projects', 'referrals', 'rentals', 'requests', 'return-help', 'safety', 'saved',
+  'seasonal', 'subscriptions', 'sustainability', 'transactions', 'uploads', 'users',
+]);
+
+export function safeRoute(path) {
+  const [, scope, family, resource, action] = path.split('/', 5);
+  if (scope === 'health') return '/health';
+  if (scope === 'webhooks') return '/webhooks';
+  if (scope !== 'api') return 'other';
+  if (family === 'private-photos') return '/api/private-photos/:token';
+  if (family === 'notifications' && resource === 'badge-count') return '/api/notifications/badge-count';
+  if (family === 'messages' && resource === 'conversations') {
+    return action ? '/api/messages/conversations/:id' : '/api/messages/conversations';
+  }
+  if (family === 'rentals' && action === 'approve') return '/api/rentals/:id/approve';
+  if ((family === 'users' || family === 'transactions') && resource) return `/api/${family}/:id`;
+  return apiFamilies.has(family) ? `/api/${family}` : '/api/other';
+}
 
 export function observeRequest(req, res, next) {
   const started = performance.now();
   const requestId = randomUUID();
+  const route = safeRoute(req.path);
   res.set('X-Request-Id', requestId);
   res.once('finish', () => {
     const durationMs = Math.round(performance.now()-started);
     // Never log bearer URLs, query strings, request bodies, or user identities.
-    const data = { requestId, method: req.method, route: safeRoute(req.path), status: res.statusCode, durationMs };
+    const data = { requestId, method: req.method, route, status: res.statusCode, durationMs };
     if (res.statusCode >= 500) logger.error('HTTP request failed', data);
     else if (durationMs >= 1000) logger.warn('HTTP request slow', data);
   });
-  next();
+  return withRequestDiagnostics(requestId, route, next);
 }
 
 export function startPoolMonitoring() {

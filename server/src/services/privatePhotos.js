@@ -134,9 +134,16 @@ export function protectMediaResponses(req, res, next) {
   res.json = data => {
     const userId = req.user?.id || (data?.token && data?.user?.id);
     if (userId) res.set?.('Cache-Control', 'private, no-store');
+    // Repeated listings and avatars share a token only within this response.
+    const signedPhotos = new Map();
     const walk = (value, field = '') => {
-      if (typeof value === 'string' && /(?:photoUrls?|imageUrls?|photos|profilePhotoUrl|bannerUrl|evidenceUrls|damageEvidenceUrls)$/i.test(field) && managedPhoto(value)) {
-        return userId ? privatePhotoUrl(value, userId, req.user?.token_invalidated_at ? new Date(req.user.token_invalidated_at).toISOString() : '') : null;
+      if (typeof value === 'string' && /(?:photoUrls?|imageUrls?|photos|profilePhotoUrl|bannerUrl|evidenceUrls|damageEvidenceUrls)$/i.test(field)) {
+        if (signedPhotos.has(value)) return signedPhotos.get(value);
+        if (!managedPhoto(value)) return value;
+        if (!userId) return null;
+        const url = privatePhotoUrl(value, userId, req.user?.token_invalidated_at ? new Date(req.user.token_invalidated_at).toISOString() : '');
+        signedPhotos.set(value, url);
+        return url;
       }
       if (Array.isArray(value)) return value.map(item => walk(item, field));
       if (value && typeof value === 'object' && !(value instanceof Date)) {
@@ -166,12 +173,15 @@ export async function servePrivatePhoto(req, res) {
     data.src = decryptSource(data);
     imageId = createHash('sha256').update(data.src).digest('hex').slice(0,16);
     stage = 'viewer';
-    const viewer = await query(`SELECT id, is_admin FROM users WHERE id = $1 AND status != 'suspended'
-      AND (token_invalidated_at IS NULL OR token_invalidated_at <= to_timestamp($2))`, [data.sub, data.iat]);
+    // Classify the source in the same snapshot as the viewer check. Always
+    // recheck its current permissions, including for repeated signed URLs.
+    const viewer = await query(`SELECT id, is_admin,
+      EXISTS (SELECT 1 FROM listing_photos WHERE url = $3) AS is_listing
+      FROM users WHERE id = $1 AND status != 'suspended'
+      AND (token_invalidated_at IS NULL OR token_invalidated_at <= to_timestamp($2))`, [data.sub, data.iat, data.src]);
     if (!viewer.rows.length) return deny('viewer_revoked');
     stage = 'access';
-    const reference = await query('SELECT 1 FROM listing_photos WHERE url = $1 LIMIT 1', [data.src]);
-    const allowed = reference.rows.length ? await query(`SELECT 1 FROM listing_photos p JOIN listings l ON l.id = p.listing_id
+    const allowed = viewer.rows[0].is_listing ? await query(`SELECT 1 FROM listing_photos p JOIN listings l ON l.id = p.listing_id
       JOIN users viewer ON viewer.id = $2 WHERE p.url = $1 AND viewer.status != 'suspended'
         AND (viewer.token_invalidated_at IS NULL OR viewer.token_invalidated_at <= to_timestamp($3))
         AND (${listingAccessSql('l', '$2')} OR ${townPreviewSql('l', 'owner_id', '$2', { listing: true })} OR EXISTS (SELECT 1 FROM item_requests rp WHERE rp.photo_url = $1 AND (${requestAccessSql('rp', '$2')} OR ${townPreviewSql('rp', 'user_id', '$2')}))) LIMIT 1`, [data.src, data.sub, data.iat]) : await query(`
