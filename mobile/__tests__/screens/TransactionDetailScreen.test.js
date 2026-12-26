@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal } from 'react-native';
+import { AppState, Modal } from 'react-native';
 import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import api from '../../src/services/api';
 import { COLORS } from '../../src/utils/config';
@@ -22,10 +22,58 @@ const mockTransaction = {
   createdAt: new Date().toISOString(),
 };
 
-beforeEach(() => { jest.clearAllMocks(); api.getTransaction.mockResolvedValue(mockTransaction); api.endorseTransaction=jest.fn().mockResolvedValue({success:true}); });
+beforeEach(() => { AppState.currentState = 'active'; jest.clearAllMocks(); api.getTransaction.mockResolvedValue(mockTransaction); api.endorseTransaction=jest.fn().mockResolvedValue({success:true}); });
 
 describe('TransactionDetailScreen', () => {
   const route = { params: { id: 'txn-1' } };
+  it('waits for a slow exchange request, discards stale data and resumes only in the foreground', async () => {
+    const Screen = require('../../src/screens/TransactionDetailScreen').default;
+    let finish;
+    api.getTransaction.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    api.getTransaction.mockResolvedValue({ ...mockTransaction, status: 'approved' });
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} route={route} />);
+      const state = AppState.addEventListener.mock.calls.at(-1)[1];
+      const remove = AppState.addEventListener.mock.results.at(-1).value.remove;
+      await act(async () => jest.advanceTimersByTime(25000));
+      expect(api.getTransaction).toHaveBeenCalledTimes(1);
+      await act(async () => { state('background'); state('active'); state('active'); });
+      expect(api.getTransaction).toHaveBeenCalledTimes(1);
+      await act(async () => finish(mockTransaction));
+      expect(api.getTransaction).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('Transaction.button.confirmPickup')).toBeTruthy();
+      await act(async () => { state('inactive'); state('background'); jest.advanceTimersByTime(30000); });
+      expect(api.getTransaction).toHaveBeenCalledTimes(2);
+      await act(async () => { state('active'); state('active'); });
+      expect(api.getTransaction).toHaveBeenCalledTimes(3);
+      await act(async () => jest.advanceTimersByTime(10000));
+      expect(api.getTransaction).toHaveBeenCalledTimes(4);
+      screen.unmount();
+      expect(remove).toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTime(20000));
+      expect(api.getTransaction).toHaveBeenCalledTimes(4);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('starts on foreground and keeps polling stopped for an inaccessible exchange', async () => {
+    const Screen = require('../../src/screens/TransactionDetailScreen').default;
+    AppState.currentState = 'background';
+    api.getTransaction.mockRejectedValueOnce({ status: 403 });
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} route={route} />);
+      const state = AppState.addEventListener.mock.calls.at(-1)[1];
+      await act(async () => jest.advanceTimersByTime(20000));
+      expect(api.getTransaction).not.toHaveBeenCalled();
+      await act(async () => state('active'));
+      expect(screen.getByText('Exchange unavailable')).toBeTruthy();
+      await act(async () => { state('background'); state('active'); jest.advanceTimersByTime(30000); });
+      expect(api.getTransaction).toHaveBeenCalledTimes(1);
+      screen.unmount();
+    } finally { jest.useRealTimers(); }
+  });
+
   it('keeps a borrower’s pending return and message action on the exchange without redundant Return help', async () => {
     api.getTransaction.mockResolvedValue({ ...mockTransaction, status:'return_pending', actualPickupAt:'2026-09-25T12:00:00Z' });
     const Screen=require('../../src/screens/TransactionDetailScreen').default;
@@ -265,6 +313,8 @@ describe('TransactionDetailScreen', () => {
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
     await screen.findByText('Waiting for Alice');
     expect(screen.getByText('Oct 1 – Oct 6 · $12.00 flat fee')).toBeTruthy();
+    expect(screen.getByText('A')).toBeTruthy();
+    expect(screen.queryByText('AJ')).toBeNull();
     expect(screen.getByText('Your note')).toBeTruthy();
     expect(screen.getByText('Message Alice')).toBeTruthy();
     expect(screen.getByLabelText('Cancel request')).not.toHaveStyle({ backgroundColor: COLORS.danger });
@@ -280,6 +330,8 @@ describe('TransactionDetailScreen', () => {
     await screen.findByTestId('Transaction.button.support');
     expect(screen.queryByTestId('Transaction.button.message')).toBeNull();
     expect(screen.queryByLabelText("View Alice's profile")).toBeNull();
+    expect(screen.queryByText('A')).toBeNull();
+    expect(screen.queryByText('AJ')).toBeNull();
   });
   it('keeps the item context when messaging from the neighbor card', async () => {
     api.getConversations.mockResolvedValueOnce([{ id: 'chat-1', otherUser: { id: 'user-2' } }]);

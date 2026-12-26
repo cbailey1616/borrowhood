@@ -1,4 +1,4 @@
-name: TestFlight cloud release
+name: Paired test builds
 
 on:
   workflow_dispatch:
@@ -7,23 +7,57 @@ on:
         description: New iOS build number, or auto to use the next number
         required: true
         type: string
+      android_version_code:
+        description: Next Android version code, or auto to use the next number
+        default: auto
+        type: string
   push:
-    branches: ['testflight-release/*']
+    branches: ['testflight-release/*', 'play-access-check/*']
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: borrowhood-testflight-release
   cancel-in-progress: false
 
 jobs:
+  play-access:
+    name: Verify Play access without uploading or creating a release
+    if: startsWith(github.ref, 'refs/heads/play-access-check/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Get short-lived Google Play access
+        id: play-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_TEST_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Check access to Borrowhood open testing
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: python3 mobile/scripts/publish-play-test.py --check-access
+
   checks:
+    if: "!startsWith(github.ref, 'refs/heads/play-access-check/')"
     uses: ./.github/workflows/deploy.yml
-  release:
+  prepare:
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: mobile
@@ -42,37 +76,259 @@ jobs:
             echo '::error::Add EXPO_TOKEN in repository Settings > Secrets and variables > Actions.'
             exit 1
           fi
+      - run: npm ci
       - uses: expo/expo-github-action@v8
         with:
           eas-version: 24.2.0
           token: ${{ secrets.EXPO_TOKEN }}
-      - run: npm ci
-      - name: Check existing iOS builds
+      - name: Check both Expo build histories
         run: |
           eas whoami
-          if ! eas build:list --platform ios --limit 50 --json --non-interactive > /tmp/borrowhood-ios-builds.json; then
-            python3 -c "import os,pathlib; message=pathlib.Path('/tmp/borrowhood-ios-builds.json').read_text(); token=os.environ.get('EXPO_TOKEN'); print(message.replace(token, '[REDACTED]')[:4000] if token else message[:4000])"
-            exit 1
-          fi
-      - name: Set an explicit unused build number
+          for platform in ios android; do
+            eas build:list --platform "$platform" --limit 50 --json --non-interactive > "$RUNNER_TEMP/$platform-builds.json"
+          done
+      - name: Prepare one set of versioned inputs for both builds
         env:
+          ANDROID_VERSION_CODE: ${{ inputs.android_version_code || 'auto' }}
           REQUESTED_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           candidate="$REQUESTED_BUILD_NUMBER"
           if [ -z "$candidate" ]; then
             candidate="${GITHUB_REF_NAME#testflight-release/}"
+            if [[ "$candidate" =~ ^([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+              candidate="${BASH_REMATCH[1]}"
+              ANDROID_VERSION_CODE="${BASH_REMATCH[2]}"
+            fi
           fi
-          python3 scripts/prepare-cloud-release.py "$candidate" /tmp/borrowhood-ios-builds.json
-      - name: Build signed iOS app
-        run: eas build --platform ios --profile testflight --non-interactive --wait --json > /tmp/borrowhood-current-build.json
-      - name: Refresh the signed archive download
+          python3 scripts/prepare-cloud-release.py "$candidate" "$RUNNER_TEMP/ios-builds.json"
+          python3 scripts/prepare-android-release.py "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-builds.json"
+          node -e 'const {expo} = require("./app.json"); console.log("Commit", process.env.GITHUB_SHA, "· iOS", expo.ios.buildNumber, "· Android", expo.android.versionCode)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Share only versioned project files
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-build-inputs
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            mobile/app.json
+            mobile/eas.json
+            mobile/ios/Borrowhood/Info.plist
+            mobile/ios/Borrowhood.xcodeproj/project.pbxproj
+
+  play-preflight:
+    name: Confirm open-test release state and U.S. targeting before signing
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - name: Get short-lived Google Play access
+        id: play-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_TEST_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Require the expected test release state and no conflicting rollout
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: |
-          build_id="$(python3 -c "import json,re; b=json.load(open('/tmp/borrowhood-current-build.json')); b=b[0] if isinstance(b,list) and len(b)==1 else b; value=b['id']; assert re.fullmatch(r'[0-9a-f-]{36}',value); print(value)")"
-          eas build:view "$build_id" --json > /tmp/borrowhood-finished-build.json
+          code="$(python3 -c 'import json; print(json.load(open("mobile/app.json"))["expo"]["android"]["versionCode"])')"
+          args=()
+          if [[ "$GITHUB_REF_NAME" == testflight-release/324-14 ]]; then args+=(--first-open-test); fi
+          python3 mobile/scripts/publish-play-test.py --version-code "$code" --check-only "${args[@]}"
+
+  release:
+    needs: play-preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    name: Signed ${{ matrix.platform }} test build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - name: Build signed test app
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            android) profile=android-store ;;
+            ios) profile=testflight ;;
+            *) exit 1 ;;
+          esac
+          eas build --platform "$PLATFORM" --profile "$profile" --non-interactive --wait --json > "$RUNNER_TEMP/build-result.json"
+      - name: Check the exact completed build before reporting it
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          build_id="$(python3 scripts/verify-store-build.py --id "$RUNNER_TEMP/build-result.json")"
+          eas build:view "$build_id" --json > "$RUNNER_TEMP/finished-build.json"
+          python3 scripts/verify-store-build.py "$PLATFORM" "$RUNNER_TEMP/finished-build.json" "$build_id" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record only the verified Android build ID
+        if: matrix.platform == 'android'
+        run: python3 scripts/verify-store-build.py --id "$RUNNER_TEMP/build-result.json" > "$RUNNER_TEMP/verified-android-id.txt"
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'android'
+        with:
+          name: verified-android-id
+          path: ${{ runner.temp }}/verified-android-id.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Check signed app for unused payment frameworks
+        if: matrix.platform == 'ios'
         id: native-audit
-        run: python3 scripts/audit-ios-payments.py /tmp/borrowhood-finished-build.json
-      - name: Submit audited build to TestFlight
+        run: python3 scripts/audit-ios-payments.py "$RUNNER_TEMP/finished-build.json"
+      - name: Record the audited iOS build ID
+        if: matrix.platform == 'ios'
         env:
           AUDITED_BUILD_ID: ${{ steps.native-audit.outputs.build_id }}
-        run: eas submit --platform ios --profile testflight --id "$AUDITED_BUILD_ID" --non-interactive --wait
+        run: |
+          test -n "$AUDITED_BUILD_ID"
+          printf '%s\n' "$AUDITED_BUILD_ID" > "$RUNNER_TEMP/audited-ios-id.txt"
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'ios'
+        with:
+          name: audited-ios-id
+          path: ${{ runner.temp }}/audited-ios-id.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  play-submit:
+    name: Submit the signed bundle to U.S. open testing
+    needs: [release, artwork]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Expo config plugins without running install scripts
+        run: npm ci --ignore-scripts
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-android-id
+          path: ${{ runner.temp }}
+      - name: Download and validate the exact signed AAB on this runner
+        run: |
+          build_id="$(cat "$RUNNER_TEMP/verified-android-id.txt")"
+          [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]]
+          printf '{"id":"%s"}\n' "$build_id" > "$RUNNER_TEMP/build-result.json"
+          eas build:view "$build_id" --json > "$RUNNER_TEMP/finished-build.json"
+          python3 scripts/download-eas-bundle.py "$RUNNER_TEMP/finished-build.json" "$RUNNER_TEMP/borrowhood.aab"
+      - name: Get short-lived Google Play access
+        id: play-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_TEST_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Verify the test track again and send the update for review
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: |
+          code="$(python3 -c 'import json; print(json.load(open("app.json"))["expo"]["android"]["versionCode"])')"
+          args=()
+          if [[ "$GITHUB_REF_NAME" == testflight-release/324-14 ]]; then args+=(--first-open-test); fi
+          python3 scripts/publish-play-test.py --version-code "$code" --bundle "$RUNNER_TEMP/borrowhood.aab" "${args[@]}"
+
+  submit:
+    name: Submit the audited iOS build after Google accepts the test submission
+    needs: play-submit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-build-inputs
+          path: mobile
+      - uses: actions/download-artifact@v4
+        with:
+          name: audited-ios-id
+          path: ${{ runner.temp }}
+      - name: Submit the verified build to TestFlight
+        run: |
+          build_id="$(cat "$RUNNER_TEMP/audited-ios-id.txt")"
+          [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]]
+          eas build:view "$build_id" --json > "$RUNNER_TEMP/confirmed-ios.json"
+          python3 scripts/verify-store-build.py ios "$RUNNER_TEMP/confirmed-ios.json" "$build_id" >> "$GITHUB_STEP_SUMMARY"
+          eas submit --platform ios --profile testflight --id "$build_id" --non-interactive --wait
+
+  artwork:
+    needs: checks
+    uses: ./.github/workflows/store-artwork.yml

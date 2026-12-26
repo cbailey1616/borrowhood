@@ -573,8 +573,7 @@ describe('Friends - Search', () => {
       <FriendsScreen navigation={mockNavigation} route={route} />
     );
 
-    // Placeholder for search tab: "Search by name..."
-    const searchInput = getByPlaceholderText('Search by name...');
+    const searchInput = getByPlaceholderText('Search by name or email');
     await act(async () => {
       fireEvent.changeText(searchInput, 'Charlie');
     });
@@ -616,7 +615,7 @@ describe('Friends - Add', () => {
     );
 
     await act(async () => {
-      fireEvent.changeText(getByPlaceholderText('Search by name...'), 'Charlie');
+      fireEvent.changeText(getByPlaceholderText('Search by name or email'), 'Charlie');
     });
 
     await waitFor(

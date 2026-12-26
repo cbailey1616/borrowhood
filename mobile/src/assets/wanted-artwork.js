@@ -146,7 +146,8 @@ export function wantedArtwork(title, categorySlug, requestType) {
     .replace(/^(?:a|an)\s+/, '').replace(/[.!?]+$/, '')
     .replace(/\s+for (?:the weekend|this weekend|today|tomorrow)$/, '')
     .replace(/[-\s]+/g, ' ');
-  const drawing = help.get(label) || projectItemSvg(label) || trades[wantedTrade(label, requestType)] || categoryArt.get(categorySlug);
+  const service = help.get(label) || trades[wantedTrade(label, requestType)];
+  const drawing = (requestType === 'service' && service) || projectItemSvg(label) || service || categoryArt.get(categorySlug);
   if (drawing) return drawing;
   // A few common phrases span buckets but describe one clear use.
   if (/^(garden|gardening|yard) tools?$/.test(label)) return categoryArt.get('garden-outdoor');

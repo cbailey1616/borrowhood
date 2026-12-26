@@ -1,4 +1,4 @@
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useState, useEffect } from 'react';
 import {
   View,
@@ -86,10 +86,8 @@ export default function BadgesScreen({ navigation }) {
         <Text maxFontSizeMultiplier={1.4} style={[styles.rank, rank <= 3 && styles.rankTop]}>
           {`#${rank}`}
         </Text>
-        <ShimmerImage placeholderIcon="person"
-          source={{ uri: user.profilePhotoUrl || null }}
-          style={styles.leaderAvatar}
-        />
+        <NeighborAvatar name={[user.firstName, user.lastName?.charAt(0)].filter(Boolean).join(' ')}
+          userId={user.id} uri={user.profilePhotoUrl} size={40} style={styles.leaderAvatar} />
         <View style={styles.leaderInfo}>
           <Text maxFontSizeMultiplier={1.4} style={styles.leaderName}>{user.firstName} {user.lastName?.charAt(0)}.</Text>
           <Text style={styles.leaderStats}>{user.badgeCount} badges</Text>

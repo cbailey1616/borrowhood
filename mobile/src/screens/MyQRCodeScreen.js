@@ -4,12 +4,12 @@ import { Image } from 'expo-image';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import LayeredCard from '../components/LayeredCard';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import HapticPressable from '../components/HapticPressable';
 import { Ionicons } from '../components/Icon';
 import { createProfileLink } from '../utils/profileLinks';
 import { profileQrSource } from '../utils/profileQr';
-import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PROFILE_SHARING } from '../utils/config';
 
 export default function MyQRCodeScreen() {
   const { user } = useAuth();
@@ -37,21 +37,23 @@ export default function MyQRCodeScreen() {
 
   return <ScrollView style={styles.container} contentContainerStyle={styles.content}>
     <LayeredCard style={styles.card}>
-      <ShimmerImage source={{ uri: user?.profilePhotoUrl }} placeholderIcon="person" style={styles.avatar} />
+      <NeighborAvatar name={name} userId={user?.id} uri={user?.profilePhotoUrl} size={64} style={styles.avatar} />
       <Text style={styles.name}>{name}</Text>
       {code ? <>
         <Image testID="MyQRCode.code" source={code} style={{ width: size, height: size }}
           contentFit="contain" transition={0} accessible accessibilityRole="image"
           accessibilityLabel="Your personal QR code. Scan to open your Borrowhood profile."
-          accessibilityHint="You can also use Share profile below." />
+          accessibilityHint={ENABLE_PROFILE_SHARING ? 'You can also use Share profile below.' : undefined} />
         <Text style={styles.caption}>Scan to add me on Borrowhood.</Text>
       </> : <Text style={styles.caption}>Couldn't load your code. Please reopen this screen.</Text>}
     </LayeredCard>
-    <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.shareButton} onPress={shareProfile} disabled={!link || sharing}
-      accessibilityLabel="Share profile">
-      <Ionicons name="share-outline" size={22} color={COLORS.surface} />
-      <Text style={styles.shareText}>{sharing ? 'Opening…' : "Share profile"}</Text>
-    </HapticPressable>
+    {ENABLE_PROFILE_SHARING && (
+      <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.shareButton} onPress={shareProfile} disabled={!link || sharing}
+        accessibilityLabel="Share profile">
+        <Ionicons name="share-outline" size={22} color={COLORS.surface} />
+        <Text style={styles.shareText}>{sharing ? 'Opening…' : 'Share profile'}</Text>
+      </HapticPressable>
+    )}
   </ScrollView>;
 }
 

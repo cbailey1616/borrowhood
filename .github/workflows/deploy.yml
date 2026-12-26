@@ -4,7 +4,7 @@ name: Borrowhood checks
 
 on:
   push:
-    branches: [main, staging]
+    branches: [main, staging, 'android-release/*']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -63,7 +63,7 @@ jobs:
           if-no-files-found: ignore
 
   mobile:
-    name: Mobile regression and iOS bundle
+    name: Mobile tests and bundles (iOS, Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -76,6 +76,15 @@ jobs:
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test native release configuration
+        run: |
+          python3 mobile/scripts/test-android-release.py
+          python3 mobile/scripts/test-download-eas-bundle.py
+          python3 mobile/scripts/test-publish-play-test.py
       - name: Test every mobile suite, including smoke tests
         working-directory: mobile
         run: npm run test:full -- --watch=false
@@ -84,3 +93,8 @@ jobs:
         env:
           CI: '1'
         run: npx expo export --platform ios --output-dir /tmp/borrowhood-ci-ios
+      - name: Export production Android JavaScript
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: npx expo export --platform android --output-dir /tmp/borrowhood-ci-android

@@ -6,6 +6,7 @@ import { getDecodedImage, loadDecodedImage } from '../utils/decodedImageCache';
 import { imageIdentity } from '../utils/imageIdentity';
 import Icon from './Icon';
 import ItemPhotoPlaceholder from './ItemPhotoPlaceholder';
+import AdaptivePhotoFrame from './AdaptivePhotoFrame';
 import { COLORS } from '../utils/config';
 
 export default function ShimmerImage({ source, placeholderIcon = 'image', category, title, placeholder, ...props }) {
@@ -28,7 +29,7 @@ function PhotoFallback({ style, icon, label = 'Photo unavailable', category, tit
   </View>;
 }
 
-function Photo({ src, style, placeholderIcon, category, title, placeholder, onError, onLoad, ...imageProps }) {
+function Photo({ src, style, placeholderIcon, category, title, placeholder, onError, onLoad, aspectRatioRange, ...imageProps }) {
   // Small avatars use Expo's image cache without evicting decoded listing photos.
   const canDecode = placeholderIcon !== 'person' && typeof src === 'string' && typeof Image.loadAsync === 'function';
   const nativeSource = useMemo(() => {
@@ -56,21 +57,22 @@ function Photo({ src, style, placeholderIcon, category, title, placeholder, onEr
     });
     return () => { active = false; };
   }, [src, canDecode, decoded, decodeFailed]);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(null);
   const [failedUri, setFailedUri] = useState(null);
 
   const handleLoad = useCallback(event => {
-    setLoaded(true);
+    const { width, height } = event?.source || {};
+    setLoaded(aspectRatioRange ? { width, height } : true);
     setFailedUri(null);
     onLoad?.(event);
-  }, [onLoad]);
+  }, [onLoad, aspectRatioRange]);
 
   if (failedUri === src) return <PhotoFallback style={style} icon={placeholderIcon} category={category} title={title} placeholder={placeholder} />;
 
   // Flatten style to extract width/height/borderRadius for the skeleton
   const flatStyle = StyleSheet.flatten(style) || {};
-  return (
-    <View style={[style, styles.container]}>
+  const layers = (
+    <>
       {!decoded && !loaded && (
         <SkeletonShape
           width="100%"
@@ -91,7 +93,14 @@ function Photo({ src, style, placeholderIcon, category, title, placeholder, onEr
         onError={event => { setFailedUri(src); onError?.(event); }}
         {...imageProps}
       />
-    </View>
+    </>
+  );
+  if (!aspectRatioRange) return <View style={[style, styles.container]}>{layers}</View>;
+  return (
+    <AdaptivePhotoFrame style={[style, styles.container]} range={aspectRatioRange}
+      imageKey={imageIdentity(src)} decoded={decoded} loaded={loaded}>
+      {layers}
+    </AdaptivePhotoFrame>
   );
 }
 

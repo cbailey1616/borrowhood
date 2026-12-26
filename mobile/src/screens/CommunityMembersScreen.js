@@ -1,5 +1,5 @@
 import ActionSheet from '../components/ActionSheet';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -204,10 +204,8 @@ export default function CommunityMembersScreen({ route, navigation }) {
       accessibilityLabel={handoff ? `Choose ${item.firstName} as steward` : undefined}
       onPress={() => handoff ? chooseSuccessor(item) : navigation.navigate('UserProfile', { id: item.id })}
     >
-      <ShimmerImage placeholderIcon="person"
-        source={{ uri: item.profilePhotoUrl || null }}
-        style={styles.avatar}
-      />
+      <NeighborAvatar name={[item.firstName, item.lastName].filter(Boolean).join(' ')}
+        userId={item.id} uri={item.profilePhotoUrl} size={44} style={styles.avatar} />
       <View style={styles.memberInfo}>
         <View style={{ gap: 4, alignItems: 'flex-start' }}>
           <Text maxFontSizeMultiplier={1.4} style={styles.memberName}>{item.firstName} {item.lastName}</Text>
@@ -269,7 +267,8 @@ export default function CommunityMembersScreen({ route, navigation }) {
             </View>}
             {rejoinRequests.map(request => <View key={request.id} style={styles.requestCard}>
               <View style={styles.requestPerson}>
-                <ShimmerImage placeholderIcon="person" source={{ uri: request.profilePhotoUrl || null }} style={styles.avatar} />
+                <NeighborAvatar name={[request.firstName, request.lastName].filter(Boolean).join(' ')}
+                  userId={request.id} uri={request.profilePhotoUrl} size={44} style={styles.avatar} />
                 <Text maxFontSizeMultiplier={1.4} style={[styles.memberName, { flex: 1 }]}>{request.firstName} {request.lastName}</Text>
                 {reviewingId === request.id && <ActivityIndicator color={COLORS.spinner} />}
               </View>

@@ -3,15 +3,15 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HapticPressable from './HapticPressable';
-import ShimmerImage from './ShimmerImage';
+import NeighborAvatar from './NeighborAvatar';
 import { Ionicons } from './Icon';
-import { discussionInitials } from '../utils/discussionThread';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
+import { COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 export default function ConversationHeader({ navigation, person, userId, thread }) {
   const insets = useSafeAreaInsets();
   const reservedBottom = useTopReservedSpace();
-  const name = [person?.firstName, person?.lastName].filter(Boolean).join(' ') || (userId ? 'Neighbor' : 'Messages');
+  const personName = [person?.firstName, person?.lastName].filter(Boolean).join(' ');
+  const name = personName || (userId ? 'Neighbor' : 'Messages');
   const openProfile = () => {
     if (userId) navigation.navigate('UserProfile', { id: userId });
   };
@@ -28,8 +28,7 @@ export default function ConversationHeader({ navigation, person, userId, thread 
       </HapticPressable>
       <HapticPressable style={styles.identity} onPress={openProfile} disabled={!userId}
         accessibilityLabel={`View ${name}’s profile`} accessibilityHint={thread?.preview} testID="Chat.profileHeader">
-        <ShimmerImage source={{ uri: person?.profilePhotoUrl || null }} placeholderIcon="person" style={styles.avatar}
-          placeholder={<View style={styles.avatar}><Text maxFontSizeMultiplier={1.4} style={styles.initials}>{discussionInitials({ displayName: name })}</Text></View>} />
+        <NeighborAvatar name={personName} userId={userId || person?.id} uri={person?.profilePhotoUrl} size={36} />
         <View style={styles.nameColumn}>
           <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={styles.name}>{thread ? `Replies · ${name}` : name}</Text>
           {!!thread?.preview && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={styles.preview}>{thread.preview}</Text>}
@@ -48,8 +47,6 @@ const styles = StyleSheet.create({
   row: { minHeight: 60, paddingVertical: SPACING.sm, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   action: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   identity: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, opacity: 1 },
-  avatar: { width: 36, height: 36, borderRadius: RADIUS.full, backgroundColor: COLORS.primaryMuted, alignItems: 'center', justifyContent: 'center' },
-  initials: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primaryDark },
   nameColumn: { flexShrink: 1, minWidth: 0 },
   name: { ...TYPOGRAPHY.headline, color: COLORS.text, fontFamily: 'DMSans_600SemiBold', fontWeight: '600' },
   preview: { ...TYPOGRAPHY.footnote, color: COLORS.textSecondary },

@@ -13,6 +13,7 @@ jest.mock('expo-image', () => {
   const { View } = require('react-native');
   class Image extends React.PureComponent {
     static loadAsync = jest.fn();
+    static generateThumbhashAsync = jest.fn().mockResolvedValue('color-preview');
     static mounted = jest.fn();
     static sources = [];
     componentDidMount() {
@@ -86,11 +87,48 @@ it('keeps avatars out of the decoded listing cache', () => {
   expect(screen.getByTestId('native-photo').props.contentFit).toBe('cover');
 });
 
-it.each([[900, 1200], [1080, 1080], [1920, 1080]])('preserves the feed fit for decoded %i by %i photos', async (width, height) => {
-  const screen = render(<ShimmerImage source={{ uri }} style={style} contentFit="contain" />);
+const feedPhoto = { style: { width: '100%' }, contentFit: 'contain', aspectRatioRange: { min: 0.75, max: 2 } };
+it.each([[336, 448], [1080, 1080], [1920, 1080]])('fills the width without cropping a %i by %i feed photo', async (width, height) => {
+  const screen = render(<ShimmerImage source={{ uri }} {...feedPhoto} />);
   const decoded = { ...ref, width, height };
   await act(async () => finish(decoded));
   expect(screen.getByTestId('native-photo').props).toMatchObject({ source: decoded, contentFit: 'contain' });
+  expect(screen.root).toHaveStyle({ width: '100%', aspectRatio: width / height });
+  expect(Image.generateThumbhashAsync).not.toHaveBeenCalled();
+  expect(Image.mounted).toHaveBeenCalledTimes(1);
+});
+
+it.each([[360, 1400, 0.75], [2400, 600, 2]])('bounds a %i by %i photo with colors from the same decoded source', async (width, height, ratio) => {
+  const decoded = { ...ref, width, height };
+  getDecodedImage.mockReturnValue(decoded);
+  const screen = render(<ShimmerImage source={{ uri }} {...feedPhoto} />);
+  await act(async () => {});
+  expect(screen.root).toHaveStyle({ aspectRatio: ratio });
+  const [wash, photo] = screen.getAllByTestId('native-photo');
+  expect(wash.props).toMatchObject({ source: { thumbhash: 'color-preview' }, accessible: false, pointerEvents: 'none' });
+  expect(photo.props).toMatchObject({ source: decoded, contentFit: 'contain' });
+  expect(Image.generateThumbhashAsync).toHaveBeenCalledWith(decoded);
+  expect(loadDecodedImage).not.toHaveBeenCalled();
+});
+
+it('reserves the measured height after eviction and never reuses it for another listing', async () => {
+  const signed = token => `${API_URL}/private-photos/${token}?photo=${'8'.repeat(64)}`;
+  const screen = render(<ShimmerImage source={{ uri: signed('first') }} {...feedPhoto} />);
+  await act(async () => finish({ ...ref, width: 600, height: 800 }));
+  screen.unmount();
+  const next = render(<ShimmerImage source={{ uri: signed('refreshed') }} {...feedPhoto} />);
+  expect(next.root).toHaveStyle({ aspectRatio: 0.75 });
+  next.rerender(<ShimmerImage source={{ uri: 'other-photo' }} {...feedPhoto} />);
+  expect(next.root).toHaveStyle({ aspectRatio: 1 });
+});
+
+it('uses dimensions from the normal URL load if the decoder fails', async () => {
+  loadDecodedImage.mockRejectedValueOnce(new Error('decode failed'));
+  const screen = render(<ShimmerImage source={{ uri: 'fallback.jpg' }} {...feedPhoto} />);
+  await act(async () => {});
+  fireEvent(screen.getByTestId('native-photo'), 'load', { source: { width: 1600, height: 1200 } });
+  expect(screen.root).toHaveStyle({ aspectRatio: 4 / 3 });
+  expect(Image.generateThumbhashAsync).not.toHaveBeenCalled();
 });
 
 it('uses one loading path: it never starts a URL load while decoding the same photo', async () => {

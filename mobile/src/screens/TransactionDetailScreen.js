@@ -1,6 +1,7 @@
 import RefreshControl from '../components/HapticRefreshControl';
 import useReduceMotion from '../hooks/useReduceMotion';
 import ListingTypeIcon from '../components/ListingTypeIcon';
+import NeighborAvatar from '../components/NeighborAvatar';
 import ShimmerImage from '../components/ShimmerImage';
 import PendingRequestCard from '../components/PendingRequestCard';
 import useNavigationTask from '../hooks/useNavigationTask';
@@ -18,8 +19,8 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Linking,
@@ -71,7 +72,8 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [endorsementSavedFor, setEndorsementSavedFor] = useState(null);
-  const pollRef = useRef(null);
+  const focusSession = useRef(null);
+  const transactionRequest = useRef(null);
   const actionInProgress = useRef(false);
   const scrollRef = useRef(null);
   const detailsY = useRef(0);
@@ -79,11 +81,29 @@ export default function TransactionDetailScreen({ route, navigation }) {
 
   useFocusEffect(useCallback(() => {
     setTransaction(null); setIsLoading(true); setUnavailable(false); setReturnCheck(null);
-    fetchTransaction();
     dismissRelatedNotifications(id);
-    pollRef.current = setInterval(fetchTransaction, 10000);
-    return () => { fetchGeneration.current++; clearInterval(pollRef.current); };
-  }, [id]));
+    const session = { id, userId: user?.id, active: false, unavailable: false };
+    focusSession.current = session;
+    const pause = () => {
+      session.active = false;
+      fetchGeneration.current++;
+      clearInterval(session.timer);
+    };
+    const resume = () => {
+      if (session.active || session.unavailable) return;
+      session.active = true;
+      session.timer = setInterval(() => {
+        if (!transactionRequest.current && !actionInProgress.current) fetchTransaction();
+      }, 10000);
+      fetchTransaction();
+    };
+    if (AppState.currentState == null || AppState.currentState === 'active') resume();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') resume();
+      else if (session.active) pause();
+    });
+    return () => { pause(); subscription.remove(); };
+  }, [id, user?.id]));
 
   const isGiveaway = isTransferListing(transaction);
   useEffect(() => { navigation.setOptions({ title: transaction?.isBorrower && transaction?.status === 'pending' ? 'Your request' : isGiveaway ? 'Exchange details' : 'Borrow details' }); }, [transaction?.isBorrower, transaction?.status, isGiveaway, navigation]);
@@ -92,10 +112,22 @@ export default function TransactionDetailScreen({ route, navigation }) {
   useEffect(() => { cancelReturnReminders(id); }, [id]);
 
   const fetchTransaction = async () => {
+    const session = focusSession.current;
+    if (!session?.active || session.id !== id || session.userId !== user?.id) return;
     const generation = ++fetchGeneration.current;
     const current = startNavigationTask();
+    // A resume or confirmed action needs fresh data. Wait out any older read
+    // and keep only the most recent refresh requested for this exchange.
+    const previous = transactionRequest.current;
+    if (previous && previous.id === id && previous.userId === user?.id) {
+      await previous.promise.catch(() => {});
+      if (!current() || generation !== fetchGeneration.current) return;
+    }
+    const request = { id, userId: user?.id };
     try {
-      const data = await api.getTransaction(id);
+      request.promise = api.getTransaction(id);
+      transactionRequest.current = request;
+      const data = await request.promise;
       if (!current() || generation !== fetchGeneration.current) return;
       setUnavailable(false); setTransaction(data);
       setReturnCheck(previous => previous && previous.status === data.status && previous.id === data.id ? previous : null);
@@ -104,9 +136,10 @@ export default function TransactionDetailScreen({ route, navigation }) {
       if (!current() || generation !== fetchGeneration.current) return;
       setReturnCheck(null);
       const missing = [403,404].includes(error.status);
-      if (missing) { setTransaction(null); setUnavailable(true); clearInterval(pollRef.current); }
+      if (missing) { setTransaction(null); setUnavailable(true); session.unavailable = true; clearInterval(session.timer); }
       setFetchError(missing ? 'This exchange is no longer available. You can still find your other exchanges in Activity.' : 'Could not load this exchange. Check your connection and try again.');
     } finally {
+      if (transactionRequest.current === request) transactionRequest.current = null;
       if (current() && generation === fetchGeneration.current) { setIsLoading(false); setRefreshing(false); }
     }
   };
@@ -455,8 +488,8 @@ export default function TransactionDetailScreen({ route, navigation }) {
             <HapticPressable pressedBackgroundColor={COLORS.cardHover}  accessibilityRole="button" style={styles.neighborRow}
               accessibilityLabel={`View ${otherPerson.firstName}'s profile`}
               onPress={() => navigation.navigate('UserProfile', { id: otherPerson.id })}>
-              {otherPerson.profilePhotoUrl ? <Image source={{ uri: otherPerson.profilePhotoUrl }} style={styles.neighborAvatar} />
-                : <View style={[styles.neighborAvatar, styles.avatarPlaceholder]}><Ionicons name="person-outline" size={30} color={COLORS.primary} /></View>}
+              <NeighborAvatar name={[otherPerson.firstName, otherPerson.lastName].filter(Boolean).join(' ')}
+                userId={otherPerson.id} uri={otherPerson.profilePhotoUrl} size={48} style={styles.neighborAvatar} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.detailText}>{roleLabel}</Text>
                 <Text style={styles.neighborName}>{otherPerson.firstName} {otherPerson.lastName}</Text>
@@ -922,11 +955,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   imagePlaceholder: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryMuted,
-  },
-  avatarPlaceholder: {
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: COLORS.primaryMuted,

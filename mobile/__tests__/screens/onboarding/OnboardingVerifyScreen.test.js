@@ -24,6 +24,7 @@ it('shows the approved screen and comparison popup without a footer paragraph', 
   await ready(screen);
   expect(screen.getByRole('header', { name: 'Verify your identity' })).toBeTruthy();
   expect(screen.getByText('You can verify now or later from your profile.')).toBeTruthy();
+  expect(screen.getByText(/keep the name you chose.*still edit your display name/)).toBeTruthy();
   expect(screen.queryByText(/Borrowhood receives/)).toBeNull();
   expect(screen.queryByText('No payment required.')).toBeNull();
   expect(screen.queryByText(/preview Town listings/)).toBeNull();

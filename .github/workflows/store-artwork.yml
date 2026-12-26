@@ -1,0 +1,44 @@
+name: Store artwork and device captures
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - mobile/screenshots/**
+      - .github/workflows/store-artwork.yml
+      - .github/workflows/app-store-screenshots.yml
+      - .github/workflows/play-store-screenshots.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apple:
+    uses: ./.github/workflows/app-store-screenshots.yml
+  google:
+    uses: ./.github/workflows/play-store-screenshots.yml
+  compare:
+    name: Verify both store galleries against this commit
+    needs: [apple, google]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: borrowhood-app-store-promotional
+          path: apple
+      - uses: actions/download-artifact@v4
+        with:
+          name: borrowhood-play-store-promotional
+          path: google
+      - name: Check scene order, sizes and source revisions
+        run: |
+          python3 mobile/screenshots/check-parity.py --apple apple --google google --commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Record the device checks still needed
+        run: cat docs/qa/mobile-release.md >> "$GITHUB_STEP_SUMMARY"

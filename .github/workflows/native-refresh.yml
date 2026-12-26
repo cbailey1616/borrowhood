@@ -20,7 +20,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 85
     defaults:
       run:
         working-directory: mobile
@@ -82,7 +82,7 @@ jobs:
           name: borrowhood-screenshot-simulator
           path: ${{ runner.temp }}/borrowhood-simulator-app.zip
           retention-days: 3
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'

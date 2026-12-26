@@ -67,6 +67,58 @@ beforeEach(() => {
 });
 
 describe('MyItemsScreen', () => {
+  const Screen = require('../../src/screens/MyItemsScreen').default;
+
+  it('loads once on first focus and replaces an outstanding inventory read on return', async () => {
+    let finish;
+    api.getMyListings.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const navigation = { ...mockNavigation, isFocused: () => true };
+    const idle = jest.spyOn(idleTasks, 'runWhenIdle');
+    try {
+      const screen = render(<Screen navigation={navigation} />);
+      const focus = navigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
+      await act(async () => { focus(); });
+      expect(idle).not.toHaveBeenCalled();
+      expect(api.getMyListings).toHaveBeenCalledTimes(1);
+      expect(api.getTransactions).toHaveBeenCalledTimes(1);
+
+      const blur = navigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      await act(async () => { blur(); focus(); focus(); });
+      await screen.findByText('Your listings start here');
+      expect(idle).toHaveBeenCalledTimes(1);
+      expect(api.getMyListings).toHaveBeenCalledTimes(2);
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+      await act(async () => finish([{ id: 'old', title: 'Old ladder', status: 'active', isAvailable: true }]));
+      expect(screen.queryByText('Old ladder')).toBeNull();
+    } finally {
+      idle.mockRestore();
+    }
+  });
+
+  it('cancels a deferred return refresh when the account changes', async () => {
+    const cancel = jest.fn();
+    const idle = jest.spyOn(idleTasks, 'runWhenIdle').mockReturnValue({ cancel });
+    const previousId = mockUser.id;
+    try {
+      api.getMyListings.mockResolvedValueOnce([{ id: 'old', title: 'Old ladder', status: 'active', isAvailable: true }]);
+      const screen = render(<Screen navigation={mockNavigation} />);
+      await screen.findByText('Old ladder');
+      const focus = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
+      const blur = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      act(() => { blur(); focus(); });
+      expect(idle).toHaveBeenCalledTimes(1);
+      mockUser.id = 'different';
+      screen.rerender(<Screen navigation={mockNavigation} />);
+      await screen.findByText('Your listings start here');
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Old ladder')).toBeNull();
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+    } finally {
+      idle.mockRestore();
+      mockUser.id = previousId;
+    }
+  });
+
   it('keeps the exchange shortcut available on every posts tab', async () => {
     api.getTransactions.mockResolvedValue([
       { id: 'own', status: 'approved', isBorrower: false },
@@ -136,6 +188,37 @@ describe('MyItemsScreen', () => {
     for (const text of ['Sold bike', 'Claimed books', 'Good']) expect(screen.queryByText(text)).toBeNull();
   });
 
+  it.each([
+    [{ listingType: 'giveaway', directFee: { amount: 2, unit: 'day' } }, 'Free to keep'],
+    [{ listingType: 'lend', isFree: true, pricePerDay: 8 }, 'Free to borrow'],
+    [{ listingType: 'lend', directFee: { amount: 1, unit: 'day' } }, '$1 / day', 'Borrow for $1 per day'],
+    [{ listingType: 'lend', directFee: { amount: 2.5, unit: 'hour' } }, '$2.50 / hour', 'Borrow for $2.50 per hour'],
+    [{ listingType: 'lend', directFee: { amount: 5, unit: 'flat' } }, '$5 flat', 'Borrow for a flat fee of $5'],
+    [{ listingType: 'lend', isFree: false, pricePerDay: 3 }, '$3 / day', 'Borrow for $3 per day'],
+    [{ listingType: 'sell', directFee: { amount: 20, unit: 'day' } }, '$20', '$20.00 one-time price'],
+    [{ listingType: 'sell' }, 'Ask for price'],
+  ])('keeps one short offer with the full spoken price for %j', async (offer, label, spoken = label) => {
+    api.getMyListings.mockResolvedValue([{ id: '1', title: 'Ladder', status: 'active', isAvailable: true, ...offer }]);
+    const Screen = require('../../src/screens/MyItemsScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByLabelText(spoken)).toBeTruthy();
+    expect(screen.queryByText(/^(To borrow|For sale ·|Borrow for)/)).toBeNull();
+    if (label.startsWith('Free')) {
+      const icon = screen.getByLabelText(spoken).findByType(require('expo-image').Image);
+      const svg = decodeURIComponent(icon.props.source.uri);
+      const { iconSvg } = require('../../src/assets/borrowhood-icons');
+      const name = offer.listingType === 'giveaway' ? 'giveaway-gift' : 'basket';
+      expect(svg).toContain(iconSvg(name, { illustrated: true }));
+      if (name === 'giveaway-gift') {
+        const { COLORS } = require('../../src/utils/config');
+        expect(svg).toContain(COLORS.artwork.honey21);
+        expect(svg).toContain(COLORS.artwork.sage01);
+      }
+      expect(screen.queryByText(/^\$/)).toBeNull();
+    }
+  });
+
   it('shows the borrower, return date, pending requests, and audience directly on an item', async () => {
     api.getMyListings.mockResolvedValue([{ id: 'ladder', title: 'Extension ladder', status: 'active',
       listingType: 'lend', isAvailable: false, availabilityStatus: 'borrowed', pendingRequests: 2,
@@ -145,7 +228,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('With Alex');
-    expect(api.getTransactions).toHaveBeenCalledWith();
+    expect(api.getTransactions).toHaveBeenCalledWith({ view: 'active' });
     for (const text of ['Borrowed', 'Free to borrow', 'Due Sep 28', 'Friends · Neighborhood · Town', 'Review requests · 2']) expect(screen.getByText(text)).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: /^View exchange for Extension ladder/ }));
     expect(mockNavigation.navigate).toHaveBeenLastCalledWith('TransactionDetail', { id: 'loan' });
@@ -207,7 +290,8 @@ describe('MyItemsScreen', () => {
     try {
       const beforeFocus = api.getMyListings.mock.calls.length;
       const focus = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
-      await act(async () => focus());
+      const blur = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      await act(async () => { blur(); focus(); });
       expect(api.getMyListings).toHaveBeenCalledTimes(beforeFocus + 1);
     } finally {
       interact.mockRestore();

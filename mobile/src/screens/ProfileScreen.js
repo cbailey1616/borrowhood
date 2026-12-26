@@ -1,4 +1,4 @@
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import BiometricIcon from '../components/BiometricIcon';
 import useTabReselect from '../hooks/useTabReselect';
 import { useState, useEffect, useContext, useRef } from 'react';
@@ -32,6 +32,7 @@ export default function ProfileScreen({ navigation, route }) {
   const scrollRef = useRef(null);
   useTabReselect(navigation, animated => scrollRef.current?.scrollTo({ y: 0, animated }));
   const { user, logout, refreshUser } = useAuth();
+  const profileName = user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ');
   const { width, fontScale } = useContentDimensions();
   const wide = width >= 700 && fontScale < 1.5;
   const tabBarHeight = useContext(BottomTabBarHeightContext) || 0;
@@ -185,10 +186,7 @@ export default function ProfileScreen({ navigation, route }) {
         <View style={styles.header}>
           <HapticPressable pressedBackgroundColor={COLORS.cardHover} onPress={handleChangePhoto} disabled={uploadingPhoto} haptic={null} accessibilityLabel="Change profile photo">
             <View style={styles.avatarContainer}>
-              <ShimmerImage placeholderIcon="person"
-                source={{ uri: user?.profilePhotoUrl || null }}
-                style={styles.avatar}
-              />
+              <NeighborAvatar name={profileName} userId={user?.id} uri={user?.profilePhotoUrl} size={64} style={styles.avatar} />
               {uploadingPhoto ? (
                 <View style={styles.avatarOverlay}>
                   <ActivityIndicator color={COLORS.white} />
@@ -203,7 +201,7 @@ export default function ProfileScreen({ navigation, route }) {
           <MemberSummary user={user || {}} profileHeader centered isOwnProfile openRating={route?.params?.openRating === true}
             onRatingClose={() => { if (route?.params?.openRating) navigation.setParams({ openRating: false }); }}>
             <Text style={styles.name} testID="Profile.header.name" accessibilityRole="header">
-              {user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
+              {profileName}
             </Text>
             {user?.isVerified === true && <VerifiedBadge size={18} interactive />}
           </MemberSummary>
@@ -250,7 +248,7 @@ export default function ProfileScreen({ navigation, route }) {
             onPress={() => navigation.navigate('TransactionHistory')}
           />
           <GroupedListItem
-            icon="handshake-outline"
+            icon="exchange-outline"
             title="Your exchanges"
             onPress={() => navigation.navigate('Exchanges')}
           />

@@ -34,7 +34,7 @@ export default function VerificationIntroduction({
       {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
       <Text style={styles.privacy}>Stripe checks your photo ID and a selfie. Other members won’t see either.</Text>
       <VerificationComparison collapsible compact={compact} />
-      <Text style={styles.lock}>After verification, your legal name and town are locked. Contact support to correct them.</Text>
+      <Text style={styles.lock}>You’ll keep the name you chose. Verification locks your first name, last name, and town. You can still edit your display name.</Text>
     </>
   );
 }
