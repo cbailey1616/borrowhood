@@ -66,12 +66,16 @@ def request(method, route, data=None):
                                 'commit_blocked_check_existing_review', response.status)
             raise PlayError('play_request_failed', response.status)
         raw = response.read()
+        if method == 'GET':
+            print(json.dumps({'diagnostic': 'read_only_response', 'http_status': response.status, 'bytes': len(raw), 'json_media': response.getheader('Content-Type', '').split(';')[0].strip().lower() == 'application/json'}), file=sys.stderr)
         if method == 'DELETE':
             return {}
         result = json.loads(raw)
         require(isinstance(result, dict), 'invalid_response')
         return result
-    except (OSError, http.client.HTTPException, ValueError):
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        if method == 'GET':
+            print(json.dumps({'diagnostic': 'read_only_exception', 'kind': type(exc).__name__}), file=sys.stderr)
         raise PlayError('commit_outcome_unknown' if commit else 'play_connection_or_response_error') from None
     finally:
         connection.close()
