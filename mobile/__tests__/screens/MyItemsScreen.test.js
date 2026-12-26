@@ -67,6 +67,58 @@ beforeEach(() => {
 });
 
 describe('MyItemsScreen', () => {
+  const Screen = require('../../src/screens/MyItemsScreen').default;
+
+  it('loads once on first focus and replaces an outstanding inventory read on return', async () => {
+    let finish;
+    api.getMyListings.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const navigation = { ...mockNavigation, isFocused: () => true };
+    const idle = jest.spyOn(idleTasks, 'runWhenIdle');
+    try {
+      const screen = render(<Screen navigation={navigation} />);
+      const focus = navigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
+      await act(async () => { focus(); });
+      expect(idle).not.toHaveBeenCalled();
+      expect(api.getMyListings).toHaveBeenCalledTimes(1);
+      expect(api.getTransactions).toHaveBeenCalledTimes(1);
+
+      const blur = navigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      await act(async () => { blur(); focus(); focus(); });
+      await screen.findByText('Your listings start here');
+      expect(idle).toHaveBeenCalledTimes(1);
+      expect(api.getMyListings).toHaveBeenCalledTimes(2);
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+      await act(async () => finish([{ id: 'old', title: 'Old ladder', status: 'active', isAvailable: true }]));
+      expect(screen.queryByText('Old ladder')).toBeNull();
+    } finally {
+      idle.mockRestore();
+    }
+  });
+
+  it('cancels a deferred return refresh when the account changes', async () => {
+    const cancel = jest.fn();
+    const idle = jest.spyOn(idleTasks, 'runWhenIdle').mockReturnValue({ cancel });
+    const previousId = mockUser.id;
+    try {
+      api.getMyListings.mockResolvedValueOnce([{ id: 'old', title: 'Old ladder', status: 'active', isAvailable: true }]);
+      const screen = render(<Screen navigation={mockNavigation} />);
+      await screen.findByText('Old ladder');
+      const focus = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
+      const blur = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      act(() => { blur(); focus(); });
+      expect(idle).toHaveBeenCalledTimes(1);
+      mockUser.id = 'different';
+      screen.rerender(<Screen navigation={mockNavigation} />);
+      await screen.findByText('Your listings start here');
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Old ladder')).toBeNull();
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+    } finally {
+      idle.mockRestore();
+      mockUser.id = previousId;
+    }
+  });
+
   it('keeps the exchange shortcut available on every posts tab', async () => {
     api.getTransactions.mockResolvedValue([
       { id: 'own', status: 'approved', isBorrower: false },
@@ -176,7 +228,7 @@ describe('MyItemsScreen', () => {
     const Screen = require('../../src/screens/MyItemsScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);
     await screen.findByText('With Alex');
-    expect(api.getTransactions).toHaveBeenCalledWith();
+    expect(api.getTransactions).toHaveBeenCalledWith({ view: 'active' });
     for (const text of ['Borrowed', 'Free to borrow', 'Due Sep 28', 'Friends · Neighborhood · Town', 'Review requests · 2']) expect(screen.getByText(text)).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: /^View exchange for Extension ladder/ }));
     expect(mockNavigation.navigate).toHaveBeenLastCalledWith('TransactionDetail', { id: 'loan' });
@@ -238,7 +290,8 @@ describe('MyItemsScreen', () => {
     try {
       const beforeFocus = api.getMyListings.mock.calls.length;
       const focus = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'focus').at(-1)[1];
-      await act(async () => focus());
+      const blur = mockNavigation.addListener.mock.calls.filter(([event]) => event === 'blur').at(-1)[1];
+      await act(async () => { blur(); focus(); });
       expect(api.getMyListings).toHaveBeenCalledTimes(beforeFocus + 1);
     } finally {
       interact.mockRestore();

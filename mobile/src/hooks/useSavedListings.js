@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import useNavigationTask from './useNavigationTask';
+import useRefreshOnRefocus from './useRefreshOnRefocus';
 import api from '../services/api';
 import { haptics } from '../utils/haptics';
 
@@ -141,9 +142,7 @@ export default function useSavedListings(navigation, userId, feedback, { include
     if (includeListings) session.listViews++;
     publish(session);
     refresh();
-    const unsubscribe = navigation.addListener('focus', refresh);
     return () => {
-      unsubscribe?.();
       current.current = null;
       session.listeners.delete(setSnapshot);
       if (includeListings) session.listViews--;
@@ -152,7 +151,9 @@ export default function useSavedListings(navigation, userId, feedback, { include
         sessions.delete(userId);
       }
     };
-  }, [navigation, userId, refresh, includeListings]);
+  }, [userId, refresh, includeListings]);
+
+  useRefreshOnRefocus(navigation, refresh);
 
   return {
     ...(snapshot.userId === userId ? snapshot : empty),

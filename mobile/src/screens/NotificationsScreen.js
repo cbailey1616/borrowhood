@@ -28,7 +28,7 @@ export default function NotificationsScreen({ navigation }) {
 
   const fetchNotifications = useCallback(async () => {
     try {
-      const [data, transactions] = await Promise.all([api.getNotifications(), api.getTransactions().catch(() => [])]);
+      const [data, transactions] = await Promise.all([api.getNotifications(), api.getTransactions({ view: 'inbox' }).catch(() => [])]);
       const visible = groupRequestNotifications(data.notifications.filter(item => item.type !== 'item_match'), transactions || []);
       setNotifications(visible);
       setUnreadCount(Math.max(0, data.unreadCount - (data.notifications.filter(item => !item.isRead).length - visible.filter(item => !item.isRead).length)));

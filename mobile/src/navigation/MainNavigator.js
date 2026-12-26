@@ -23,7 +23,7 @@ export default function MainNavigator() {
   // Use the full window on every display; navigation stays below the content.
   const viewport = useMemo(() => ({ width, height, insets }),
     [width, height, insets.top, insets.bottom, insets.left, insets.right]);
-  const { badgeCounts, refresh: fetchBadgeCount, hasNewFeed, markFeedSeen } = useInboxBadges(user.id);
+  const { badgeCounts, refreshIfIdle, refreshAfterRead, hasNewFeed, markFeedSeen } = useInboxBadges(user.id);
 
   return (
     <FeedSeenContext.Provider value={markFeedSeen}>
@@ -58,11 +58,14 @@ export default function MainNavigator() {
       <Tab.Screen
         name="Activity"
         options={{ title: 'Inbox' }}
-        listeners={{
-          tabPress: fetchBadgeCount,
-        }}
+        listeners={({ navigation }) => ({
+          // Focus covers both tab switches and deep links. A reselect has no
+          // focus event, so only an already selected tab needs tabPress.
+          focus: refreshIfIdle,
+          tabPress: () => { if (navigation.isFocused()) refreshIfIdle(); },
+        })}
       >
-        {(props) => <InboxScreen {...props} onRead={fetchBadgeCount} />}
+        {(props) => <InboxScreen {...props} onRead={refreshAfterRead} />}
       </Tab.Screen>
       <Tab.Screen
         name="Profile"

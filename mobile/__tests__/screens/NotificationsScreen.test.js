@@ -15,6 +15,7 @@ describe('NotificationsScreen', () => {
     const view = render(<Screen navigation={mockNavigation} />);
     fireEvent.press(await view.findByText('New private offer'));
     expect(view.queryByText('We found a match!')).toBeNull();
+    expect(api.getTransactions).toHaveBeenCalledWith({ view: 'inbox' });
     expect(view.queryByText(/Mark all/i)).toBeNull();
     expect(mockNavigation.navigate).toHaveBeenCalledWith('RequestDetail', { id: 'request-1' });
   });

@@ -435,7 +435,7 @@ export default function FeedScreen({ navigation, route }) {
 
   const fetchBannerData = useCallback(async () => {
     try {
-      const data = await api.getTransactions();
+      const data = await api.getTransactions({ view: 'home' });
       setActiveExchanges(data?.transactions || data || []);
     } catch (_) {
       // Retain the last confirmed action while offline.

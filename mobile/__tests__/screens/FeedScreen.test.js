@@ -391,7 +391,7 @@ describe('FeedScreen', () => {
     api.getDisputes.mockClear();
     await act(async () => changeState('active'));
     expect(api.getFeed).not.toHaveBeenCalled();
-    expect(api.getTransactions).toHaveBeenCalled();
+    expect(api.getTransactions).toHaveBeenCalledWith({ view: 'home' });
     expect(api.getDisputes).toHaveBeenCalled();
     expect(api.getNotifications).not.toHaveBeenCalled();
     screen.unmount();
