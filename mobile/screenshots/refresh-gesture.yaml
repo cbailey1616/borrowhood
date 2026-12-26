@@ -16,6 +16,22 @@ appId: com.borrowhood.app
       id: RefreshCapture.pullTarget
     direction: DOWN
     duration: 650
+# A completed XCTest swipe is not proof that a drag reached the app.
+# Retained diagnostics show the ready marker with "no drag received" even
+# after the driver's successful swipe, on both the initial and remount views.
+# In that case only, try a second real pull through the interior of the
+# known native scroll viewport, away from the accessibility text hit target.
+# A received but unsuccessful pull is not retried by this fallback.
+- runFlow:
+    label: Retry only an undelivered native pull
+    when:
+      visible:
+        text: "^ready · no drag received$"
+    commands:
+      - swipe:
+          start: 50%, 30%
+          end: 50%, 80%
+          duration: 900
 - extendedWaitUntil:
     visible:
       id: RefreshCapture.refreshing
