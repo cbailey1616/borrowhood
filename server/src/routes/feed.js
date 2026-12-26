@@ -77,6 +77,11 @@ router.get('/', authenticate, async (req, res) => {
 
   try {
     const window = summary ? null : await loadFeedWindow(req.user.id, token, filterKey, windowNumber);
+    // Keep the stored offsets intact, but do not fetch earlier pages again.
+    // Later keys are needed to skip pages that became entirely unavailable.
+    const remaining = window?.item_keys && offset
+      ? { ...window, item_keys: window.item_keys.slice(offset) }
+      : window;
     if (communityId) {
       const membership = await query(`SELECT 1 FROM community_memberships cm
         JOIN communities c ON c.id = cm.community_id
@@ -84,6 +89,7 @@ router.get('/', authenticate, async (req, res) => {
       if (!membership.rows.length) return res.status(403).json({ error: 'Join this neighborhood to browse its items' });
     }
     const visibilityFilters = visibility ? visibility.split(',') : [];
+    let listingSummary;
     let listingsResult = { rows: [] };
     let requestsResult = { rows: [] };
 
@@ -185,10 +191,16 @@ router.get('/', authenticate, async (req, res) => {
       // Private inventory belongs in My Items, not the discovery feed.
       listingQuery += " AND l.privacy_version = 1 AND l.visibility != 'private'";
 
-      if (!summary) listingQuery = boundFeedQuery(listingQuery, listingParams, 'l', 'listing', window, windowSize);
+      if (!summary) listingQuery = boundFeedQuery(listingQuery, listingParams, 'l', 'listing', remaining, windowSize);
       else listingQuery += ' ORDER BY l.created_at DESC,l.id DESC LIMIT 1';
 
-      listingsResult = await query(listingQuery, listingParams);
+      // The app's update indicator only binds the viewer as $1. In that
+      // case both newest-row lookups can use the same snapshot and trip.
+      if (summary && wantRequests && listingParams.length === 1 && listingParams[0] === req.user.id) {
+        listingSummary = listingQuery;
+      } else {
+        listingsResult = await query(listingQuery, listingParams);
+      }
     }
 
     // Get requests if applicable
@@ -245,9 +257,10 @@ router.get('/', authenticate, async (req, res) => {
         requestParams.push(`%${search}%`);
       }
 
-      if (!summary) requestQuery = boundFeedQuery(requestQuery, requestParams, 'r', 'request', window, windowSize, sections);
+      if (!summary) requestQuery = boundFeedQuery(requestQuery, requestParams, 'r', 'request', remaining, windowSize, sections);
       else requestQuery += ' ORDER BY r.created_at DESC,r.id DESC LIMIT 1';
 
+      if (listingSummary) requestQuery = `(${listingSummary}) UNION ALL (${requestQuery})`;
       requestsResult = await query(requestQuery, requestParams);
     }
 
@@ -338,6 +351,7 @@ router.get('/', authenticate, async (req, res) => {
     }));
 
     const candidates = [...listings, ...requests];
+    const permitted = new Map(candidates.map(item => [item.type + ':' + item.id, item]));
     let snapshot = window;
     if (!snapshot.item_keys) {
       const exactTimes = new Map([
@@ -364,11 +378,10 @@ router.get('/', authenticate, async (req, res) => {
       });
       // Another request may have won snapshot creation with different candidates.
       // Resolve the persisted keys through current access checks on a retry.
-      if (snapshot.item_keys.some(key => !candidates.some(item => key === item.type+':'+item.id))) {
+      if (snapshot.item_keys.some(key => !permitted.has(key))) {
         return res.status(409).json({ error: 'The feed changed. Pull down to refresh.' });
       }
     }
-    const permitted = new Map(candidates.map(item => [item.type + ':' + item.id, item]));
     let nextOffset = offset;
     let resolvedPage = Number(page);
     let feed;

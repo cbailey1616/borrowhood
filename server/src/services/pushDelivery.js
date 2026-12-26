@@ -130,10 +130,14 @@ export async function processPushDeliveries() {
   if (running) return;
   running = true;
   try {
-    await query(`UPDATE push_deliveries SET status='failed', last_error='Delivery retry window expired', lease_until=NULL
-      WHERE status IN ('pending','sending') AND created_at<NOW()-INTERVAL '24 hours'`);
-    const jobs = await query(`WITH picked AS (
+    // Both CTEs see the same snapshot. Exclude expired sends explicitly so
+    // no delivery can be updated twice. Receipts keep their own retry window.
+    const jobs = await query(`WITH expired AS (
+      UPDATE push_deliveries SET status='failed', last_error='Delivery retry window expired', lease_until=NULL
+      WHERE status IN ('pending','sending') AND created_at<NOW()-INTERVAL '24 hours'
+    ), picked AS (
       SELECT id FROM push_deliveries WHERE status IN ('pending','receipt','sending') AND available_at<=NOW()
+      AND (status='receipt' OR created_at>=NOW()-INTERVAL '24 hours')
       AND (lease_until IS NULL OR lease_until<NOW()) ORDER BY available_at, created_at LIMIT 6 FOR UPDATE SKIP LOCKED
     ) UPDATE push_deliveries p SET status='sending', lease_until=NOW()+INTERVAL '2 minutes',
       attempts=attempts+CASE WHEN ticket_id IS NULL THEN 1 ELSE 0 END

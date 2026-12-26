@@ -5,6 +5,13 @@ import logger from './logger.js';
 const { Pool } = pg;
 
 const context = new AsyncLocalStorage();
+const requestDiagnostics = new AsyncLocalStorage();
+
+// Keep only the server-generated ID and allowlisted route, never the request.
+export function withRequestDiagnostics(requestId, route, callback) {
+  return requestDiagnostics.run({ requestId, route }, callback);
+}
+
 const positiveInteger = (value, fallback) => {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : fallback;
@@ -57,11 +64,22 @@ export async function closeDatabase() {
 
 // Helper for single queries
 export async function query(text, params) {
+  const target = context.getStore() || pool;
+  const waitingAtStart = target.waitingCount;
+  const idleAtStart = target.idleCount;
+  const totalAtStart = target.totalCount;
   const start = Date.now();
-  const result = await (context.getStore() || pool).query(text, params);
+  const result = await target.query(text, params);
   const duration = Date.now() - start;
   if (duration > 100) {
-    logger.warn('Slow database query', { durationMs: duration, rows: result.rowCount });
+    // Pool.query includes connection acquisition. Queue snapshots describe
+    // pool pressure, not the wait time of this particular statement.
+    logger.warn('Slow database query', {
+      ...requestDiagnostics.getStore(),
+      pool: target === pool ? 'api' : 'jobs',
+      waitingAtStart, idleAtStart, totalAtStart, waitingAtEnd: target.waitingCount,
+      durationMs: duration, rows: result.rowCount,
+    });
   }
   return result;
 }

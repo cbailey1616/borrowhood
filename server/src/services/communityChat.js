@@ -45,20 +45,27 @@ export function communityChatVisibleSql(message, joinedAt, viewer) {
         OR (block.blocked_id = ${viewer} AND block.user_id = chat_root.sender_id))` : ''}))`;
 }
 
-// Shared by the inbox and app badge. Explicit membership, not the legacy
-// geographic type, controls chat access, starting at the current membership.
-// A removed member has no access; rejoining starts a new history boundary.
+// Both queries use $1 for the viewer and the current membership's join date.
+// Rejoining starts a new history boundary, including for replies to older posts.
+const UNREAD_COMMUNITY_MESSAGES = `FROM community_chat_messages msg
+  WHERE msg.community_id = c.id AND msg.sequence > cm.chat_read_sequence
+    AND ${communityChatVisibleSql('msg', 'cm.joined_at', '$1')}
+    AND msg.sender_id != $1 AND msg.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM community_chat_seen seen WHERE seen.message_id = msg.id AND seen.user_id = $1)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
+      (b.user_id = $1 AND b.blocked_id = msg.sender_id) OR
+      (b.blocked_id = $1 AND b.user_id = msg.sender_id))`;
+
+// A badge needs just one qualifying message per unmuted neighborhood.
+export const UNREAD_COMMUNITY_COUNT_SQL = `SELECT COUNT(*)
+  FROM community_memberships cm JOIN communities c ON c.id = cm.community_id
+  WHERE cm.user_id = $1 AND c.is_active = true AND cm.chat_muted IS NOT TRUE
+    AND EXISTS (SELECT 1 ${UNREAD_COMMUNITY_MESSAGES})`;
+
 export async function communityConversations(userId, db = { query }, communityId = null) {
   const result = await db.query(`SELECT c.id, c.name, c.banner_url, cm.chat_muted,
     m.content, m.deleted_at, m.created_at, m.sender_id, m.parent_id,
-    (SELECT COUNT(*) FROM community_chat_messages msg
-      WHERE msg.community_id = c.id AND msg.sequence > cm.chat_read_sequence
-      AND ${communityChatVisibleSql('msg', 'cm.joined_at', '$1')}
-      AND msg.sender_id != $1 AND msg.deleted_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM community_chat_seen seen WHERE seen.message_id = msg.id AND seen.user_id = $1)
-      AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
-        (b.user_id = $1 AND b.blocked_id = msg.sender_id) OR
-        (b.blocked_id = $1 AND b.user_id = msg.sender_id))) AS unread_count
+    (SELECT COUNT(*) ${UNREAD_COMMUNITY_MESSAGES}) AS unread_count
     FROM community_memberships cm JOIN communities c ON c.id = cm.community_id
     LEFT JOIN LATERAL (SELECT content, deleted_at, created_at, sender_id, parent_id FROM community_chat_messages msg
       WHERE msg.community_id = c.id AND ${communityChatVisibleSql('msg', 'cm.joined_at', '$1')}

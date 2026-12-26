@@ -12,7 +12,8 @@ vi.mock('pg',()=>({default:{Pool:class {
 vi.mock('../../src/utils/logger.js',()=>({default:{warn:vi.fn(),error:vi.fn()}}));
 import {query,withBackgroundDatabase,pool} from '../../src/utils/db.js';
 import {healthCheck} from '../../src/services/health.js';
-import {safeRoute} from '../../src/services/observability.js';
+import {safeRoute, observeRequest} from '../../src/services/observability.js';
+import logger from '../../src/utils/logger.js';
 const app=express();app.get('/health',healthCheck);
 afterEach(()=>{vi.restoreAllMocks();state.jobsBlocked=false;state.release?.();});
 it('serves API database work while a background connection is blocked',async()=>{
@@ -34,6 +35,74 @@ it('reports database outages as unavailable and recovers without revealing crede
 it('redacts bearer photo URLs and identifiers from request diagnostics',()=>{
   expect(safeRoute('/api/private-photos/private-bearer-token')).toBe('/api/private-photos/:token');
   expect(safeRoute('/api/users/11111111-1111-4111-8111-111111111111')).toBe('/api/users/:id');
+  expect(safeRoute('/api/rentals/123/approve')).toBe('/api/rentals/:id/approve');
+  expect(safeRoute('/api/messages/conversations/name@example.com')).toBe('/api/messages/conversations/:id');
+  expect(safeRoute('/api/unrecognized-token/secret')).toBe('/api/other');
+  expect(safeRoute('/invite/secret')).toBe('other');
+});
+
+it('attributes concurrent slow queries without logging paths, SQL or request data', async () => {
+  logger.warn.mockClear();
+  let clock = 1000;
+  vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const finish = [];
+  const pending = vi.spyOn(pool, 'query').mockImplementation(() =>
+    new Promise(resolve => finish.push(resolve)));
+  const run = path => {
+    const req = { method: 'GET', path, headers: { 'x-request-id': 'spoofed', authorization: 'secret' },
+      query: { token: 'secret' }, body: { email: 'private@example.com' } };
+    const res = { set: vi.fn(), once: vi.fn() };
+    const promise = observeRequest(req, res, () => query('SELECT private_column WHERE name = $1', ['secret']));
+    expect(res.set).toHaveBeenCalledWith('X-Request-Id', expect.stringMatching(/^[a-f0-9-]{36}$/));
+    return { promise, requestId: res.set.mock.calls[0][1] };
+  };
+
+  Object.assign(pool, { waitingCount: 3, idleCount: 0, totalCount: 10 });
+  try {
+    const photos = run('/api/private-photos/secret');
+    const badge = run('/api/notifications/badge-count');
+    expect(photos.requestId).not.toBe(badge.requestId);
+    expect(pending).toHaveBeenCalledTimes(2);
+    const jobs = withBackgroundDatabase(() => query('SELECT private_job'));
+    clock += 105;
+    await jobs;
+    pool.waitingCount = 1;
+    clock += 50;
+    finish[1]({ rowCount: 1 });
+    await badge.promise;
+    clock += 100;
+    finish[0]({ rowCount: 2 });
+    await photos.promise;
+    const warnings = logger.warn.mock.calls;
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0][1]).toMatchObject({ pool: 'jobs', durationMs: 105 });
+    expect(warnings[0][1]).not.toHaveProperty('requestId');
+    expect(warnings[0][1]).not.toHaveProperty('route');
+    expect(warnings[1]).toEqual(['Slow database query', {
+      pool: 'api', route: '/api/notifications/badge-count', requestId: badge.requestId,
+      waitingAtStart: 3, idleAtStart: 0, totalAtStart: 10, waitingAtEnd: 1,
+      durationMs: 155, rows: 1,
+    }]);
+    expect(warnings[2][1]).toMatchObject({ pool: 'api', route: '/api/private-photos/:token',
+      requestId: photos.requestId, durationMs: 255, rows: 2 });
+    expect(JSON.stringify(warnings)).not.toMatch(/spoofed|secret|private@example|SELECT|private_column|private_job/);
+  } finally {
+    delete pool.waitingCount;
+    delete pool.idleCount;
+    delete pool.totalCount;
+  }
+});
+
+it('leaves fast queries quiet and passes through pool results and errors', async () => {
+  logger.warn.mockClear();
+  const result = { rows: [{ ok: true }], rowCount: 1 };
+  const error = new Error('pool error');
+  const run = vi.spyOn(pool, 'query').mockResolvedValueOnce(result).mockRejectedValueOnce(error);
+  const statement = { text: 'SELECT 1', query_timeout: 250 };
+  expect(await query(statement)).toBe(result);
+  expect(run).toHaveBeenCalledWith(statement, undefined);
+  await expect(query('SELECT 1')).rejects.toBe(error);
+  expect(logger.warn).not.toHaveBeenCalled();
 });
 it('shares an in-flight health probe and returns 503 within its deadline',async()=>{
   vi.useFakeTimers();

@@ -88,5 +88,7 @@ it('keeps summary polling free of rank lookups and identities', async () => {
   const response = await request(app).get('/feed?summary=true');
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ latestPostAt: createdAt });
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(query.mock.calls[0][0]).toMatch(/FROM listings l[\s\S]+UNION ALL[\s\S]+FROM item_requests r/);
   expect(rankQueries()).toHaveLength(0);
 });
