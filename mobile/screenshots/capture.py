@@ -72,7 +72,7 @@ def release_simulator(udid, created):
             print(f'::warning::simctl {command} timed out for {udid}', flush=True)
 
 
-def ready_simulator(name):
+def ready_simulator(name, fresh=False):
     matches = [(runtime, device['udid']) for runtime, group in devices.items() if '.iOS-' in runtime
                for device in group if device['name'] == name and device.get('isAvailable')]
     if matches:
@@ -85,7 +85,11 @@ def ready_simulator(name):
             raise RuntimeError(f'No available simulator runtime for {name}')
         runtime = max(available, key=lambda item: tuple(map(int, item['version'].split('.'))))['identifier']
         udid = create_simulator(name, runtime)
-    created = not matches
+    if matches and fresh:
+        # The gallery has already run a long store capture session on the
+        # pre-existing device. Isolate native gesture review from that state.
+        udid = create_simulator(name, runtime)
+    created = not matches or fresh
     for attempt in (1, 2):
         print(f'Preparing {name} on {runtime} ({udid}), attempt {attempt} of 2', flush=True)
         try:
@@ -119,7 +123,7 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
         continue
     destination = output / folder
     destination.mkdir(exist_ok=True)
-    runtime, udid, created_device = ready_simulator(name)
+    runtime, udid, created_device = ready_simulator(name, fresh=review_only)
     try:
         run('install', udid, str(app))
         hashes = set()
@@ -133,7 +137,7 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
             # can exceed Maestro's launch timeout before it attempts a swipe.
             if route.startswith('refresh-'):
                 # A hosted simulator can miss a touch even when Maestro sees
-                # the ready marker. Retry once from a fresh process, including
+                # the ready marker. Retry once on a fresh device, including
                 # the real unmount/remount sequence for the remount route.
                 # Never accept a failed gesture or skip the green-pixel gate.
                 for attempt in (1, 2):
@@ -159,7 +163,12 @@ for folder, name, size in [('iphone-pro-max', 'iPhone 13 Pro Max', (1284, 2778))
                             print(f'Could not capture failure for {name}/{route}', flush=True)
                         if attempt == 2:
                             raise
-                        print(f'::warning::{name}/{route}: native gesture failed ({error}); retrying once from a fresh launch.', flush=True)
+                        print(f'::warning::{name}/{route}: native gesture failed ({error}); retrying once on a fresh simulator with the same model and runtime.', flush=True)
+                        release_simulator(udid, created_device)
+                        udid = create_simulator(name, runtime)
+                        created_device = True
+                        prepare_device(udid)
+                        run('install', udid, str(app))
                 time.sleep(2)
             else:
                 launch_capture(udid, route)
