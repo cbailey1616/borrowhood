@@ -117,7 +117,7 @@ jobs:
             mobile/ios/Borrowhood.xcodeproj/project.pbxproj
 
   play-preflight:
-    name: Confirm the previous test and U.S. targeting before signing
+    name: Confirm open-test release state and U.S. targeting before signing
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -144,12 +144,14 @@ jobs:
           access_token_lifetime: 900s
           create_credentials_file: false
           export_environment_variables: false
-      - name: Require an available test release and no conflicting rollout
+      - name: Require the expected test release state and no conflicting rollout
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: |
           code="$(python3 -c 'import json; print(json.load(open("mobile/app.json"))["expo"]["android"]["versionCode"])')"
-          python3 mobile/scripts/publish-play-test.py --version-code "$code" --check-only
+          args=()
+          if [[ "$GITHUB_REF_NAME" == testflight-release/324-14 ]]; then args+=(--first-open-test); fi
+          python3 mobile/scripts/publish-play-test.py --version-code "$code" --check-only "${args[@]}"
 
   release:
     needs: play-preflight
@@ -287,7 +289,9 @@ jobs:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: |
           code="$(python3 -c 'import json; print(json.load(open("app.json"))["expo"]["android"]["versionCode"])')"
-          python3 scripts/publish-play-test.py --version-code "$code" --bundle "$RUNNER_TEMP/borrowhood.aab"
+          args=()
+          if [[ "$GITHUB_REF_NAME" == testflight-release/324-14 ]]; then args+=(--first-open-test); fi
+          python3 scripts/publish-play-test.py --version-code "$code" --bundle "$RUNNER_TEMP/borrowhood.aab" "${args[@]}"
 
   submit:
     name: Submit the audited iOS build after Google accepts the test submission

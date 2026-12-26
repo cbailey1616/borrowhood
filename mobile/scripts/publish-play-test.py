@@ -3,6 +3,7 @@
 Use the androidpublisher scope and serialize this service identity's edits.
 --check-access reads release state without opening an edit.
 --check-only reads an isolated edit and discards it without uploading or committing.
+--first-open-test permits version 14 only, after the earlier draft/review is discarded.
 Check Publishing overview separately for non-release changes before starting.
 A successful commit requests review. Only subsequent Play evidence establishes availability.
 """
@@ -138,7 +139,7 @@ def other_tracks(api, edit):
     return snapshot
 
 
-def check_lifecycle(api, target):
+def check_lifecycle(api, target, first_open_test=False):
     live = []
     existing = None
     for state, versions in summaries(api):
@@ -149,6 +150,12 @@ def check_lifecycle(api, target):
             existing = state
         else:
             raise PlayError('unresolved_open_test_release')
+    if first_open_test:
+        require(target == 14, 'first_open_test_requires_version_14')
+        if live == [target] and not existing:
+            return target, 'PUBLISHED'
+        require(not live, 'first_open_test_requires_empty_track')
+        return None, existing
     require(len(live) == 1, 'expected_one_published_release')
     if live[0] == target and not existing:
         return target, 'PUBLISHED'
@@ -189,18 +196,24 @@ def verify_bundle(bundle, target, digest):
     require(bundle.get('sha256', '').lower() == digest, 'wrong_bundle_sha256')
 
 
-def publish(api, target, payload=None):
+def publish(api, target, payload=None, *, first_open_test=False):
     """None means preflight. No mutation outside a fresh disposable edit."""
     target = code(target)
     require(target >= 14, 'release_must_be_14_or_later')
-    previous, existing = check_lifecycle(api, target)
+    require(not first_open_test or target == 14, 'first_open_test_requires_version_14')
+    previous, existing = check_lifecycle(api, target, first_open_test)
     edit_id = api('POST', '/edits', {})['id']
     require(isinstance(edit_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', edit_id), 'invalid_edit_id')
     edit = '/edits/' + edit_id
     committed = False
     try:
         us_only(api, edit)
-        current = completed_version(api('GET', edit + '/tracks/beta'))
+        track = api('GET', edit + '/tracks/beta')
+        if first_open_test and previous is None and track.get('releases', []) == []:
+            require(track.get('track') == TRACK, 'wrong_track')
+            current = None
+        else:
+            current = completed_version(track)
         require(current == previous or (existing and current == target), 'open_test_changed')
         other_releases = other_tracks(api, edit)
         bundles = api('GET', edit + '/bundles').get('bundles', [])
@@ -226,7 +239,7 @@ def publish(api, target, payload=None):
         require(api('POST', edit + ':validate').get('id') == edit_id, 'edit_validation_failed')
         us_only(api, edit)
         require(other_tracks(api, edit) == other_releases, 'other_tracks_changed')
-        require(check_lifecycle(api, target) == (previous, None), 'review_changed')
+        require(check_lifecycle(api, target, first_open_test) == (previous, None), 'review_changed')
         # The default behavior cancels reviews already underway. Never use that
         # default or retry with changesNotSentForReview after a refusal.
         # https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit
@@ -253,16 +266,18 @@ def main(argv=None):
     modes.add_argument('--check-only', action='store_true')
     modes.add_argument('--bundle', type=Path)
     parser.add_argument('--version-code')
+    parser.add_argument('--first-open-test', action='store_true')
     args = parser.parse_args(argv)
     report = {'package': PACKAGE, 'track': TRACK}
     try:
         if args.check_access:
-            require(args.version_code is None, 'access_check_takes_no_version')
+            require(args.version_code is None and not args.first_open_test, 'access_check_takes_no_version')
             report.update(result='release_state_readable', releases=summaries(request))
         else:
             version = code(args.version_code)
             report['versionCode'] = version
-            report['result'] = publish(request, version, read_bundle(args.bundle) if args.bundle else None)
+            report['result'] = publish(request, version, read_bundle(args.bundle) if args.bundle else None,
+                                       first_open_test=args.first_open_test)
     except PlayError as error:
         report.update(error=str(error), httpStatus=error.status)
     except (KeyError, TypeError, AttributeError, OSError, ValueError, zipfile.BadZipFile):

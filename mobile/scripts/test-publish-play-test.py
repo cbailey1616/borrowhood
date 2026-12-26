@@ -203,6 +203,66 @@ class PublisherTests(unittest.TestCase):
                 publish(api, 14, AAB)
             self.assertEqual(api.routes(), [('GET', REVIEWS)])
 
+    def first_open_test(self):
+        api = Play()
+        api.responses['GET', REVIEWS] = {}
+        api.responses['GET', TRACK] = {'track': 'beta', 'releases': []}
+        api.responses['GET', TRACKS] = {'tracks': [api.responses['GET', TRACK], {'track': 'production'},
+                                                  {**track(9), 'track': 'qa'}]}
+        return api
+
+    def test_first_open_test_preflight_and_submit_after_12_discarded(self):
+        for payload, expected in ((None, 'preflight_passed'), (AAB, 'submitted_for_review')):
+            api = self.first_open_test()
+            self.assertEqual(publish(api, 14, payload, first_open_test=True), expected)
+            if payload is None:
+                self.assertNotIn(('POST', COMMIT), api.routes())
+                self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
+            else:
+                self.assertEqual(api.routes()[-1], ('POST', COMMIT))
+                update, = [data for method, _, data in api.calls if method == 'PUT']
+                self.assertEqual(update['releases'][0]['versionCodes'], ['14'])
+
+    def test_first_open_test_never_cancels_or_replaces_an_existing_release(self):
+        for state in ('DRAFT', 'NOT_SENT_FOR_REVIEW', 'IN_REVIEW', 'APPROVED_NOT_PUBLISHED',
+                      'NOT_APPROVED', 'PUBLISHED'):
+            api = self.first_open_test()
+            api.responses['GET', REVIEWS] = {'releases': [summary(12, state)]}
+            with self.subTest(state=state), self.assertRaises(PlayError):
+                publish(api, 14, AAB, first_open_test=True)
+            self.assertEqual(api.routes(), [('GET', REVIEWS)])
+        api = self.first_open_test()
+        api.responses['GET', TRACK] = track(12)
+        with self.assertRaises(PlayError):
+            publish(api, 14, AAB, first_open_test=True)
+        self.assertNotIn(('POST', UPLOAD), api.routes())
+        self.assertNotIn(('POST', COMMIT), api.routes())
+
+    def test_first_open_test_rechecks_lifecycle_before_commit(self):
+        api = self.first_open_test()
+        replies = iter([{}, {'releases': [summary(12, 'IN_REVIEW')]}])
+        api.responses['GET', REVIEWS] = lambda _: next(replies)
+        with self.assertRaises(PlayError):
+            publish(api, 14, AAB, first_open_test=True)
+        self.assertNotIn(('POST', COMMIT), api.routes())
+        self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
+
+    def test_first_open_test_retry_does_not_resubmit(self):
+        for state in ('PUBLISHED', 'IN_REVIEW', 'APPROVED_NOT_PUBLISHED'):
+            api = self.first_open_test()
+            api.responses['GET', REVIEWS] = {'releases': [summary(14, state)]}
+            api.responses['GET', TRACK] = track(14)
+            api.responses['GET', BUNDLES] = {'bundles': [BUNDLE]}
+            self.assertEqual(publish(api, 14, AAB, first_open_test=True), 'already_' + state.lower())
+            self.assertNotIn(('POST', UPLOAD), api.routes())
+            self.assertNotIn(('POST', COMMIT), api.routes())
+
+    def test_first_open_test_is_only_for_version_14(self):
+        api = self.first_open_test()
+        with self.assertRaises(PlayError):
+            publish(api, 15, AAB, first_open_test=True)
+        self.assertEqual(api.calls, [])
+
     def test_unsafe_target_or_paused_track_fails_before_upload(self):
         for endpoint, values in [(COUNTRIES, [{}, {'countries': [{'countryCode': 'CA'}]},
                                                 {'countries': US['countries'] + [{'countryCode': 'CA'}]},
