@@ -118,6 +118,10 @@ export default function InboxScreen({ navigation, route, onRead }) {
   const { user, requestPushPermission } = useAuth();
   const { showToast, showError } = useError();
   const [activeTab, setActiveTab] = useState(route?.params?.tab === 'messages' ? 0 : 1);
+  // The poller stays mounted when switching between Activity and Messages.
+  const currentTab = useRef(activeTab);
+  const lastFetchAt = useRef([null, null]);
+  currentTab.current = activeTab;
   const [loadedNotifications, setNotifications] = useState([]);
   const [loadedConversations, setConversations] = useState([]);
   const rowReads = useRef(new Map());
@@ -160,6 +164,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
   useEffect(() => {
     requestVersion.current += 1;
     inboxRequest.current = null;
+    lastFetchAt.current = [null, null];
     tabChosen.current = !!route?.params?.tab;
     setActiveTab(route?.params?.tab === 'messages' ? 0 : 1);
     knownTransactions.current = [];
@@ -208,7 +213,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
     } catch { showToast('Couldn’t open notification preferences. Please try again.', 'error'); }
   };
 
-  const fetchData = useCallback(async ({ more = false, poll = false } = {}) => {
+  const fetchData = useCallback(async ({ more = false, poll = false, visibleOnly = false } = {}) => {
     if (!foreground.current || accountId.current !== user?.id) return;
     // A slow refresh already covers the next tick. Coalesce explicit changes
     // behind it, keeping only the latest filter, page or foreground refresh.
@@ -217,29 +222,34 @@ export default function InboxScreen({ navigation, route, onRead }) {
     if (inboxRequest.current) await inboxRequest.current;
     if (version !== requestVersion.current || accountId.current !== user?.id) return;
     const pages = pageCount.current + (more ? 1 : 0);
+    const activity = !visibleOnly || currentTab.current === 1;
+    const messages = !visibleOnly || currentTab.current === 0;
+    const startedAt = Date.now();
     const request = Promise.allSettled([
-      Promise.all(Array.from({ length: pages }, (_, index) => api.getNotifications({
+      activity && Promise.all(Array.from({ length: pages }, (_, index) => api.getNotifications({
         page: index + 1, limit: PAGE_SIZE, ...(unreadFilter.current ? { unreadOnly: 'true' } : {}),
       }))),
-      api.getConversations(),
-      api.getTransactions(),
+      messages && api.getConversations(),
+      activity && api.getTransactions({ view: 'inbox' }),
     ]);
     inboxRequest.current = request;
     const [activityResult, conversationResult, exchangeResult] = await request;
     if (inboxRequest.current === request) inboxRequest.current = null;
     if (version !== requestVersion.current || accountId.current !== user?.id) return;
 
-    if (exchangeResult.status === 'fulfilled') {
+    if (activity) lastFetchAt.current[1] = startedAt;
+    if (messages) lastFetchAt.current[0] = startedAt;
+    if (activity && exchangeResult.status === 'fulfilled') {
       knownTransactions.current = exchangeResult.value?.transactions || exchangeResult.value || [];
       const exchanges = trackedExchanges(knownTransactions.current, user?.id);
       setExchangeCount(exchanges.length);
       setNeedsYou(exchanges.filter(row => row.section === 'needs-you').length);
-    } else {
+    } else if (activity) {
       setExchangeCount(undefined);
       setNeedsYou(undefined);
     }
     let activityUnread = 0;
-    if (activityResult.status === 'fulfilled') {
+    if (activity && activityResult.status === 'fulfilled') {
       const responses = activityResult.value;
       const records = responses.flatMap(data => data?.notifications || []);
       const unique = [...new Map(records.map(item => [item.id, item])).values()];
@@ -260,21 +270,36 @@ export default function InboxScreen({ navigation, route, onRead }) {
     if (activityResult.status === 'rejected' && exchangeResult.status === 'fulfilled') {
       setNotifications(inboxActivity(activityRecords.current, knownTransactions.current, user?.id));
     }
-    if (conversationResult.status === 'fulfilled') setConversations(conversationResult.value || []);
-    if (!tabChosen.current && activityResult.status === 'fulfilled' && conversationResult.status === 'fulfilled') {
+    if (messages && conversationResult.status === 'fulfilled') setConversations(conversationResult.value || []);
+    if (!visibleOnly && !tabChosen.current && activityResult.status === 'fulfilled' && conversationResult.status === 'fulfilled') {
       const messageUnread = (conversationResult.value || []).some(item => item.unreadCount > 0);
       setActiveTab(!activityUnread && messageUnread ? 0 : 1);
       tabChosen.current = true;
     }
-    setLoadError({
-      activity: activityResult.status === 'rejected',
-      messages: conversationResult.status === 'rejected',
-      exchanges: exchangeResult.status === 'rejected',
-    });
+    setLoadError(previous => ({
+      activity: activity ? activityResult.status === 'rejected' : previous.activity,
+      messages: messages ? conversationResult.status === 'rejected' : previous.messages,
+      exchanges: activity ? exchangeResult.status === 'rejected' : previous.exchanges,
+    }));
     setIsLoading(false);
     setIsRefreshing(false);
     setIsLoadingMore(false);
   }, [user?.id]);
+
+  useEffect(() => {
+    // A pull, filter change or page load may already include this pane.
+    // Let that update finish before deciding whether to catch up.
+    let selected = true;
+    const catchUp = () => {
+      const lastFetch = lastFetchAt.current[activeTab];
+      if (selected && lastFetch != null && Date.now() - lastFetch >= 10000) {
+        fetchData({ poll: true, visibleOnly: true });
+      }
+    };
+    if (inboxRequest.current) inboxRequest.current.then(catchUp);
+    else catchUp();
+    return () => { selected = false; };
+  }, [activeTab, fetchData]);
 
   useFocusEffect(
     useCallback(() => {
@@ -296,11 +321,13 @@ export default function InboxScreen({ navigation, route, onRead }) {
           pendingReplies(user?.id).then(rows => {
             if (foreground.current && accountId.current === user?.id) setUnconfirmed(rows);
           }).catch(() => {});
-          if (initial) onRead?.();
         };
         if (initial) task = runWhenIdle(refresh);
         else refresh();
-        timer = setInterval(() => fetchData({ poll: true }), 10000);
+        // Keep the visible pane current every 10s. Refresh the other unread
+        // count every 30s without reloading both lists on every tick.
+        let ticks = 0;
+        timer = setInterval(() => fetchData({ poll: true, visibleOnly: ++ticks % 3 !== 0 }), 10000);
       };
       if (AppState.currentState == null || AppState.currentState === 'active') resume(true);
       const appState = AppState.addEventListener('change', state => {
@@ -308,7 +335,7 @@ export default function InboxScreen({ navigation, route, onRead }) {
         else if (foreground.current) pause();
       });
       return () => { pause(); appState.remove(); };
-    }, [fetchData, checkNotifPermission, onRead, user?.id])
+    }, [fetchData, checkNotifPermission, user?.id])
   );
 
   const onRefresh = () => {

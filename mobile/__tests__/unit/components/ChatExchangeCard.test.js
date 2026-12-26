@@ -1,11 +1,12 @@
 import React from 'react';
+import { AppState } from 'react-native';
 import { ThemedAlert as Alert } from '../../../src/components/ThemedAlert';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';
 import ChatExchangeCard from '../../../src/components/ChatExchangeCard';
 const navigate = jest.fn();
 const exchange = { id: 'exchange-1', borrower: { id: 'neighbor' }, lender: { id: 'owner' }, listing: { id: 'drill', title: 'Garden drill' }, status: 'pending', startDate: '2026-09-10', endDate: '2026-09-12' };
-beforeEach(() => { jest.clearAllMocks(); api.getTransactions.mockResolvedValue([exchange]); });
+beforeEach(() => { AppState.currentState = 'active'; jest.clearAllMocks(); api.getTransactions.mockResolvedValue([exchange]); });
 afterEach(() => jest.restoreAllMocks());
 const screen = props => render(<ChatExchangeCard userId="owner" otherId="neighbor" navigation={{ navigate }} focused {...props} />);
 
@@ -69,4 +70,58 @@ it('shows a retry for failed exchange loading, without hiding chat', async () =>
   fireEvent.press(await view.findByText(/Tap to retry/));
   await waitFor(() => expect(api.getTransactions).toHaveBeenCalledTimes(2));
   await view.findByText('Garden drill');
+});
+
+it('skips overlapping polls and ignores stale responses after backgrounding', async () => {
+  jest.useFakeTimers();
+  let onAppState;
+  const remove = jest.fn();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, callback) => {
+    onAppState = callback;
+    return { remove };
+  });
+  let finish;
+  api.getTransactions.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const view = screen();
+  try {
+    expect(api.getTransactions).toHaveBeenCalledWith({ view: 'active' });
+    await act(async () => { jest.advanceTimersByTime(60000); });
+    expect(api.getTransactions).toHaveBeenCalledTimes(1);
+    await act(async () => { onAppState('background'); jest.advanceTimersByTime(60000); });
+    expect(api.getTransactions).toHaveBeenCalledTimes(1);
+    await act(async () => { onAppState('active'); onAppState('active'); });
+    expect(api.getTransactions).toHaveBeenCalledTimes(2);
+    await act(async () => { finish([]); });
+    expect(view.getByText('Garden drill')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(30000); });
+    expect(api.getTransactions).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    jest.useRealTimers();
+  }
+  expect(remove).toHaveBeenCalled();
+});
+
+it('keeps the confirmed pickup when an older poll finishes late', async () => {
+  jest.useFakeTimers();
+  const approved = { ...exchange, status: 'approved' };
+  let finish;
+  api.getTransactions.mockResolvedValueOnce([approved])
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce([{ ...exchange, status: 'picked_up' }]);
+  const alert = jest.spyOn(Alert, 'alert');
+  const view = screen({ userId: 'neighbor', otherId: 'owner' });
+  try {
+    await act(async () => {});
+    await act(async () => { jest.advanceTimersByTime(30000); });
+    fireEvent.press(view.getByText('Confirm pickup'));
+    await act(async () => { await alert.mock.calls[0][2].find(button => button.text === 'Confirm pickup').onPress(); });
+    expect(api.getTransactions).toHaveBeenCalledTimes(3);
+    await act(async () => { finish([approved]); });
+    expect(view.getByText('Mark returned')).toBeTruthy();
+    expect(view.queryByText('Confirm pickup')).toBeNull();
+  } finally {
+    view.unmount();
+    jest.useRealTimers();
+  }
 });

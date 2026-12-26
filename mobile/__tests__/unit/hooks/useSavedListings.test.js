@@ -2,8 +2,20 @@ import { renderHook, act, waitFor } from '@testing-library/react-native';
 import useSavedListings, { refreshSavedListings } from '../../../src/hooks/useSavedListings';
 import api from '../../../src/services/api';
 
-let focus;
-const navigation = { navigate: jest.fn(), addListener: jest.fn((event, callback) => { if (event === 'focus') focus = callback; return jest.fn(); }) };
+const listeners = { focus: new Set(), blur: new Set() };
+const navigation = {
+  navigate: jest.fn(),
+  isFocused: () => true,
+  addListener: jest.fn((event, callback) => {
+    listeners[event].add(callback);
+    return () => listeners[event].delete(callback);
+  }),
+};
+const focus = () => listeners.focus.forEach(callback => callback());
+const refocus = () => {
+  listeners.blur.forEach(callback => callback());
+  focus();
+};
 const feedback = { showToast: jest.fn(), showError: jest.fn() };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -12,12 +24,40 @@ beforeEach(() => {
   api.unsaveListing.mockResolvedValue({ saved: false });
 });
 
+it.each([false, true])('loads once on mount plus initial focus (includeListings=%s)', async includeListings => {
+  let complete;
+  api.getSavedListings.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  const { result } = renderHook(() => useSavedListings(navigation, 'user-a', feedback, { includeListings }));
+  await act(async () => focus());
+  expect(api.getSavedListings).toHaveBeenCalledTimes(1);
+  await act(async () => complete([{ id: 'ladder' }]));
+  await act(async () => focus());
+  expect(api.getSavedListings).toHaveBeenCalledTimes(1);
+  expect(result.current.savedIds.has('ladder')).toBe(true);
+});
+
 it('refreshes saves made elsewhere when Home regains focus', async () => {
   const { result } = renderHook(() => useSavedListings(navigation, 'user-a', feedback));
   await waitFor(() => expect(result.current.status).toBe('ready'));
   api.getSavedListings.mockResolvedValue([{ id: 'ladder' }]);
-  await act(async () => focus());
+  await act(async () => { refocus(); focus(); });
+  expect(api.getSavedListings).toHaveBeenCalledTimes(2);
   expect(result.current.savedIds.has('ladder')).toBe(true);
+});
+
+it('queues one return refresh behind a pending write', async () => {
+  const { result } = renderHook(() => useSavedListings(navigation, 'user-a', feedback));
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  let complete, write;
+  api.saveListing.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  act(() => { write = result.current.toggle('ladder'); });
+  await act(async () => { refocus(); focus(); });
+  expect(api.getSavedListings).toHaveBeenCalledTimes(1);
+  expect(result.current.savedIds.has('ladder')).toBe(true);
+  api.getSavedListings.mockResolvedValue([{ id: 'ladder' }, { id: 'saw' }]);
+  await act(async () => { complete({ saved: true }); await write; });
+  expect(api.getSavedListings).toHaveBeenCalledTimes(2);
+  expect([...result.current.savedIds]).toEqual(['ladder', 'saw']);
 });
 
 it('blocks duplicate taps while a save is pending', async () => {
@@ -52,8 +92,10 @@ it('does not let a late previous-account response overwrite current saves', asyn
   api.getSavedListings.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
   const { result, rerender } = renderHook(({ id }) => useSavedListings(navigation, id, feedback), { initialProps: { id: 'user-a' } });
   rerender({ id: 'user-b' });
+  await act(async () => focus());
   await waitFor(() => expect(result.current.status).toBe('ready'));
   await act(async () => complete([{ id: 'previous-user-item' }]));
+  expect(api.getSavedListings).toHaveBeenCalledTimes(2);
   expect(result.current.savedIds.size).toBe(0);
 });
 
@@ -63,25 +105,24 @@ it('keeps confirmed hearts during focus reads and rejects pre-gesture results', 
   await waitFor(() => expect(result.current.status).toBe('ready'));
   let finish;
   api.getSavedListings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  let stale;
-  act(() => { stale = focus(); });
+  act(refocus);
   expect(result.current.status).toBe('ready');
   expect(result.current.savedIds.has('saw')).toBe(true);
   api.getSavedListings.mockResolvedValue([{ id: 'saw' }, { id: 'ladder' }]);
   await act(async () => result.current.toggle('ladder'));
-  await act(async () => { finish([]); await stale; });
+  await act(async () => finish([]));
   expect([...result.current.savedIds]).toEqual(['saw', 'ladder']);
 });
 
 it('handles a detail write that completes after returning to Home, scoped to the mounted account', async () => {
   const { result, unmount } = renderHook(() => useSavedListings(navigation, 'me', feedback));
   await waitFor(() => expect(result.current.status).toBe('ready'));
-  let resolveFocus, stale;
+  let resolveFocus;
   api.getSavedListings.mockImplementationOnce(() => new Promise(resolve => { resolveFocus = resolve; }));
-  act(() => { stale = focus(); });
+  act(refocus);
   api.getSavedListings.mockResolvedValue([{ id: 'lamp' }]);
   await act(async () => refreshSavedListings('me'));
-  await act(async () => { resolveFocus([]); await stale; });
+  await act(async () => resolveFocus([]));
   expect(result.current.savedIds.has('lamp')).toBe(true);
   expect(api.getSavedListings).toHaveBeenCalledTimes(3);
   await refreshSavedListings('another-account');

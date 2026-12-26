@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useAuth } from '../context/AuthContext';
+import useRefreshOnRefocus from '../hooks/useRefreshOnRefocus';
 import api from '../services/api';
 import BorrowhoodRefreshList from '../components/BorrowhoodRefreshList';
 import HapticPressable from '../components/HapticPressable';
@@ -26,7 +27,7 @@ export default function ExchangesScreen({ navigation }) {
     const request = ++requestId.current;
     if (!user?.id) { setLoading(false); setRefreshing(false); return; }
     try {
-      const results = await Promise.allSettled([api.getTransactions(), api.getDisputes()]);
+      const results = await Promise.allSettled([api.getTransactions({ view: 'active' }), api.getDisputes()]);
       if (request !== requestId.current) return;
       const transactions = results[0].status === 'fulfilled' ? results[0].value?.transactions || results[0].value : null;
       const disputes = results[1].status === 'fulfilled' ? results[1].value?.disputes || results[1].value : null;
@@ -49,7 +50,6 @@ export default function ExchangesScreen({ navigation }) {
     setRefreshing(false);
     setError(false);
     fetchExchanges();
-    const unsubscribe = navigation.addListener('focus', fetchExchanges);
     const refreshVisible = () => { if (navigation.isFocused?.()) fetchExchanges(); };
     const notification = Notifications.addNotificationReceivedListener(refreshVisible);
     let previousState = AppState.currentState;
@@ -57,8 +57,9 @@ export default function ExchangesScreen({ navigation }) {
       if (nextState === 'active' && previousState !== 'active') refreshVisible();
       previousState = nextState;
     });
-    return () => { requestId.current += 1; unsubscribe?.(); notification.remove(); resume.remove(); };
+    return () => { requestId.current += 1; notification.remove(); resume.remove(); };
   }, [fetchExchanges, navigation, user?.id]);
+  useRefreshOnRefocus(navigation, fetchExchanges);
 
   const exchanges = useMemo(() => trackedExchanges(snapshot.userId === user?.id ? snapshot.transactions : [], user?.id,
     new Date(), snapshot.userId === user?.id ? snapshot.disputes : []), [snapshot, user?.id]);

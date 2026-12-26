@@ -1,6 +1,6 @@
 import { isTransferListing } from '../utils/directFee';
-import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, View, Text, StyleSheet } from 'react-native';
 import HapticPressable from './HapticPressable';
 import ShimmerImage from './ShimmerImage';
 import ItemPhotoPlaceholder from './ItemPhotoPlaceholder';
@@ -11,28 +11,55 @@ import { formatCalendarDate } from '../utils/calendarDate';
 import { exchangesWith, exchangeAction } from '../utils/chatExchange';
 import { CARD_SURFACE, COLORS, RADIUS, TYPOGRAPHY } from '../utils/config';
 
-export default function ChatExchangeCard({ userId, otherId, listingId, navigation, focused, onActiveChange }) {
+export default function ChatExchangeCard(props) {
+  return <ExchangeDetails key={`${props.userId}:${props.otherId}:${props.listingId}`} {...props} />;
+}
+
+function ExchangeDetails({ userId, otherId, listingId, navigation, focused, onActiveChange }) {
   const [exchanges, setExchanges] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { onActiveChange?.(exchanges.length > 0); }, [exchanges.length, onActiveChange]);
-  const refresh = useCallback(async () => {
+  const active = useRef(false);
+  const pending = useRef(null);
+  const refresh = useCallback(async (afterWrite = false) => {
+    if (!active.current || (pending.current && !afterWrite)) return;
+    const request = {};
+    pending.current = request;
     try {
-      const data = await api.getTransactions();
+      const data = await api.getTransactions({ view: 'active' });
+      if (pending.current !== request) return;
       setExchanges(exchangesWith(data, userId, otherId, listingId));
       setError('');
-    } catch { setError('Borrow details could not refresh.'); }
+    } catch {
+      if (pending.current === request) setError('Borrow details could not refresh.');
+    } finally {
+      if (pending.current === request) pending.current = null;
+    }
   }, [userId, otherId, listingId]);
   useEffect(() => {
     if (!focused || !otherId) return;
-    refresh();
-    const timer = setInterval(refresh, 30000);
-    return () => clearInterval(timer);
+    let timer;
+    const pause = () => {
+      active.current = false;
+      pending.current = null;
+      clearInterval(timer);
+    };
+    const onChange = state => {
+      if (state != null && state !== 'active') return pause();
+      if (active.current) return;
+      active.current = true;
+      refresh();
+      timer = setInterval(refresh, 30000);
+    };
+    onChange(AppState.currentState);
+    const listener = AppState.addEventListener('change', onChange);
+    return () => { listener.remove(); pause(); };
   }, [refresh, focused, otherId]);
   const exchange = exchanges.find(t => t.id === selectedId) || exchanges[0];
-  if (!exchange) return error ? <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" onPress={refresh} style={styles.retry}><Text style={styles.secondary}>{error} Tap to retry.</Text></HapticPressable> : null;
+  if (!exchange) return error ? <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" onPress={() => refresh()} style={styles.retry}><Text style={styles.secondary}>{error} Tap to retry.</Text></HapticPressable> : null;
   const guidance = borrowGuidance({ ...exchange, isBorrower: exchange.borrower?.id === userId, isGiveaway: isTransferListing(exchange) });
   const action = exchangeAction(exchange, userId);
   const details = () => navigation.navigate('TransactionDetail', { id: exchange.id });
@@ -43,7 +70,7 @@ export default function ChatExchangeCard({ userId, otherId, listingId, navigatio
       { text: 'Not yet', style: 'cancel' },
       { text: action.label, onPress: async () => {
         setBusy(true);
-        try { await api[action.method](exchange.id); await refresh(); }
+        try { await api[action.method](exchange.id); await refresh(true); }
         catch { setError('Could not confirm the update. Refresh the details before trying again.'); }
         finally { setBusy(false); }
       } },
@@ -67,7 +94,7 @@ export default function ChatExchangeCard({ userId, otherId, listingId, navigatio
     {!!error && <Text style={styles.secondary}>{error}</Text>}
     <View style={styles.actions}>
       <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" disabled={busy || !!error} onPress={perform} style={[styles.primary, (busy || error) && styles.primaryUnavailable]}><Text maxFontSizeMultiplier={1.4} style={[styles.primaryText, (busy || error) && styles.primaryTextUnavailable]}>{busy ? 'Updating…' : action.label}</Text></HapticPressable>
-      {!!error ? <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" onPress={refresh} style={styles.link}><Text maxFontSizeMultiplier={1.4} style={styles.linkText}>Refresh</Text></HapticPressable>
+      {!!error ? <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" onPress={() => refresh()} style={styles.link}><Text maxFontSizeMultiplier={1.4} style={styles.linkText}>Refresh</Text></HapticPressable>
         : action.method && <HapticPressable haptic={null} scaleDown={1} accessibilityRole="button" onPress={details} style={styles.link}><Text maxFontSizeMultiplier={1.4} style={styles.linkText}>Details</Text></HapticPressable>}
       {exchanges.length > 1 && <HapticPressable haptic="selection" scaleDown={1} accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={styles.link}><Text maxFontSizeMultiplier={1.4} style={styles.linkText}>{exchanges.length} exchanges {expanded ? '↑' : '↓'}</Text></HapticPressable>}
     </View>
