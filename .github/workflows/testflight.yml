@@ -50,6 +50,11 @@ jobs:
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: python3 mobile/scripts/publish-play-test.py --check-access
+      - name: Inspect Borrowhood beta in a disposable edit (no upload or commit)
+        if: startsWith(github.ref, 'refs/heads/play-access-check/324-14-')
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: python3 mobile/scripts/publish-play-test.py --inspect-edit
 
   checks:
     if: "!startsWith(github.ref, 'refs/heads/play-access-check/')"
