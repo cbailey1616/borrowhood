@@ -2,6 +2,7 @@
 
 Use the androidpublisher scope and serialize this service identity's edits.
 --check-access reads release state without opening an edit.
+--inspect-edit reports only lifecycle, editable versions and safety checks, then discards its edit.
 --check-only reads an isolated edit and discards it without uploading or committing.
 --first-open-test permits version 14 only, after the earlier draft/review is discarded.
 Check Publishing overview separately for non-release changes before starting.
@@ -189,6 +190,48 @@ def completed_version(track):
     return code(versions[0])
 
 
+def inspect_edit(api):
+    """Compare lifecycle and editable track without uploading, updating or committing."""
+    lifecycle = summaries(api)
+    edit_id = api('POST', '/edits', {})['id']
+    require(isinstance(edit_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', edit_id), 'invalid_edit_id')
+    edit = '/edits/' + edit_id
+    try:
+        track = api('GET', edit + '/tracks/beta')
+        require(track.get('track') == TRACK, 'wrong_track')
+        releases = track.get('releases', [])
+        require(isinstance(releases, list) and len(releases) < 20, 'invalid_track_releases')
+        editable = []
+        for release in releases:
+            status = release.get('status')
+            versions = release.get('versionCodes')
+            require(status in ('draft', 'completed', 'inProgress', 'halted')
+                    and isinstance(versions, list) and versions, 'invalid_track_releases')
+            editable.append({'status': status, 'versions': [code(v) for v in versions],
+                             'hasUserFraction': 'userFraction' in release,
+                             'hasCountryTargeting': 'countryTargeting' in release})
+        result = {'lifecycleBefore': lifecycle, 'editableReleases': editable}
+        try:
+            us_only(api, edit)
+        except PlayError as error:
+            result['targeting'] = str(error)
+        else:
+            result['targeting'] = 'us_only'
+        try:
+            other_tracks(api, edit)
+        except PlayError as error:
+            result['otherTracks'] = str(error)
+        else:
+            result['otherTracks'] = 'consistent'
+        bundles = api('GET', edit + '/bundles').get('bundles', [])
+        require(isinstance(bundles, list), 'invalid_bundles')
+        result['bundleVersions'] = sorted(code(bundle['versionCode']) for bundle in bundles)
+        result['lifecycleAfter'] = summaries(api)
+        return result
+    finally:
+        api('DELETE', edit)
+
+
 def read_bundle(path):
     data = path.read_bytes()
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -270,6 +313,7 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--check-access', action='store_true')
     modes.add_argument('--check-only', action='store_true')
+    modes.add_argument('--inspect-edit', action='store_true')
     modes.add_argument('--bundle', type=Path)
     parser.add_argument('--version-code')
     parser.add_argument('--first-open-test', action='store_true')
@@ -279,6 +323,9 @@ def main(argv=None):
         if args.check_access:
             require(args.version_code is None and not args.first_open_test, 'access_check_takes_no_version')
             report.update(result='release_state_readable', releases=summaries(request))
+        elif args.inspect_edit:
+            require(args.version_code is None and not args.first_open_test, 'inspect_edit_takes_no_version')
+            report.update(result='edit_state_inspected', **inspect_edit(request))
         else:
             version = code(args.version_code)
             report['versionCode'] = version

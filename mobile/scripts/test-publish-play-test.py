@@ -228,6 +228,40 @@ class PublisherTests(unittest.TestCase):
                                                   {**track(9), 'track': 'qa'}]}
         return api
 
+    def test_inspect_edit_reports_disagreement_but_never_changes_track(self):
+        api = self.first_open_test()
+        api.responses['GET', TRACK] = track(11)
+        api.responses['GET', BUNDLES] = {'bundles': [{'versionCode': 12}, {'versionCode': 11}]}
+        with patch.dict(main.__globals__, {'request': api}):
+            report = self.cli('--inspect-edit')
+        self.assertEqual(report['result'], 'edit_state_inspected')
+        self.assertEqual(report['lifecycleBefore'], [])
+        self.assertEqual(report['lifecycleAfter'], [])
+        self.assertEqual(report['editableReleases'], [
+            {'status': 'completed', 'versions': [11], 'hasUserFraction': False,
+             'hasCountryTargeting': False}])
+        self.assertEqual(report['targeting'], 'us_only')
+        self.assertEqual(report['otherTracks'], 'consistent')
+        self.assertEqual(report['bundleVersions'], [11, 12])
+        self.assertEqual(api.routes()[-1], ('DELETE', EDIT))
+        self.assertTrue(all(method == 'GET' or (method, route) in
+                            {('POST', '/edits'), ('DELETE', EDIT)}
+                            for method, route in api.routes()))
+        with self.assertRaises(PlayError):
+            publish(api, 14, AAB, first_open_test=True)
+        self.assertNotIn(('POST', UPLOAD), api.routes())
+        self.assertNotIn(('POST', COMMIT), api.routes())
+
+    def test_inspect_edit_fails_closed_if_cleanup_fails(self):
+        self.api.responses['DELETE', EDIT] = PlayError('play_access_denied', 403)
+        self.assertEqual(self.cli('--inspect-edit', expected=1)['error'], 'play_access_denied')
+
+    def test_inspect_edit_cannot_accept_version_or_bundle(self):
+        self.cli('--inspect-edit', '--version-code', '14', expected=1)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            main(['--inspect-edit', '--bundle', 'app.aab'])
+        self.assertEqual(self.api.calls, [])
+
     def test_first_open_test_preflight_and_submit_after_12_discarded(self):
         for payload, expected in ((None, 'preflight_passed'), (AAB, 'submitted_for_review')):
             api = self.first_open_test()
