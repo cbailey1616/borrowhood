@@ -1,6 +1,9 @@
 name: Store artwork and device captures
 
 on:
+  # Validate the exact release candidate, not just GitHub's PR merge preview.
+  push:
+    branches: ['release/paired-mobile']
   workflow_dispatch:
   workflow_call:
   pull_request:

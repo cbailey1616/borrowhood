@@ -4,7 +4,7 @@ name: Borrowhood checks
 
 on:
   push:
-    branches: [main, staging, 'android-release/*']
+    branches: [main, staging, 'android-release/*', 'release/paired-mobile']
   pull_request:
   workflow_dispatch:
   workflow_call:

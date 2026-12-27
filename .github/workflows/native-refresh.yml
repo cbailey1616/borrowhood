@@ -1,6 +1,9 @@
 name: Native iOS refresh color
 
 on:
+  # Validate the exact release candidate, not just GitHub's PR merge preview.
+  push:
+    branches: ['release/paired-mobile']
   pull_request:
     paths:
       - mobile/ios/**
