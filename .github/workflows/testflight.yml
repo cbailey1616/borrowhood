@@ -55,6 +55,11 @@ jobs:
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: python3 mobile/scripts/publish-play-test.py --inspect-edit
+      - name: Validate Android 14 first-open-test preflight without signing or uploading
+        if: startsWith(github.ref, 'refs/heads/play-access-check/324-14-')
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: python3 mobile/scripts/publish-play-test.py --check-only --version-code 14 --first-open-test
 
   checks:
     if: "!startsWith(github.ref, 'refs/heads/play-access-check/')"

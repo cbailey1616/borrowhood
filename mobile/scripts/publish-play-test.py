@@ -263,9 +263,22 @@ def publish(api, target, payload=None, *, first_open_test=False):
             current = None
         else:
             current = completed_version(track)
-        require(current == previous or (existing and current == target), 'open_test_changed')
+        # On Dec 27, the Console showed beta 11 superseded and not published,
+        # 12 inactive, and 11 published only on internal. The disposable edit
+        # nevertheless retained completed beta 11 while lifecycle was empty.
+        # Scope this exact reconciliation to the first-open-test 14 only.
+        retained_11 = first_open_test and previous is None and existing is None and current == 11
+        require(current == previous or (existing and current == target) or retained_11, 'open_test_changed')
         other_releases = other_tracks(api, edit)
         bundles = api('GET', edit + '/bundles').get('bundles', [])
+        require(isinstance(bundles, list), 'invalid_bundles')
+        if retained_11:
+            # Independently corroborate the known internal-only configuration;
+            # reject every different release, conflict, or pre-existing target.
+            require({name: releases for name, releases in other_releases.items() if releases}
+                    == {'internal': [(11, 'completed')]}, 'retained_11_other_tracks_changed')
+            require([code(b['versionCode']) for b in bundles] == [11], 'retained_11_bundles_changed')
+            require(check_lifecycle(api, target, first_open_test) == (None, None), 'review_changed')
         matching = [b for b in bundles if code(b['versionCode']) == target]
         require(len(matching) <= 1, 'ambiguous_bundle')
         if payload is None:
