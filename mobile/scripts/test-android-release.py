@@ -57,13 +57,17 @@ class ReleaseTest(unittest.TestCase):
             build = dict(id=build_id, platform=platform.upper(), status='FINISHED',
                          buildProfile='testflight' if platform == 'ios' else 'android-store',
                          distribution='STORE', gitCommitHash='a' * 40,
-                         appBuildVersion=version, appVersion=expo['version'], project={'id': expo['extra']['eas']['projectId']},
+                         appBuildVersion=version, appVersion=expo['version'],
+                         app={'id': expo['extra']['eas']['projectId'], 'slug': expo['slug'],
+                              'ownerAccount': {'name': expo['owner']}},
+                         appIdentifier=expo[platform]['bundleIdentifier' if platform == 'ios' else 'package'],
                          artifacts={'applicationArchiveUrl': 'https://example.org/artifact?secret=private'})
             link = verify(platform, [build], expo, build_id, 'a' * 40)
             self.assertIn(build_id, link)
             self.assertIn(f'{platform} build {version}', link)
             self.assertNotIn('secret', link)
             for change in (dict(id='bad'), dict(id=build_id[:-1] + '0'), dict(project={'id': 'wrong'}),
+                           dict(app={**build['app'], 'id': 'wrong'}), dict(appIdentifier='wrong'),
                            dict(status='IN_PROGRESS'), dict(artifacts={}), dict(appBuildVersion='0'),
                            dict(platform='another'), dict(appVersion='0.0.1'), dict(distribution='INTERNAL'),
                            dict(buildProfile='preview'), dict(gitCommitHash='b' * 40)):
