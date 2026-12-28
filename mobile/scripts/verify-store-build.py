@@ -26,8 +26,23 @@ def verify(platform, result, expo, requested_id, revision=None):
     if (result.get('status') != 'FINISHED' or result.get('platform', '').lower() != platform
             or str(result.get('appBuildVersion')) != expected or result.get('appVersion') != expo['version']):
         raise ValueError('Unexpected build status, platform, version or build number')
-    if result.get('project', {}).get('id') != expo['extra']['eas']['projectId']:
+    # eas-cli 24.2.0 build:view --json returns the GraphQL BuildFragment:
+    # app.id is the EAS project UUID; appIdentifier is the signed app identifier.
+    # Never substitute the local config or rely on the CLI's matching-build banner.
+    app = result.get('app')
+    owner = app.get('ownerAccount') if isinstance(app, dict) else None
+    project_id = expo['extra']['eas']['projectId']
+    if (not isinstance(app, dict) or app.get('id') != project_id
+            or app.get('slug') != expo['slug']
+            or not isinstance(owner, dict) or owner.get('name') != expo['owner']):
         raise ValueError('Wrong Expo project')
+    if 'project' in result:
+        legacy = result['project']
+        if not isinstance(legacy, dict) or legacy.get('id') != project_id:
+            raise ValueError('Conflicting Expo project identity')
+    identifier = expo[platform]['bundleIdentifier' if platform == 'ios' else 'package']
+    if result.get('appIdentifier') != identifier:
+        raise ValueError('Wrong Expo app identifier')
     expected_profile = 'testflight' if platform == 'ios' else 'android-store'
     if result.get('buildProfile') != expected_profile or result.get('distribution') != 'STORE':
         raise ValueError('Wrong signing profile or distribution')

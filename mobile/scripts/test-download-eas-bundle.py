@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 helper = runpy.run_path(str(HERE / 'download-eas-bundle.py'))
+verifier = runpy.run_path(str(HERE / 'verify-store-build.py'))
 ID = '12345678-1234-1234-1234-123456789abc'
 SHA = 'c' * 40
 URL = 'https://expo.dev/artifacts/eas/fixture.aab?signature=private'
@@ -40,6 +41,47 @@ def bundle(path, data):
         archive.writestr(helper['BASE_MANIFEST'], data)
 
 
+class StoreBuildIdentityTests(unittest.TestCase):
+    def test_pinned_cli_shape_for_both_targets(self):
+        expo = {
+            'owner': 'example', 'slug': 'borrowhood', 'version': '1.0.0',
+            'ios': {'bundleIdentifier': helper['PACKAGE'], 'buildNumber': '324'},
+            'android': {'package': helper['PACKAGE'], 'versionCode': 14},
+            'extra': {'eas': {'projectId': helper['PROJECT']}},
+        }
+        for platform, number, profile in [('ios', '324', 'testflight'),
+                                           ('android', '14', 'android-store')]:
+            build = dict(id=ID, status='FINISHED', platform=platform.upper(),
+                         appBuildVersion=number, appVersion='1.0.0',
+                         app={'id': helper['PROJECT'], 'slug': 'borrowhood',
+                              'ownerAccount': {'name': 'example'}},
+                         appIdentifier=helper['PACKAGE'], buildProfile=profile,
+                         distribution='STORE', gitCommitHash=SHA,
+                         artifacts={'applicationArchiveUrl': URL})
+            self.assertIn(ID, verifier['verify'](platform, build, expo, ID, SHA))
+            self.assertIn(ID, verifier['verify'](platform, [build], expo, ID, SHA))
+            for delta in (
+                dict(app=None), dict(app={'id': helper['PROJECT']}),
+                dict(app={**build['app'], 'id': 'wrong'}),
+                dict(app={**build['app'], 'slug': 'wrong'}),
+                dict(app={**build['app'], 'ownerAccount': {'name': 'wrong'}}),
+                dict(appIdentifier=None), dict(appIdentifier='com.example.wrong'),
+                dict(project={'id': 'wrong'}), dict(project=None),
+                dict(status='ERRORED'), dict(platform='OTHER'), dict(appBuildVersion='99'),
+                dict(appVersion='2.0.0'), dict(buildProfile='preview'),
+                dict(distribution='INTERNAL'), dict(gitCommitHash='d' * 40),
+                dict(artifacts={}), dict(id=ID[:-1] + '0'),
+            ):
+                with self.subTest(platform=platform, delta=delta):
+                    with self.assertRaises(ValueError):
+                        verifier['verify'](platform, {**build, **delta}, expo, ID, SHA)
+            missing_app = dict(build)
+            del missing_app['app']
+            missing_app['project'] = {'id': helper['PROJECT']}
+            with self.assertRaises(ValueError):
+                verifier['verify'](platform, missing_app, expo, ID, SHA)
+
+
 class BundleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,7 +104,8 @@ class BundleTests(unittest.TestCase):
         self.result = self.root / 'finished-build.json'
         (self.root / 'build-result.json').write_text(json.dumps({'id': ID}))
         self.build = dict(id=ID, platform='ANDROID', status='FINISHED', distribution='STORE',
-                          project={'id': helper['PROJECT']}, gitCommitHash=SHA, buildProfile='android-store',
+                          app={'id': helper['PROJECT'], 'slug': 'borrowhood', 'ownerAccount': {'name': 'example'}},
+                          appIdentifier=helper['PACKAGE'], gitCommitHash=SHA, buildProfile='android-store',
                           appVersion='1.0.0', appBuildVersion='14', artifacts={'applicationArchiveUrl': URL})
         self.main = helper['main']
         scripts = self.root / 'scripts'
@@ -88,7 +131,12 @@ class BundleTests(unittest.TestCase):
 
     def test_rejects_wrong_build_before_fetch(self):
         with patch('urllib.request.OpenerDirector.open') as get:
-            for delta in (dict(id=ID[:-1] + '0'), dict(project={'id': 'other'}), dict(appBuildVersion='15'),
+            for delta in (dict(id=ID[:-1] + '0'), dict(project={'id': 'other'}), dict(app={}), dict(app=None),
+                          dict(app={'id': 'other', 'slug': 'borrowhood', 'ownerAccount': {'name': 'example'}}),
+                          dict(app={**self.build['app'], 'slug': 'other'}),
+                          dict(app={**self.build['app'], 'ownerAccount': {'name': 'other'}}),
+                          dict(app={**self.build['app'], 'ownerAccount': None}), dict(appIdentifier='other'),
+                          dict(appIdentifier=None), dict(appBuildVersion='15'),
                           dict(platform='IOS'), dict(status='ERRORED'), dict(gitCommitHash='d' * 40),
                           dict(artifacts={'buildUrl': URL.replace('https:', 'http:')}),
                           dict(artifacts={'buildUrl': URL.replace('.aab', '.apk')})):
