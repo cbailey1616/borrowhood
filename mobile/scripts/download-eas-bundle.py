@@ -129,17 +129,20 @@ def download(url, path):
             out.write(chunk)
 
 
-def main(result, output):
+def main(result, output, expected_revision=None):
     stage = 'build identity'
     try:
         verifier = runpy.run_path(str(HERE / 'verify-store-build.py'))
         expo = json.loads((HERE.parent / 'app.json').read_text())['expo']
         expected = json.loads(result.with_name('build-result.json').read_text())['id']
         build = verifier['single_build'](json.loads(result.read_text()))
-        verifier['verify']('android', build, expo, expected, os.environ['GITHUB_SHA'])
+        revision = os.environ['GITHUB_SHA'] if expected_revision is None else expected_revision
+        if not isinstance(revision, str) or len(revision) != 40 or any(c not in '0123456789abcdef' for c in revision):
+            raise ValueError('Expected an exact source revision')
+        verifier['verify']('android', build, expo, expected, revision)
         code = expo['android']['versionCode']
         if (expo['extra']['eas']['projectId'] != PROJECT or expo['android']['package'] != PACKAGE
-                or type(code) is not int or not 0 < code <= 2100000000 or not os.environ['GITHUB_SHA']
+                or type(code) is not int or not 0 < code <= 2100000000
                 or output.suffix != '.aab' or output.exists()):
             raise ValueError('Unexpected release input')
         stage = 'download'

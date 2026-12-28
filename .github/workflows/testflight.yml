@@ -62,7 +62,7 @@ jobs:
         run: python3 mobile/scripts/publish-play-test.py --check-only --version-code 14 --first-open-test
 
   checks:
-    if: "!startsWith(github.ref, 'refs/heads/play-access-check/')"
+    if: "!startsWith(github.ref, 'refs/heads/play-access-check/') && github.ref != 'refs/heads/testflight-release/recovery-324-14'"
     uses: ./.github/workflows/deploy.yml
   prepare:
     needs: checks
@@ -164,6 +164,7 @@ jobs:
           python3 mobile/scripts/publish-play-test.py --version-code "$code" --check-only "${args[@]}"
 
   release:
+    if: github.ref != 'refs/heads/testflight-release/recovery-324-14'
     needs: play-preflight
     strategy:
       fail-fast: false
@@ -240,6 +241,7 @@ jobs:
           retention-days: 7
 
   play-submit:
+    if: github.ref != 'refs/heads/testflight-release/recovery-324-14'
     name: Submit the signed bundle to U.S. open testing
     needs: [release, artwork]
     runs-on: ubuntu-24.04
@@ -304,6 +306,7 @@ jobs:
           python3 scripts/publish-play-test.py --version-code "$code" --bundle "$RUNNER_TEMP/borrowhood.aab" "${args[@]}"
 
   submit:
+    if: github.ref != 'refs/heads/testflight-release/recovery-324-14'
     name: Submit the audited iOS build after Google accepts the test submission
     needs: play-submit
     runs-on: ubuntu-24.04
@@ -342,3 +345,72 @@ jobs:
   artwork:
     needs: checks
     uses: ./.github/workflows/store-artwork.yml
+
+  recover-324-14:
+    name: Recover original signed Android 14 and iOS 324 without building
+    if: github.event_name == 'push' && github.ref == 'refs/heads/testflight-release/recovery-324-14' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require original exact QA and no previous submission; restore digest-pinned versioned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/recover-test-pair.py proof
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Expo config plugins without running install scripts
+        run: npm ci --ignore-scripts
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Verify both original artifacts, previous iOS archive audit, Expo histories and signed AAB
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: python3 scripts/recover-test-pair.py artifacts
+      - name: Get short-lived Google Play access
+        id: play-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_TEST_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Require unchanged first-open-test state and verified AAB bytes
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/publish-play-test.py --inspect-edit | tee "$RUNNER_TEMP/play-recovery-inspection.json"
+          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --check-only | tee "$RUNNER_TEMP/play-recovery-preflight.json"
+          python3 scripts/recover-test-pair.py preflight
+      - name: Submit only original verified Android 14 to U.S. open testing
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --bundle "$RUNNER_TEMP/borrowhood.aab" | tee "$RUNNER_TEMP/play-recovery-submission.json"
+      - name: Require unambiguous Google acceptance and reverify original iOS 324 with no duplicate
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: python3 scripts/recover-test-pair.py ios
+      - name: Submit original audited iOS 324 to TestFlight without changing tester groups
+        run: eas submit --platform ios --profile testflight --id 2b2ac2b6-c776-43c1-a13b-4d96c1d121dd --non-interactive --wait --no-auto-testflight-setup
