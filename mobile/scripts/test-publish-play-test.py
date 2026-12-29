@@ -284,6 +284,53 @@ class PublisherTests(unittest.TestCase):
         api.responses['GET', BUNDLES] = {'bundles': [{'versionCode': 11}]}
         return api
 
+    def test_recovery_rejects_changed_baseline_and_partial_upload(self):
+        for track_body in (track(11), {'track': 'beta', 'releases': []}, track(14)):
+            for bundles in ([{'versionCode': 11}], [], [BUNDLE], [{'versionCode': 11}, BUNDLE]):
+                for payload in (None, AAB):
+                    api = self.retained_11()
+                    api.responses['GET', TRACK] = track_body
+                    api.responses['GET', BUNDLES] = {'bundles': bundles}
+                    if track_body == track(11) and bundles == [{'versionCode': 11}]:
+                        result = publish(api, 14, payload, first_open_test=True, recovery=True)
+                        self.assertEqual(result, 'submitted_for_review' if payload else 'preflight_passed')
+                        self.assertEqual(api.routes().count(('POST', COMMIT)), int(bool(payload)))
+                        self.assertEqual(api.routes().count(('POST', UPLOAD)), int(bool(payload)))
+                    else:
+                        with self.assertRaises(PlayError):
+                            publish(api, 14, payload, first_open_test=True, recovery=True)
+                        self.assertNotIn(('POST', UPLOAD), api.routes())
+                        self.assertNotIn(('PUT', TRACK), api.routes())
+                        self.assertNotIn(('POST', COMMIT), api.routes())
+        for state in ('IN_REVIEW', 'PUBLISHED', 'APPROVED_NOT_PUBLISHED', 'NOT_SENT_FOR_REVIEW'):
+            api = self.retained_11()
+            api.responses['GET', REVIEWS] = {'releases': [summary(14, state)]}
+            with self.assertRaises(PlayError):
+                publish(api, 14, AAB, first_open_test=True, recovery=True)
+            self.assertEqual(api.routes(), [('GET', REVIEWS)])
+
+    def test_recovery_cli_checks_exact_payload_and_scope_before_play(self):
+        args = ('--bundle', '/fixture/borrowhood.aab', '--version-code', '14', '--first-open-test')
+        flag = '--recovery-324-14'
+        with patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/release/paired-mobile'}):
+            self.cli(*args, flag, expected=1)
+        env = {'RUNNER_TEMP': '/fixture', 'GITHUB_REF': 'refs/heads/testflight-release/recovery-324-14'}
+        with patch.dict(os.environ, env):
+            self.cli(*args, expected=1)
+            self.cli('--check-access', flag, expected=1)
+            with patch.object(Path, 'read_text', return_value='f' * 64):
+                self.assertEqual(self.cli(*args, flag, expected=1)['error'], 'recovery_bundle_changed')
+            self.assertEqual(self.api.routes(), [])
+            api = self.retained_11()
+            with patch.object(Path, 'read_text', return_value=BUNDLE['sha256']), patch.dict(
+                    main.__globals__, {'request': api}):
+                self.cli(*args[:-1], flag, expected=1)
+                self.cli('--bundle', '/fixture/wrong.aab', *args[2:], flag, expected=1)
+                self.assertEqual(api.routes(), [])
+                self.assertEqual(self.cli(*args, flag)['result'], 'submitted_for_review')
+                self.assertEqual(api.routes().count(('POST', UPLOAD)), 1)
+                self.assertEqual(api.routes().count(('POST', COMMIT)), 1)
+
     def test_retained_obsolete_11_only_for_first_open_14(self):
         for payload, expected in ((None, 'preflight_passed'), (AAB, 'submitted_for_review')):
             api = self.retained_11()

@@ -6,7 +6,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 r = runpy.run_path(str(HERE / 'recover-test-pair.py'))
@@ -260,6 +260,72 @@ const api = {client,
                 r['verify_tooling_qa'](changed, OTHER)
         with self.assertRaises(ValueError):
             r['verify_tooling_qa']({'total_count': 2, 'workflow_runs': runs[:-1]}, OTHER)
+
+    def test_post_commit_read_is_required_and_scoped_to_this_run(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('http.client.HTTPSConnection') as https:
+            output = Path(tmp) / 'output'
+            receipt = Path(tmp) / 'play-recovery-submission.json'
+            receipt.write_text(json.dumps(dict(package=PKG, track='beta', versionCode=14,
+                                               result='submitted_for_review')))
+            env = dict(GITHUB_OUTPUT=str(output), GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
+                       RUNNER_TEMP=tmp, PLAY_ACCESS_TOKEN='fixture', GOOGLE_ACCEPTED='')
+            self.enterContext(patch.dict(os.environ, env))
+            metadata = Mock()
+            self.enterContext(patch.dict(r['main'].__globals__, {'metadata': metadata}))
+            response = https.return_value.getresponse.return_value
+            release = dict(track='beta', releaseName='Borrowhood 14 – U.S. open testing',
+                           activeArtifacts=[dict(versionCode=14)],
+                           releaseLifecycleState='RELEASE_LIFECYCLE_STATE_IN_REVIEW')
+            for status in (401, 403, 500):
+                response.status = status
+                with self.assertRaisesRegex(ValueError, 'readback unavailable'):
+                    r['main']('confirm-play')
+            response.status = 200
+            response.read.side_effect = TimeoutError('fixture')
+            with self.assertRaisesRegex(ValueError, 'readback unavailable'):
+                r['main']('confirm-play')
+            response.read.side_effect = None
+            invalid = [{}, {'releases': []}, {'releases': [release, release]},
+                       {'releases': [release], 'nextPageToken': 'more'}]
+            for delta in ({'track': 'production'}, {'releaseName': 'other'}, {'activeArtifacts': []},
+                          {'activeArtifacts': [{'versionCode': 12}]}, {'activeArtifacts': [{'versionCode': 14.0}]},
+                          {'activeArtifacts': [{'versionCode': 14}, {'versionCode': 11}]},
+                          {'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_DRAFT'},
+                          {'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_NOT_APPROVED'},
+                          {'releaseLifecycleState': 'RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW'},
+                          {'releaseLifecycleState': 'IN_REVIEW'}):
+                invalid.append({'releases': [{**release, **delta}]})
+            for data in invalid:
+                response.read.return_value = json.dumps(data).encode()
+                with self.assertRaises(ValueError):
+                    r['main']('confirm-play')
+            self.assertFalse(output.exists())
+            for stale in ('', '122:14:IN_REVIEW', '123:12:PUBLISHED', '123:14:DRAFT', 'submitted_for_review'):
+                os.environ['GOOGLE_ACCEPTED'] = stale
+                with self.assertRaises(ValueError):
+                    r['main']('ios')
+            metadata.assert_not_called()
+            for state in ('IN_REVIEW', 'APPROVED_NOT_PUBLISHED', 'PUBLISHED'):
+                release['releaseLifecycleState'] = 'RELEASE_LIFECYCLE_STATE_' + state
+                response.read.return_value = json.dumps({'releases': [release]}).encode()
+                r['main']('confirm-play')
+                self.assertEqual(output.read_text(), f'accepted=123:14:{state}\n')
+                os.environ['GOOGLE_ACCEPTED'] = output.read_text().strip().split('=')[1]
+                output.unlink()
+                r['main']('ios')
+                metadata.assert_called_once_with(('ios',), Path(tmp))
+                metadata.reset_mock()
+            self.assertTrue(all(c.args == ('GET', '/androidpublisher/v3/applications/' + PKG +
+                                           '/tracks/beta/releases')
+                                for c in https.return_value.request.call_args_list))
+            metadata.side_effect = r['RecoveryError']('Build already has a submission')
+            with self.assertRaisesRegex(ValueError, 'already has a submission'):
+                r['main']('ios')
+            with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), self.assertRaises(ValueError):
+                r['main']('ios')
+            receipt.unlink()
+            with self.assertRaises(FileNotFoundError):
+                r['main']('ios')
 
     def test_google_gate(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -400,16 +400,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/publish-play-test.py --inspect-edit | tee "$RUNNER_TEMP/play-recovery-inspection.json"
-          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --check-only | tee "$RUNNER_TEMP/play-recovery-preflight.json"
+          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --recovery-324-14 --check-only | tee "$RUNNER_TEMP/play-recovery-preflight.json"
           python3 scripts/recover-test-pair.py preflight
       - name: Submit only original verified Android 14 to U.S. open testing
+        id: google-receipt
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
         run: |
           set -euo pipefail
-          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --bundle "$RUNNER_TEMP/borrowhood.aab" | tee "$RUNNER_TEMP/play-recovery-submission.json"
+          python3 scripts/publish-play-test.py --version-code 14 --first-open-test --recovery-324-14 --bundle "$RUNNER_TEMP/borrowhood.aab" | tee "$RUNNER_TEMP/play-recovery-submission.json"
+          python3 scripts/recover-test-pair.py confirm-play
       - name: Require unambiguous Google acceptance and reverify original iOS 324 with no duplicate
         env:
+          GOOGLE_ACCEPTED: ${{ steps.google-receipt.outputs.accepted }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: python3 scripts/recover-test-pair.py ios
       - name: Submit original audited iOS 324 to TestFlight without changing tester groups

@@ -294,8 +294,41 @@ def metadata(platforms, temp):
 
 def play_result(path, expected):
     result = json.loads(path.read_text())
-    require(result == {'package': PACKAGE, 'track': 'beta', 'versionCode': 14, 'result': expected},
+    require(result == {'package': PACKAGE, 'track': 'beta', 'versionCode': 14, 'result': expected}
+            and type(result['versionCode']) is int,
             'Google acceptance or preflight was not unambiguous')
+
+
+ACCEPTED_STATES = ('IN_REVIEW', 'APPROVED_NOT_PUBLISHED', 'PUBLISHED')
+
+
+def confirm_android(temp):
+    """Only a new authenticated GET can issue this job's TestFlight receipt."""
+    play_result(temp / 'play-recovery-submission.json', 'submitted_for_review')
+    play = runpy.run_path(str(HERE / 'publish-play-test.py'))
+    require(play['PACKAGE'] == PACKAGE and play['TRACK'] == 'beta', 'Wrong Play destination')
+    try:
+        result = play['request']('GET', '/tracks/beta/releases')
+    except play['PlayError']:
+        raise RecoveryError('Play readback unavailable after commit. Reconcile Android 14 before iOS') from None
+    releases = result.get('releases')
+    require(not result.get('nextPageToken') and isinstance(releases, list) and len(releases) == 1,
+            'Unconfirmed or ambiguous Google acceptance')
+    release = releases[0]
+    artifacts = release.get('activeArtifacts')
+    lifecycle = release.get('releaseLifecycleState')
+    require(release.get('track') == 'beta'
+            and release.get('releaseName') == 'Borrowhood 14 – U.S. open testing'
+            and isinstance(artifacts, list) and len(artifacts) == 1
+            and type(artifacts[0].get('versionCode')) is int and artifacts[0]['versionCode'] == 14
+            and lifecycle in ('RELEASE_LIFECYCLE_STATE_' + state for state in ACCEPTED_STATES),
+            'Google did not confirm the expected beta release. Reconcile Android 14 before iOS')
+    # Step outputs are scoped to this invocation. Never load a cached lifecycle
+    # file or let a commit response alone enable the iOS step.
+    state = lifecycle.removeprefix('RELEASE_LIFECYCLE_STATE_')
+    with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+        print(f"accepted={os.environ['GITHUB_RUN_ID']}:14:{state}", file=output)
+    print(f'Google confirmed Borrowhood beta 14: {state}.')
 
 
 def main(mode):
@@ -304,8 +337,14 @@ def main(mode):
         proof(temp)
     elif mode == 'artifacts':
         metadata(('android', 'ios'), temp)
+    elif mode == 'confirm-play':
+        confirm_android(temp)
     elif mode == 'ios':
         play_result(temp / 'play-recovery-submission.json', 'submitted_for_review')
+        require(os.environ['GITHUB_RUN_ATTEMPT'] == '1'
+                and os.environ.get('GOOGLE_ACCEPTED') in
+                {f"{os.environ['GITHUB_RUN_ID']}:14:{state}" for state in ACCEPTED_STATES},
+                'No fresh Google acceptance for this run')
         metadata(('ios',), temp)
     elif mode == 'preflight':
         diagnosis = json.loads((temp / 'play-recovery-inspection.json').read_text())

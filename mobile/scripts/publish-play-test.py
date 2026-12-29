@@ -245,12 +245,15 @@ def verify_bundle(bundle, target, digest):
     require(bundle.get('sha256', '').lower() == digest, 'wrong_bundle_sha256')
 
 
-def publish(api, target, payload=None, *, first_open_test=False):
+def publish(api, target, payload=None, *, first_open_test=False, recovery=False):
     """None means preflight. No mutation outside a fresh disposable edit."""
     target = code(target)
+    require(not recovery or (first_open_test and target == 14), 'wrong_recovery_target')
     require(target >= 14, 'release_must_be_14_or_later')
     require(not first_open_test or target == 14, 'first_open_test_requires_version_14')
     previous, existing = check_lifecycle(api, target, first_open_test)
+    if recovery:
+        require((previous, existing) == (None, None), 'recovery_release_already_present')
     edit_id = api('POST', '/edits', {})['id']
     require(isinstance(edit_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', edit_id), 'invalid_edit_id')
     edit = '/edits/' + edit_id
@@ -268,6 +271,10 @@ def publish(api, target, payload=None, *, first_open_test=False):
         # nevertheless retained completed beta 11 while lifecycle was empty.
         # Scope this exact reconciliation to the first-open-test 14 only.
         retained_11 = first_open_test and previous is None and existing is None and current == 11
+        # The inspection, preflight and upload use separate edits. Never fall
+        # through to normal bundle reuse if the observed baseline has changed.
+        if recovery:
+            require(retained_11, 'recovery_baseline_changed')
         require(current == previous or (existing and current == target) or retained_11, 'open_test_changed')
         other_releases = other_tracks(api, edit)
         bundles = api('GET', edit + '/bundles').get('bundles', [])
@@ -330,9 +337,15 @@ def main(argv=None):
     modes.add_argument('--bundle', type=Path)
     parser.add_argument('--version-code')
     parser.add_argument('--first-open-test', action='store_true')
+    parser.add_argument('--recovery-324-14', action='store_true')
     args = parser.parse_args(argv)
     report = {'package': PACKAGE, 'track': TRACK}
     try:
+        recovery_ref = os.environ.get('GITHUB_REF') == 'refs/heads/testflight-release/recovery-324-14'
+        if args.check_only or args.bundle:
+            require(recovery_ref == args.recovery_324_14, 'recovery_scope_mismatch')
+        else:
+            require(not args.recovery_324_14, 'invalid_recovery_mode')
         if args.check_access:
             require(args.version_code is None and not args.first_open_test, 'access_check_takes_no_version')
             report.update(result='release_state_readable', releases=summaries(request))
@@ -342,8 +355,16 @@ def main(argv=None):
         else:
             version = code(args.version_code)
             report['versionCode'] = version
-            report['result'] = publish(request, version, read_bundle(args.bundle) if args.bundle else None,
-                                       first_open_test=args.first_open_test)
+            payload = None
+            if args.bundle:
+                payload = read_bundle(args.bundle)
+                if args.recovery_324_14:
+                    temp = Path(os.environ['RUNNER_TEMP'])
+                    require(args.bundle == temp / 'borrowhood.aab' and
+                            hashlib.sha256(payload).hexdigest() == (temp / 'borrowhood.sha256').read_text().strip(),
+                            'recovery_bundle_changed')
+            report['result'] = publish(request, version, payload, first_open_test=args.first_open_test,
+                                       recovery=args.recovery_324_14)
     except PlayError as error:
         report.update(error=str(error), httpStatus=error.status)
     except (KeyError, TypeError, AttributeError, OSError, ValueError, zipfile.BadZipFile):
