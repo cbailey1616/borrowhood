@@ -8,10 +8,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 from datetime import datetime
-from urllib.request import Request, build_opener, HTTPRedirectHandler
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
@@ -191,19 +191,21 @@ def proof(temp):
     print('Original exact QA, signed iOS audit, skipped submissions and versioned input digest verified.')
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        raise ValueError('Unexpected Expo API redirect')
-
-
-def graphql(query, variables):
-    data = json.dumps({'query': query, 'variables': variables}).encode()
-    req = Request('https://api.expo.dev/graphql', data=data, headers={
-        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + os.environ['EXPO_TOKEN']})
-    with build_opener(NoRedirect()).open(req, timeout=60) as response:
-        result = json.load(response)
-    require(not result.get('errors') and isinstance(result.get('data'), dict), 'Expo history query failed')
-    return result['data']
+def expo_read(mode, argument=''):
+    """Use the pinned EAS CLI's own authenticated read-only client."""
+    try:
+        executable = shutil.which('eas')
+        require(executable is not None, 'Pinned EAS CLI unavailable')
+        raw = subprocess.check_output(
+            ['node', str(HERE / 'read-eas-pair-history.cjs'), executable, mode, str(argument)],
+            cwd=MOBILE, stderr=subprocess.DEVNULL, timeout=90)
+        result = json.loads(raw)
+        require(isinstance(result, dict), 'Invalid Expo history result')
+        return result
+    except RecoveryError:
+        raise
+    except Exception:
+        raise RecoveryError('Pinned EAS history request failed: ' + mode) from None
 
 
 def timestamp(value):
@@ -230,17 +232,11 @@ def verify_history(submissions, identities, platforms):
 
 def no_submissions(identities, platforms):
     for platform in platforms:
-        data = graphql('''query RecoveryBuildSubmissions($buildId: ID!) {
-          builds { byId(buildId: $buildId) { id submissions { id } } }
-        }''', {'buildId': IDS[platform]})['builds']['byId']
+        data = expo_read('build-submissions', IDS[platform])
         require(data['id'] == IDS[platform] and data['submissions'] == [], 'Build already has a submission')
     seen = set()
     for offset in range(0, 1000, 50):
-        app = graphql('''query RecoverySubmissionHistory($appId: String!, $offset: Int!, $limit: Int!) {
-          app { byId(appId: $appId) { id submissions(filter: {}, offset: $offset, limit: $limit) {
-            id platform createdAt submittedBuild { id appBuildVersion }
-          } } }
-        }''', {'appId': PROJECT, 'offset': offset, 'limit': 50})['app']['byId']
+        app = expo_read('submissions', offset)
         require(app['id'] == PROJECT, 'Wrong Expo submission history')
         items = app['submissions']
         require(isinstance(items, list) and len(items) <= 50, 'Invalid Expo submission history')
@@ -272,12 +268,11 @@ def metadata(platforms, temp):
                                       cwd=MOBILE, stderr=subprocess.DEVNULL, timeout=90)
         identities[platform] = verify_build(platform, json.loads(raw), config)
         print(f'Authenticated exact signed {platform} metadata: {IDS[platform]}, source {REVISION}.')
+    history = expo_read('builds')
+    require(isinstance(history.get('builds'), list) and 0 < len(history['builds']) <= 50
+            and len({b['id'] for b in history['builds']}) == len(history['builds']),
+            'Invalid Expo build history')
     for platform in platforms:
-        history = graphql('''query RecoveryBuildHistory($appId: String!, $offset: Int!, $limit: Int!) {
-          app { byId(appId: $appId) { id builds(offset: $offset, limit: $limit) {
-            id platform appBuildVersion createdAt
-          } } }
-        }''', {'appId': PROJECT, 'offset': 0, 'limit': 50})['app']['byId']
         require(history['id'] == PROJECT, 'Wrong Expo build history')
         items = [b for b in history['builds'] if b['platform'].lower() == platform]
         require(items and items[0]['id'] == IDS[platform]

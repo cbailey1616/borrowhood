@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -95,6 +96,82 @@ class RecoveryTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 r['verify_history']([item], identities, tuple(IDS))
+
+    def test_pinned_client_adapter_and_provenance(self):
+        # Exercise the actual JS adapter with the pinned CLI's official method
+        # signatures and response fragments, including both exact IDs.
+        script = r"""
+const assert = require('node:assert/strict');
+const {read} = require(process.argv[1]);
+const project = '7ac93977-f96c-4e47-a9c5-c1802b9ae3d5';
+const ids = ['c14fe4d5-8d66-41fb-9bb6-0bcfae6ab788','2b2ac2b6-c776-43c1-a13b-4d96c1d121dd'];
+const app = {id: project,slug:'borrowhood',ownerAccount:{name:'cbailey1616'}};
+const client = {};
+const b = (id, platform, version) => ({id, platform, appBuildVersion:version,
+  createdAt:'2026-12-27T23:00:00Z', app, artifacts:{buildUrl:'not printed'}});
+const builds = [b(ids[0],'ANDROID','14'),b(ids[1],'IOS','324')];
+const old = {id:'older',platform:'IOS',createdAt:'2026-12-26T23:00:00Z',app,
+ submittedBuild:b('older-build','IOS','323')};
+const api = {client,
+ AppQuery:{byIdAsync:async(c,id)=>{assert.equal(c,client);assert.equal(id,project);return app}},
+ BuildQuery:{viewBuildsOnAppAsync:async(c,args)=>{assert.equal(c,client);
+   assert.deepEqual(args,{appId:project,offset:0,limit:50,filter:{}});return builds},
+  withSubmissionsByIdAsync:async(c,id,options)=>{assert.equal(c,client);
+   assert.deepEqual(options,{useCache:false});return {...builds.find(b=>b.id===id),submissions:[]}}},
+ SubmissionQuery:{allForAppAsync:async(c,id,options)=>{assert.equal(c,client);
+   assert.equal(id,project);assert.deepEqual(options,{offset:0,limit:50});return [old]}}};
+(async()=>{
+ const result=await read(api,'builds');
+ assert.deepEqual(result.builds.map(b=>b.id),ids);
+ assert(!JSON.stringify(result).includes('not printed'));
+ for(const id of ids) assert.deepEqual(await read(api,'build-submissions',id),{id,submissions:[]});
+ assert.deepEqual((await read(api,'submissions','0')).submissions,[{
+  id:old.id,platform:old.platform,createdAt:old.createdAt,
+  submittedBuild:{id:'older-build',appBuildVersion:'323'}}]);
+ await assert.rejects(read(api,'build-submissions','wrong'));
+ await assert.rejects(read(api,'submissions','-50'));
+ await assert.rejects(read(api,'unexpected','0'));
+ api.AppQuery.byIdAsync=async()=>({...app,id:'wrong'});
+ await assert.rejects(read(api,'builds'));
+})().catch(()=>process.exit(1));
+"""
+        subprocess.run(['node', '-e', script, str(HERE / 'read-eas-pair-history.cjs')],
+                       check=True, timeout=30)
+
+    def test_pinned_client_read_failure(self):
+        helper = r['expo_read']
+        with patch('shutil.which', return_value='/known/eas'), patch(
+                'subprocess.check_output', side_effect=subprocess.CalledProcessError(1, ['node'])):
+            with self.assertRaisesRegex(ValueError, 'history request failed: builds'):
+                helper('builds')
+
+    def test_pinned_query_duplicate_and_pagination(self):
+        helper = r['no_submissions']
+        identities = {p: build(p) for p in IDS}
+        exact = {'id': IDS['ios'], 'submissions': []}
+        old = {'id': 'old', 'platform': 'IOS', 'createdAt': '2026-12-26T00:00:00Z',
+               'submittedBuild': {'id': 'older-build', 'appBuildVersion': '323'}}
+        # Exact build reverse association remains a separate fail-closed gate.
+        for result in ({**exact, 'submissions': [{'id': 'already-submitted'}]},
+                       {**exact, 'id': IDS['android']}):
+            with patch.dict(helper.__globals__, {'expo_read': lambda *args: result}):
+                with self.assertRaises(ValueError):
+                    helper(identities, ('ios',))
+        page = [{**old, 'id': str(i)} for i in range(50)]
+        for next_page, accepted in (([], True), ([page[0]], False),
+                                     ([{**old, 'submittedBuild': {'id':'other','appBuildVersion':'324'}}], False)):
+            def read(mode, arg):
+                if mode == 'build-submissions':
+                    self.assertEqual(arg, IDS['ios'])
+                    return exact
+                self.assertEqual(mode, 'submissions')
+                return {'id': PROJECT, 'submissions': page if arg == 0 else next_page}
+            with patch.dict(helper.__globals__, {'expo_read': read}):
+                if accepted:
+                    helper(identities, ('ios',))
+                else:
+                    with self.assertRaises(ValueError):
+                        helper(identities, ('ios',))
 
     def test_one_time_invocation_and_original_ref(self):
         env = {'GITHUB_REPOSITORY': r['REPO'], 'GITHUB_EVENT_NAME': 'push',
