@@ -414,3 +414,88 @@ jobs:
         run: python3 scripts/recover-test-pair.py ios
       - name: Submit original audited iOS 324 to TestFlight without changing tester groups
         run: eas submit --platform ios --profile testflight --id 2b2ac2b6-c776-43c1-a13b-4d96c1d121dd --non-interactive --wait --no-auto-testflight-setup
+
+  diagnose-recovery:
+    name: Diagnose signed artifact verification without uploading
+    if: github.event_name == 'push' && github.ref == 'refs/heads/play-access-check/324-14-expo-history-diagnostic' && github.run_attempt == 1
+    needs: play-access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install config plugins
+        run: npm ci --ignore-scripts
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Restore only digest-pinned original inputs and diagnose read-only metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api repos/cbailey1616/borrowhood/actions/artifacts/18008032139/zip > "$RUNNER_TEMP/original-paired-build-inputs.zip"
+          python3 - <<'PY'
+          import json, os, re, runpy
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          script = runpy.run_path('scripts/recover-test-pair.py')
+          temp = Path(os.environ['RUNNER_TEMP'])
+          script['restore_inputs'](temp / 'original-paired-build-inputs.zip')
+          state = script['metadata'].__globals__
+          original = state['graphql']
+          def safe_query(query, variables):
+              operation = re.search(r'query\s+([A-Za-z0-9_]+)', query).group(1)
+              print('Checking ' + operation, flush=True)
+              try:
+                  data = original(query, variables)
+              except HTTPError as exc:
+                  print('Expo HTTP status:', exc.code, flush=True)
+                  try:
+                      body = json.loads(exc.read(65536))
+                      for err in body.get('errors', []):
+                          message = err.get('message', '')
+                          for pattern in (r'Cannot query field "[A-Za-z0-9_]+" on type "[A-Za-z0-9_]+"',
+                                          r'Unknown argument "[A-Za-z0-9_]+" on field "[A-Za-z0-9_.]+"',
+                                          r'Variable "\$[A-Za-z0-9_]+" of type "[A-Za-z0-9_!]+" used in position expecting type "[A-Za-z0-9_!]+"'):
+                              match = re.search(pattern, message)
+                              if match:
+                                  print('Schema diagnostic:', match.group(0), flush=True)
+                  except Exception:
+                      pass
+                  raise
+              except Exception as exc:
+                  print('Expo query failure class:', type(exc).__name__, flush=True)
+                  raise
+              print('Read query succeeded: ' + operation, flush=True)
+              return data
+          state['graphql'] = safe_query
+          try:
+              script['metadata'](('android','ios'), temp)
+          except Exception as exc:
+              print('Read-only artifact verification failure class:', type(exc).__name__, flush=True)
+              if isinstance(exc, KeyError) and len(exc.args) == 1 and exc.args[0] in {
+                'app', 'byId', 'builds', 'platform', 'id', 'appBuildVersion', 'submissions',
+                'submittedBuild', 'createdAt', 'EXPO_TOKEN', 'data'
+              }:
+                  print('Missing expected field:', exc.args[0], flush=True)
+              if isinstance(exc, script['RecoveryError']):
+                  print('Fixed recovery guard:', str(exc), flush=True)
+              raise SystemExit(1) from None
+          PY
