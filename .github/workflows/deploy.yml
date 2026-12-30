@@ -86,6 +86,7 @@ jobs:
           python3 mobile/scripts/test-download-eas-bundle.py
           python3 mobile/scripts/test-recover-test-pair.py
           python3 mobile/scripts/test-publish-play-test.py
+          python3 mobile/scripts/test-plan-store-artwork.py
       - name: Test every mobile suite, including smoke tests
         working-directory: mobile
         run: npm run test:full -- --watch=false
