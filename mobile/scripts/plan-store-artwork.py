@@ -44,6 +44,13 @@ ADDITION_ONLY = frozenset({
     'mobile/scripts/plan-store-artwork.py',
     'mobile/scripts/test-plan-store-artwork.py',
 })
+# This one-time review-branch audit reads previously signed artifacts only. Pin
+# each exact addition; later edits or mode changes are not implicitly exempt.
+AUDIT_ADDITIONS = {
+    '.github/workflows/original-pair-audit.yml': '3e4e653256d3e330424389459ce75355f613131a',
+    'mobile/scripts/audit-original-pair.py': 'ad3d52c1c0fc1cd23d848a4d8b84d57b98c2f007',
+    'mobile/scripts/test-audit-original-pair.py': '0294908358bc98e44da17b49c0762863ffa9aeb9',
+}
 # The sole approved transition adds a decision/aggregate gate while preserving
 # the original capture and parity steps. Later orchestration changes require a
 # fresh render; do not ignore the artwork workflow wholesale.
@@ -117,6 +124,8 @@ def changed_visual_paths(before, after):
         if (new and new[:2] == ('100644', 'blob')
                 and (old is None or old[:2] == new[:2])):
             if path in RELEASE_ONLY or (path in ADDITION_ONLY and old is None):
+                continue
+            if old is None and AUDIT_ADDITIONS.get(path) == new[2]:
                 continue
             if (path == ARTWORK_PATH and old
                     and (old[2], new[2]) == WRAPPER_TRANSITION):

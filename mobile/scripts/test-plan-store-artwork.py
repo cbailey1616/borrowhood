@@ -47,6 +47,17 @@ def fixture(original=True):
 
 
 class ArtworkTests(unittest.TestCase):
+    def test_exact_audit_additions_only(self):
+        before = {'mobile/src/App.js': blob()}
+        after = {**before, **{path: blob(sha) for path, sha in P['AUDIT_ADDITIONS'].items()}}
+        self.assertEqual(P['changed_visual_paths'](before, after), [])
+        for path, sha in P['AUDIT_ADDITIONS'].items():
+            for changed in (blob('c' * 40), blob(sha, '100755')):
+                self.assertIn(path, P['changed_visual_paths'](before, {**after, path: changed}))
+            removed = dict(after)
+            del removed[path]
+            self.assertIn(path, P['changed_visual_paths'](after, removed))
+
     def test_conservative_all_tree_inputs(self):
         before = {'mobile/src/App.js': blob(), 'mobile/package-lock.json': blob(),
                   'mobile/assets/logo.png': blob(), 'mobile/app.json': blob(),
