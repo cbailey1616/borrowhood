@@ -29,3 +29,10 @@ it('preserves the server’s full queue count and marks only its viewed notifica
   expect(api.markNotificationRead).toHaveBeenCalledTimes(1);
   expect(api.markNotificationRead).toHaveBeenCalledWith('n-latest', ['old', 'latest']);
 });
+
+it('preserves queue order while counting each borrower only once', () => {
+  const rows = [request('one'), { ...request('two'), borrower: request('one').borrower }, { ...request('three'), borrower: null }];
+  const [queue] = groupPendingExchanges(rows, 'owner');
+  expect(queue.requests).toEqual(rows);
+  expect(queue.requestCount).toBe(2);
+});

@@ -47,15 +47,14 @@
         "backgroundColor": "#F3EBDD"
       },
       "package": "com.borrowhood.app",
-      "versionCode": 3,
+      "versionCode": 13,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.VIBRATE"
-      ],
-      "googleServicesFile": "./google-services.json"
+      ]
     },
     "plugins": [
       [

@@ -1,4 +1,32 @@
 export const localDate = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+export const hasRequestContent = draft => Boolean(
+  draft.title?.trim() || draft.description?.trim() || draft.photoUri?.trim()
+);
+
+export function defaultRequestExpiry(now = new Date()) {
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return tomorrow.toISOString();
+}
+
+// Needed dates are local calendar days. Custom expirations are instants.
+// Keep the same object for unchanged drafts, including any submission retry.
+export function refreshRequestDates(draft, now = new Date()) {
+  const today = localDate(now);
+  const { neededFrom, neededUntil } = draft;
+  let next = draft;
+  if ((neededUntil && neededUntil < today) || (neededFrom && neededFrom < today && !neededUntil)) {
+    next = { ...draft, neededFrom: '', neededUntil: '', datePreset: 'flexible' };
+  } else if (neededFrom && neededFrom < today) {
+    next = { ...draft, neededFrom: today, datePreset: 'custom' };
+  }
+  if (draft.expiresIn === 'custom' && !(new Date(draft.customExpiry) > now)) {
+    next = { ...next, expiresIn: '1w', customExpiry: defaultRequestExpiry(now) };
+  }
+  return next;
+}
+
 export function requestDatePreset(preset, now = new Date()) {
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const until = new Date(from);

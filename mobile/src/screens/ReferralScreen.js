@@ -1,4 +1,4 @@
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -181,10 +181,8 @@ export default function ReferralScreen() {
           <Text style={styles.friendsTitle}>Referred Friends</Text>
           {status.referredFriends.map(friend => (
             <View key={friend.id} style={styles.friendRow}>
-              <ShimmerImage placeholderIcon="person"
-                source={{ uri: friend.profilePhotoUrl || null }}
-                style={styles.friendAvatar}
-              />
+              <NeighborAvatar name={[friend.firstName, friend.lastName].filter(Boolean).join(' ')}
+                userId={friend.id} uri={friend.profilePhotoUrl} size={36} style={styles.friendAvatar} />
               <View style={styles.friendInfo}>
                 <Text style={styles.friendName}>
                   {friend.firstName} {friend.lastName}

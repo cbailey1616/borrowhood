@@ -1,0 +1,103 @@
+name: Store artwork and device captures
+
+on:
+  # Every exact release candidate gets an artwork gate. Only a verified matching
+  # earlier capture can satisfy it without generating both galleries again.
+  push:
+    branches: ['release/paired-mobile']
+  workflow_dispatch:
+    inputs:
+      force_capture:
+        description: Generate both galleries even if an eligible capture exists
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      force_capture:
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - mobile/**
+      - .github/workflows/store-artwork.yml
+      - .github/workflows/app-store-screenshots.yml
+      - .github/workflows/play-store-screenshots.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    name: Determine whether previously checked artwork still applies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.proof.outputs.mode }}
+      run_id: ${{ steps.proof.outputs.run_id }}
+      source: ${{ steps.proof.outputs.source }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact visual inputs and retained capture evidence
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_CAPTURE: ${{ inputs.force_capture || false }}
+        run: python3 mobile/scripts/plan-store-artwork.py
+
+  apple:
+    needs: plan
+    if: needs.plan.outputs.mode == 'fresh'
+    uses: ./.github/workflows/app-store-screenshots.yml
+  google:
+    needs: plan
+    if: needs.plan.outputs.mode == 'fresh'
+    uses: ./.github/workflows/play-store-screenshots.yml
+  compare:
+    name: Verify both store galleries against this commit
+    needs: [plan, apple, google]
+    if: needs.plan.outputs.mode == 'fresh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: borrowhood-app-store-promotional
+          path: apple
+      - uses: actions/download-artifact@v4
+        with:
+          name: borrowhood-play-store-promotional
+          path: google
+      - name: Check scene order, sizes and source revisions
+        run: |
+          python3 mobile/screenshots/check-parity.py --apple apple --google google --commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Record the device checks still needed
+        run: cat docs/qa/mobile-release.md >> "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    name: Require verified artwork provenance or fresh capture and parity
+    if: always()
+    needs: [plan, apple, google, compare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require a complete artwork decision
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          SOURCE_RUN: ${{ needs.plan.outputs.run_id }}
+          SOURCE_REVISION: ${{ needs.plan.outputs.source }}
+          APPLE: ${{ needs.apple.result }}
+          GOOGLE: ${{ needs.google.result }}
+          COMPARE: ${{ needs.compare.result }}
+        run: python3 mobile/scripts/plan-store-artwork.py --gate

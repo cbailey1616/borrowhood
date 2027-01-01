@@ -4,7 +4,7 @@ import { View, Text, FlatList, ActivityIndicator, StyleSheet } from 'react-nativ
 import { Ionicons } from '../components/Icon';
 import { useFocusEffect } from '@react-navigation/native';
 import HapticPressable from '../components/HapticPressable';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import VerifiedBadge from '../components/VerifiedBadge';
 import ActionSheet from '../components/ActionSheet';
 import api from '../services/api';
@@ -138,8 +138,8 @@ export default function RequestQueueScreen({ route, navigation }) {
           testID={`Queue.review.${item.id}`} accessibilityLabel={`Review ${item.borrower.firstName}'s request`}
           accessibilityValue={{ text: [verified && 'Verified identity', dates, item.message].filter(Boolean).join('. ') }}
           disabled={!!busy} onPress={() => setReviewId(item.id)}>
-          <ShimmerImage source={item.borrower.profilePhotoUrl ? { uri: item.borrower.profilePhotoUrl } : null}
-            placeholderIcon="person" style={styles.avatar} />
+          <NeighborAvatar name={item.borrower.firstName} userId={item.borrower.id}
+            uri={item.borrower.profilePhotoUrl} size={46} style={styles.avatar} />
           <View style={styles.summary}>
             <View style={styles.identity}>
               <Text style={styles.name}>{item.borrower.firstName}</Text>

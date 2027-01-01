@@ -3,6 +3,7 @@ import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../../src/services/api';
 import { TextInput } from 'react-native';
 import { UNSTABLE_usePreventRemove as usePreventRemove } from '@react-navigation/native';
+import { ModalHeader } from '../../../src/components/ModalControls';
 
 const mockShowError = jest.fn();
 const mockShowToast = jest.fn();
@@ -27,6 +28,44 @@ const mockNavigation = {
 };
 
 describe('ForgotPasswordScreen', () => {
+  it('uses only the profile modal title and close button when changing a password', () => {
+    const Screen = require('../../../src/screens/auth/ForgotPasswordScreen').default;
+    const screen = render(
+      <>
+        <ModalHeader title="Change password" />
+        <Screen navigation={mockNavigation} route={{ params: { changeMode: true } }} />
+      </>
+    );
+    expect(screen.getByText('Change password')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByText('\u2039')).toBeNull();
+    expect(screen.getByPlaceholderText('Enter current password')).toBeTruthy();
+  });
+
+  it('keeps the modal title in sync with recovery and native back steps', async () => {
+    const Screen = require('../../../src/screens/auth/ForgotPasswordScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={{ params: { changeMode: true, email: 'test@example.com' } }} />);
+    fireEvent.press(screen.getByText('Forgot your password?'));
+    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({ title: 'Reset password' });
+    expect(screen.queryByText('Reset password')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByText('Send Reset Code')));
+    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({ title: 'Enter your code' });
+    const [prevented, goBack] = usePreventRemove.mock.calls.at(-1);
+    expect(prevented).toBe(true);
+    act(() => goBack());
+    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({ title: 'Reset password' });
+    expect(screen.getByText('Send Reset Code')).toBeTruthy();
+  });
+
+  it('keeps a standalone title and accessible back button when signed out', () => {
+    const Screen = require('../../../src/screens/auth/ForgotPasswordScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    expect(screen.getByRole('header', { name: 'Reset password' })).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['GO_BACK', 'POP'])('returns one reset step for native %s', async type => {
     const Screen = require('../../../src/screens/auth/ForgotPasswordScreen').default;
     const screen = render(<Screen navigation={mockNavigation} />);

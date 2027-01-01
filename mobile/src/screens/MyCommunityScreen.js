@@ -1,16 +1,28 @@
 import RefreshControl from '../components/HapticRefreshControl';
-import React, { useCallback, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Image, ActivityIndicator, AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { randomUUID } from 'expo-crypto';
+import { Image as Illustration } from 'expo-image';
 import { useAuth } from '../context/AuthContext';
 import HapticPressable from '../components/HapticPressable';
 import LayeredCard from '../components/LayeredCard';
-import BackHeader from '../components/BackHeader';
 import { Ionicons } from '../components/Icon';
 import api from '../services/api';
 import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../utils/config';
 import { COVER_ASPECT } from '../utils/coverCrop';
+import { svgDataUri } from '../utils/svgSource';
+
+const { ink, sage, honey } = COLORS.illustration;
+const announcementIcon = { uri: svgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"
+  fill="none" stroke="${ink}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+  <g transform="rotate(-14 16 20)">
+    <path d="M7 23l1 9q0 2 2 2h2q2 0 1-2l-2-9Z" fill="${sage}"/>
+    <path d="M23 9Q14 15 6 15a5 5 0 0 0 0 10q8 0 17 5Z" fill="${honey}"/>
+    <rect x="21" y="8" width="5" height="23" rx="2.5" fill="${sage}"/>
+    <path d="M31 13l5-3m-4 10h6m-7 7 5 3"/>
+  </g>
+</svg>`) };
 
 export default function MyCommunityScreen({ navigation, route }) {
   const { user } = useAuth();
@@ -50,15 +62,6 @@ export default function MyCommunityScreen({ navigation, route }) {
   const canManage = !!community && (community.role === 'organizer' || user?.isAdmin);
   const coverKey = `${user?.id}:${communityId}:${community?.bannerUrl}`;
 
-  useLayoutEffect(() => {
-    navigation.setOptions?.({ header: props => <BackHeader navigation={props.navigation} title="My neighborhoods"
-      rightElement={canManage ? <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.manage} accessibilityRole="button" accessibilityLabel="Manage neighborhood"
-        onPress={() => navigation.navigate('CommunitySettings', { id: communityId })}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.manageText}>Manage</Text>
-      </HapticPressable> : null} />
-    });
-  }, [navigation, communityId, canManage]);
-
   useFocusEffect(useCallback(() => {
     if (!communityId) return undefined;
     let active = true;
@@ -81,6 +84,7 @@ export default function MyCommunityScreen({ navigation, route }) {
 
   const preview = chat.key === chatKey ? chat : null;
   const unreadCount = Math.max(0, Number(preview?.data?.unreadCount) || 0);
+  const announcement = community?.announcement?.trim();
   const chatNote = !preview || preview.loading ? 'Loading chat…' : preview.error ? 'Open neighborhood chat'
     : preview.data?.lastMessage || 'Say hello to your neighbors.';
 
@@ -137,6 +141,13 @@ export default function MyCommunityScreen({ navigation, route }) {
         </HapticPressable>
       </View>
       </View>
+      {!!announcement && <View style={styles.announcement}>
+        <Illustration source={announcementIcon} style={styles.announcementIcon} accessible={false} />
+        <View style={styles.announcementCopy}>
+          <Text style={styles.announcementTitle} accessibilityRole="header">Announcement</Text>
+          <Text style={styles.announcementBody}>{announcement}</Text>
+        </View>
+      </View>}
     </View>
     <View style={styles.shortcuts}>
       <LayeredCard style={styles.shortcutGroup}>
@@ -163,6 +174,22 @@ export default function MyCommunityScreen({ navigation, route }) {
         </View>
         <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
       </HapticPressable>
+      {canManage && <>
+        <View style={styles.shortcutSeparator} />
+        <HapticPressable pressedBackgroundColor={COLORS.cardHover} style={styles.shortcut} accessibilityRole="button"
+          accessibilityLabel="Manage neighborhood" accessibilityHint="Members, announcements, and details."
+          onPress={() => navigation.navigate('CommunitySettings', { id: community.id })}>
+          <View style={styles.manageIcon}>
+            <Ionicons name="home" illustrated size={20} />
+            <Ionicons name="settings" illustrated size={13} style={styles.manageGear} fillColor={honey} />
+          </View>
+          <View style={styles.shortcutText}>
+            <Text style={styles.shortcutTitle}>Manage neighborhood</Text>
+            <Text style={styles.description}>Members, announcements, and details.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
+        </HapticPressable>
+      </>}
       </LayeredCard>
       <HapticPressable accessibilityRole="button" accessibilityLabel="Join another neighborhood"
         style={styles.joinAnother} pressedBackgroundColor={COLORS.cardHover}
@@ -170,10 +197,6 @@ export default function MyCommunityScreen({ navigation, route }) {
         <Ionicons name="add-circle-outline" size={22} color={COLORS.primary} />
         <Text style={styles.joinText}>Join another neighborhood</Text>
       </HapticPressable>
-      {!!community.announcement?.trim() && <LayeredCard style={styles.announcement} radius={RADIUS.lg}>
-        <Text maxFontSizeMultiplier={1.4} style={styles.announcementTitle} accessibilityRole="header">Announcement</Text>
-        <Text style={styles.announcementBody}>{community.announcement}</Text>
-      </LayeredCard>}
     </View>
   </ScrollView>;
 }
@@ -181,8 +204,8 @@ export default function MyCommunityScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLORS.background },
   overviewContent: { paddingBottom: 40 },
-  manage: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  manageText: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary , },
+  manageIcon: { width: 22, height: 22 },
+  manageGear: { position: 'absolute', bottom: -1, right: -2, borderRadius: 7, backgroundColor: COLORS.surface },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background },
   stateContent: { flexGrow: 1, justifyContent: 'center', padding: SPACING.lg, paddingTop: 28, paddingBottom: 40, alignItems: 'center' },
   stateCard: { width: '100%', maxWidth: 480, padding: 24, alignItems: 'center' },
@@ -193,11 +216,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   stateButtonText: { ...TYPOGRAPHY.button, color: COLORS.surface, textAlign: 'center', flexShrink: 1 , },
   refreshError: { paddingHorizontal: SPACING.lg, paddingVertical: 12, minHeight: 44 },
-  selector: { padding: SPACING.md, gap: 8 },
+  selector: { paddingHorizontal: SPACING.md, paddingTop: SPACING.md, gap: 8 },
   chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.full, backgroundColor: COLORS.surface },
   selected: { backgroundColor: COLORS.primary },
-  hero: { paddingHorizontal: SPACING.lg, paddingTop: 36, overflow: 'hidden' },
-  heroContent: { ...CARD_SURFACE, backgroundColor: COLORS.surface, borderRadius: RADIUS.lg, padding: SPACING.lg },
+  hero: { ...CARD_SURFACE, marginHorizontal: SPACING.lg, marginTop: SPACING.lg },
+  heroContent: { padding: SPACING.lg },
   cover: { width: '100%', aspectRatio: COVER_ASPECT, borderRadius: RADIUS.lg, marginBottom: 12 },
   coverFallback: { backgroundColor: COLORS.primaryMuted, justifyContent: 'center', alignItems: 'center', gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
@@ -220,7 +243,13 @@ const styles = StyleSheet.create({
   joinText: { ...TYPOGRAPHY.buttonSmall, color: COLORS.primary, flexShrink: 1 },
   unread: { minWidth: 24, minHeight: 24, paddingHorizontal: 6, borderRadius: 12, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
   unreadText: { ...TYPOGRAPHY.caption1, color: COLORS.surface },
-  announcement: { padding: SPACING.lg, gap: SPACING.sm },
-  announcementTitle: { ...TYPOGRAPHY.buttonCaption, color: COLORS.primary , },
-  announcementBody: { ...TYPOGRAPHY.body, color: COLORS.text },
+  announcement: {
+    flexDirection: 'row', alignItems: 'center', gap: SPACING.md, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: honey, backgroundColor: COLORS.warningMuted,
+    borderBottomLeftRadius: RADIUS.lg - 1, borderBottomRightRadius: RADIUS.lg - 1,
+  },
+  announcementIcon: { width: 40, height: 40 },
+  announcementCopy: { flex: 1, minWidth: 0, gap: 2 },
+  announcementTitle: { ...TYPOGRAPHY.buttonCaption, color: COLORS.accent },
+  announcementBody: { ...TYPOGRAPHY.button, color: COLORS.text },
 });

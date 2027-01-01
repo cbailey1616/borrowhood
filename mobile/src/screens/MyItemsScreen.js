@@ -1,5 +1,5 @@
 import { useContentDimensions as useWindowDimensions } from '../context/MainViewportContext';
-import { runWhenIdle } from '../utils/runWhenIdle';
+import useRefreshOnRefocus from '../hooks/useRefreshOnRefocus';
 import useNavigationTask from '../hooks/useNavigationTask';
 import useTabReselect from '../hooks/useTabReselect';
 import { audienceNames, neighborhoodCountLabel, sameNeighborhoods } from '../utils/sharingAudiences';
@@ -26,7 +26,7 @@ import {
 import ShimmerImage from '../components/ShimmerImage';
 import ItemPhotoPlaceholder from '../components/ItemPhotoPlaceholder';
 import LayeredCard from '../components/LayeredCard';
-import ListingOffer from '../components/ListingOffer';
+import { ListingOfferLine } from '../components/ListingOffer';
 import SwipeActionsRow from '../components/SwipeActionsRow';
 import { Ionicons } from '../components/Icon';
 import HeroIcon from '../components/HeroIcon';
@@ -124,7 +124,7 @@ function Inventory({ navigation, user, openSaved }) {
     const collection = activeTab === 0 ? 'listing' : 'request';
     const version = inventoryVersion.current[collection];
     setLoadError(false);
-    if (activeTab === 3) {
+    if (!user?.id || activeTab === 3) {
       setIsLoading(false);
       setIsRefreshing(false);
       return;
@@ -134,7 +134,7 @@ function Inventory({ navigation, user, openSaved }) {
     if (refreshExchanges || !exchangeRequest.current || exchangeRequest.current.userId !== user?.id) {
       exchangeRequest.current = {
         userId: user?.id,
-        promise: api.getTransactions().then(data => data?.transactions ?? data).catch(() => null),
+        promise: api.getTransactions({ view: 'active' }).then(data => data?.transactions ?? data).catch(() => null),
       };
     }
     const exchangeData = exchangeRequest.current.promise.then(rows => {
@@ -188,17 +188,8 @@ function Inventory({ navigation, user, openSaved }) {
     return () => { fetchId.current += 1; };
   }, [fetchData]);
 
-  useEffect(() => {
-    let pending;
-    const unsubscribe = navigation.addListener('focus', () => {
-      pending?.cancel();
-      // Delay fetch until modal dismiss animation completes
-      pending = runWhenIdle(() => {
-        fetchData();
-      });
-    });
-    return () => { unsubscribe(); pending?.cancel(); };
-  }, [navigation, fetchData]);
+  // Keep the return refresh off the modal dismissal animation.
+  useRefreshOnRefocus(navigation, fetchData, { defer: true });
 
   const onRefresh = () => {
     setIsRefreshing(true);
@@ -329,9 +320,11 @@ function Inventory({ navigation, user, openSaved }) {
               <ItemPhotoPlaceholder category={item.category} title={item.title} style={[styles.cardImage, columns > 1 && styles.cardImageWide]} />
             )}
             <View style={styles.cardContent}>
-              <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+              <View style={styles.cardHeading}>
+                <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+                <ListingOfferLine listing={item} compact />
+              </View>
               <View style={styles.cardFooter}>
-                <ListingOffer listing={item} />
                 {!availability.available && <View style={[
                   styles.statusBadge,
                   availability.state === 'borrowed' && styles.borrowedBadge,
@@ -675,6 +668,10 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     justifyContent: 'center',
     gap: SPACING.sm,
+  },
+  cardHeading: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between',
+    columnGap: SPACING.sm, rowGap: SPACING.xs,
   },
   cardTitle: {
     ...TYPOGRAPHY.headline,

@@ -40,6 +40,14 @@ describe('DiscussionComposer', () => {
     expect(onSend).toHaveBeenCalledWith('👍🏽');
   });
 
+  it('keeps the reply field without echoing the original comment', () => {
+    const screen = render(<ComposerHarness replyTo="Kate K." quote="Friday or Sunday?" />);
+    expect(screen.getByPlaceholderText('Write a reply…')).toBeTruthy();
+    expect(screen.queryByText('Replying to Kate K.')).toBeNull();
+    expect(screen.queryByText('“Friday or Sunday?”')).toBeNull();
+    expect(screen.queryByLabelText('Cancel reply')).toBeNull();
+  });
+
   it('shows a quoted reply target and lets the user clear it', () => {
     const onCancel = jest.fn();
     const screen = render(<ComposerHarness replyTo="Kate K." quote="Friday or Sunday?" onCancel={onCancel} />);
