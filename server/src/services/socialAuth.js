@@ -1,3 +1,4 @@
+import { validateSignup, saveAcceptance, updateRequired } from './legalConsent.js';
 import { saveAppleAuthorization } from './appleSignInTokens.js';
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
@@ -49,7 +50,7 @@ export async function lockSocialIdentity(client, { provider, subject, email }) {
   for (const lock of locks) await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [lock]);
 }
 
-export async function resolveSocialAccount(client, identity, linkUserId = null) {
+export async function resolveSocialAccount(client, identity, linkUserId = null, options = {}) {
   const { provider, subject, email, firstName, lastName, photo } = identity;
   const column = { apple: 'apple_id', google: 'google_id' }[provider];
   if (!column) throw socialError(400, 'Unknown sign-in provider.');
@@ -76,6 +77,8 @@ export async function resolveSocialAccount(client, identity, linkUserId = null) 
   if (!email) throw socialError(400, 'Please allow Apple to share your email, then try again. Hide My Email works too.');
   const matches = await client.query(`SELECT id FROM users WHERE LOWER(email) = $1`, [email]);
   if (matches.rows.length) throw Object.assign(socialError(409, 'Connect your existing Borrowhood account to continue.', 'ACCOUNT_LINK_REQUIRED'), { email });
+  if (options.existingOnly) throw updateRequired();
+  const version = validateSignup(options.termsAcceptance, options.requiredTermsVersion);
   const result = await client.query(
     `INSERT INTO users (email, first_name, last_name, ${column}, profile_photo_url, onboarding_step)
      VALUES ($1, $2, $3, $4, $5, 1) RETURNING ${fields}`,
@@ -83,6 +86,7 @@ export async function resolveSocialAccount(client, identity, linkUserId = null) 
   );
   const user = result.rows[0];
   await client.query('UPDATE users SET referral_code = $1 WHERE id = $2', ['BH-' + user.id.replace(/-/g, '').slice(0, 8), user.id]);
+  if (version) await saveAcceptance(client, user.id, 'terms', provider);
   // No payment setup and no changes to identity verification status.
   await saveAppleAuthorization(client, user.id, identity, verifySocialIdentity);
   return { user, isNewUser: true };

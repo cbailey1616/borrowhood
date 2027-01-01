@@ -12,6 +12,7 @@ import { ensureNotificationSchema } from '../services/notificationSchema.js';
 import { ensureRankNotificationSchema } from '../services/rankNotifications.js';
 import { query, withTransaction } from './db.js';
 import { logger } from './logger.js';
+import { prepareLegalRollout } from '../services/legalConsent.js';
 import { ensureSignupSchema } from '../services/signupVerification.js';
 import { ensureSafetyReviewSchema } from '../services/safetyReview.js';
 import { ensureExchangeCompletionSchema } from '../services/exchangeCompletionSchema.js';
@@ -22,9 +23,13 @@ import { ensureVerificationPurchaseSchema } from '../services/verificationPurcha
  * Run pending migrations on server startup
  */
 export async function runMigrations() {
+  // Missing consent storage must stop startup rather than silently skipping a gate.
+  await ensureSignupSchema();
+  await query(await readFile(new URL('../../migrations/028_legal_consent.sql', import.meta.url), 'utf8'));
+  await prepareLegalRollout({ query });
   try {
     logger.info('Checking for pending migrations...');
-    await ensureSignupSchema();
+
     // Older production installations run startup migrations without the numbered
     // SQL files. Social sign-in needs these columns even when password reset
     // columns already exist and its older migration guard is skipped.

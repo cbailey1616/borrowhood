@@ -1,3 +1,5 @@
+import { legalEnabled } from './legalConsent.js';
+import { prohibitedPost, postWarning } from './contentPolicy.js';
 import { query } from '../utils/db.js';
 import { listingAccessSql, requestAccessSql, normalizeSharing } from '../utils/sharingPolicy.js';
 import { resolvePostNeighborhoods } from '../utils/postNeighborhoods.js';
@@ -51,6 +53,16 @@ export async function offerListing(requestId, listingId, ownerId, db = { query }
   if (!request.rows.length) throw fail(404, 'REQUEST_NOT_FOUND', 'Request not found or no longer shared with you.');
   if (request.rows[0].user_id === ownerId) throw fail(400, 'OWN_REQUEST', 'You cannot offer an item to your own request.');
   if (!request.rows[0].accepting_offers) throw fail(410, 'REQUEST_ENDED', 'This request has ended. Ask the requester to renew it.');
+  // Recheck legacy posts before re-sharing privately. Scope the lookup to the
+  // owner and to the visible request so this check reveals no private items.
+  if (legalEnabled()) {
+    const { rows: [pair] } = await db.query(`SELECT l.title, l.description, r.title AS wanted_title, r.description AS wanted_description
+      FROM listings l CROSS JOIN item_requests r
+      WHERE l.id = $1 AND l.owner_id = $2 AND r.id = $3 AND ${requestAccessSql('r', '$2')}`, [listingId, ownerId, requestId]);
+    if (pair && (prohibitedPost(pair.title, pair.description) || prohibitedPost(pair.wanted_title, pair.wanted_description))) {
+      throw fail(422, postWarning.code, postWarning.error);
+    }
+  }
   const result = await db.query(`INSERT INTO listing_shares (listing_id, user_id, request_id, expires_at)
     SELECT l.id, r.user_id, r.id, NOW() + INTERVAL '14 days'
     FROM listings l CROSS JOIN item_requests r

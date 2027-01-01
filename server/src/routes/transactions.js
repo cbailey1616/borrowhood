@@ -1,3 +1,6 @@
+import { requirePickupConsent } from '../services/pickupConsent.js';
+import { requireExchangeConsent } from '../services/legalConsent.js';
+import { blockedExchangeItem, postWarning } from '../services/contentPolicy.js';
 import { lockProjectItem } from '../services/projects.js';
 import { endorsementState, submitEndorsement } from '../services/endorsements.js';
 import { declineBorrow } from '../services/borrowDecline.js';
@@ -37,7 +40,7 @@ const borrowDate = field => body(field).optional()
 // POST /api/transactions
 // Request to borrow an item
 // ============================================
-router.post('/', authenticate,
+router.post('/', authenticate, requireExchangeConsent,
   body('listingId').isUUID(),
   body('projectItemId').optional().isUUID(),
   borrowDate('startDate'),
@@ -68,6 +71,7 @@ router.post('/', authenticate,
       }
 
       const item = listing.rows[0];
+      if (blockedExchangeItem(item.title, item.description)) return res.status(422).json(postWarning);
       if (!ENABLE_PAYMENTS && (!item.is_free || Number(item.price_per_day) > 0 || Number(item.deposit_amount) > 0)) {
         return res.status(409).json({ code: 'LISTING_REQUIRES_UPDATE', error: 'The owner must update this listing to free borrowing with no deposit before you can request it.' });
       }
@@ -541,14 +545,14 @@ router.get('/:id', authenticate, async (req, res) => {
 // POST /api/transactions/:id/approve
 // Lender approves borrow request — captures the borrower's existing payment hold
 // ============================================
-router.post('/:id/approve', authenticate,
+router.post('/:id/approve', authenticate, requireExchangeConsent,
   body('response').optional().isLength({ max: 500 }),
   async (req, res) => {
     const { response } = req.body;
 
     try {
       const txn = await query(
-        `SELECT bt.*, l.title AS item_title FROM borrow_transactions bt
+        `SELECT bt.*, l.title AS item_title, l.description AS item_description FROM borrow_transactions bt
          JOIN listings l ON l.id = bt.listing_id
          WHERE bt.id = $1 AND bt.lender_id = $2`,
         [req.params.id, req.user.id]
@@ -559,6 +563,10 @@ router.post('/:id/approve', authenticate,
       }
 
       const t = txn.rows[0];
+
+      if (t.status === 'pending' && blockedExchangeItem(t.item_title, t.item_description)) {
+        return res.status(422).json(postWarning);
+      }
 
       // Free rental — no payment to capture
       if (!t.stripe_payment_intent_id) {
@@ -732,7 +740,7 @@ router.post('/:id/pickup-extension', authenticate,
 // POST /api/transactions/:id/pickup
 // Borrower confirms pickup; retries acknowledge the same handoff
 // ============================================
-router.post('/:id/pickup', authenticate,
+router.post('/:id/pickup', authenticate, requirePickupConsent,
   body('condition').optional().isIn(['like_new', 'good', 'fair', 'worn']),
   confirmBorrowPickup({ borrowerOnly: true })
 );

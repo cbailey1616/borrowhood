@@ -1,3 +1,6 @@
+import { requirePickupConsent } from '../services/pickupConsent.js';
+import { requireExchangeConsent } from '../services/legalConsent.js';
+import { blockedExchangeItem, postWarning } from '../services/contentPolicy.js';
 import { completeFreeReturn, notifyFreeReturn } from '../services/borrowReturn.js';
 import { declineBorrow } from '../services/borrowDecline.js';
 import { confirmBorrowPickup } from '../services/borrowPickup.js';
@@ -32,14 +35,14 @@ const router = Router();
 // Owner approves — creates manual-capture PaymentIntent
 // Returns PaymentSheet credentials for borrower to authorize
 // ============================================
-router.post('/:id/approve', authenticate,
+router.post('/:id/approve', authenticate, requireExchangeConsent,
   body('response').optional().isLength({ max: 500 }),
   async (req, res) => {
     const { response } = req.body;
 
     try {
       const txn = await query(
-        `SELECT bt.*, l.title as item_title
+        `SELECT bt.*, l.title as item_title, l.description AS item_description
          FROM borrow_transactions bt
          JOIN listings l ON bt.listing_id = l.id
          WHERE bt.id = $1 AND bt.lender_id = $2`,
@@ -51,6 +54,10 @@ router.post('/:id/approve', authenticate,
       }
 
       const t = txn.rows[0];
+
+      if (t.status === 'pending' && blockedExchangeItem(t.item_title, t.item_description)) {
+        return res.status(422).json(postWarning);
+      }
 
       // Free rental — no payment to capture
       if (!t.stripe_payment_intent_id) {
@@ -216,7 +223,7 @@ router.post('/:id/cancel', authenticate, cancelBorrow);
 // POST /api/rentals/:id/pickup
 // Either participant confirms pickup
 // ============================================
-router.post('/:id/pickup', authenticate,
+router.post('/:id/pickup', authenticate, requirePickupConsent,
   body('condition').optional().isIn(['like_new', 'good', 'fair', 'worn']),
   confirmBorrowPickup()
 );

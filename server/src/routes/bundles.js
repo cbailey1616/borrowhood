@@ -1,4 +1,5 @@
-import { screenContent } from '../services/contentPolicy.js';
+import { requireTermsConsent } from '../services/legalConsent.js';
+import { blockedExchangeItem, postWarning, screenContent } from '../services/contentPolicy.js';
 import { listingAccessSql } from '../utils/sharingPolicy.js';
 import { Router } from 'express';
 import { query } from '../utils/db.js';
@@ -109,7 +110,7 @@ router.get('/mine', authenticate, async (req, res) => {
 // POST /api/bundles
 // Create a new bundle
 // ============================================
-router.post('/', authenticate,
+router.post('/', authenticate, requireTermsConsent,
   body('name').trim().isLength({ min: 3, max: 100 }),
   body('description').optional().isLength({ max: 500 }),
   body('listingIds').isArray({ min: 2, max: 10 }),
@@ -127,12 +128,17 @@ router.post('/', authenticate,
     try {
       // Verify all listings belong to user
       const listingsCheck = await query(
-        `SELECT id FROM listings WHERE id = ANY($1) AND owner_id = $2`,
+        `SELECT id, title, description FROM listings WHERE id = ANY($1) AND owner_id = $2`,
         [listingIds, req.user.id]
       );
 
       if (listingsCheck.rows.length !== listingIds.length) {
         return res.status(400).json({ error: 'All items must belong to you' });
+      }
+
+      if (blockedExchangeItem(name, description) ||
+          listingsCheck.rows.some(item => blockedExchangeItem(item.title, item.description))) {
+        return res.status(422).json(postWarning);
       }
 
       // Create bundle
