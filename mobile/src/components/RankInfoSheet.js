@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, useWindowDimensions } from 'react-native';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
 import Animated, { SlideInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopReservedSpace } from '../context/ReservedRegionsContext';
 import PopupLayer from './PopupLayer';
-import SheetDismissArea from './SheetDismissArea';
+import useSheetDrag from '../hooks/useSheetDrag';
 import HapticPressable from './HapticPressable';
 import { Ionicons } from './Icon';
 import { NEIGHBOR_RANKS } from '../utils/reputation';
@@ -80,51 +81,60 @@ export default function RankInfoSheet({ isVisible, onClose, reputation, isOwnPro
   const { height, width, fontScale } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
   const scroll = useRef(null);
+  const drag = useSheetDrag(onClose, reduceMotion, height);
   const available = Math.min(width, MAX_WIDTH) / Math.max(1, fontScale || 1);
   const stacked = available < 310;
   const narrow = available < 390 || !reputation.rank || reputation.isNew;
 
   return <PopupLayer visible={isVisible} onRequestClose={onClose}>
-    <View style={styles.container} onAccessibilityEscape={onClose}>
+    <GestureHandlerRootView style={styles.container} onAccessibilityEscape={onClose}>
+      <Animated.View pointerEvents="none" style={[styles.shade, drag.dimming]} />
       <Pressable testID="RankInfo.backdrop" style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
-      <Animated.View testID="RankInfo.sheet" entering={reduceMotion ? undefined : SlideInDown.duration(200)}
-        accessibilityViewIsModal onAccessibilityEscape={onClose}
-        style={[styles.sheet, { maxHeight: height - Math.max(insets.top, reservedBottom) - SPACING.md,
-          paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
-        <SheetDismissArea onDismiss={onClose}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <Text style={styles.title} accessibilityRole="header">Neighbor rating</Text>
-            <HapticPressable style={styles.close} onPress={onClose} accessibilityLabel="Close rank explanation">
-              <View style={styles.closeCircle}><Ionicons name="close" size={19} color={COLORS.primary} /></View>
-            </HapticPressable>
+      <GestureDetector gesture={drag.pan}>
+        <Animated.View testID="RankInfo.sheet" collapsable={false} onLayout={drag.measureSheet}
+          entering={reduceMotion ? undefined : SlideInDown.duration(200)}
+          accessibilityViewIsModal onAccessibilityEscape={onClose}
+          style={[styles.sheet, drag.movement, { maxHeight: height - Math.max(insets.top, reservedBottom) - SPACING.md,
+            paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
+          <View onLayout={drag.measureHeader}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+              <Text style={styles.title} accessibilityRole="header">Neighbor rating</Text>
+              <HapticPressable style={styles.close} onPress={onClose} accessibilityLabel="Close rank explanation">
+                <Ionicons name="close" size={20} illustrated={false} color={COLORS.textSecondary} />
+              </HapticPressable>
+            </View>
           </View>
-        </SheetDismissArea>
-        <ScrollView ref={scroll} style={styles.scroll} bounces={false} contentContainerStyle={styles.content}
-          onContentSizeChange={() => { if (expanded) scroll.current?.scrollToEnd({ animated: !reduceMotion }); }}>
-          <RatingCard reputation={reputation} narrow={narrow} stacked={stacked} />
-          <Text style={styles.levelsTitle} accessibilityRole="header">{isOwnProfile ? 'Your neighbor journey' : 'Rating levels'}</Text>
-          <RankGuide currentRank={reputation.rank} stacked={stacked} />
-          <Text style={styles.explanation}>{isOwnProfile
-            ? 'Follow through on exchanges and earn positive feedback to build trust with neighbors.'
-            : 'Completed exchanges and feedback from neighbors shape this rating.'}</Text>
-          <HapticPressable style={styles.disclosure} accessibilityState={{ expanded }}
-            accessibilityLabel="How neighbor ratings work" onPress={() => setExpanded(open => !open)}>
-            <Text style={styles.disclosureText}>How neighbor ratings work</Text>
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={COLORS.primary} />
-          </HapticPressable>
-          {expanded && <View style={styles.details}>
-            <Text style={styles.detail}>Neighbors get their first rank after a few exchanges. Higher ranks take more ratings and a higher share of positive feedback. Negative ratings can lower a rank.</Text>
-            <Text style={styles.detail}>Only thumbs up and thumbs down count toward the positive percentage. Neutral feedback and unrated exchanges are left out.</Text>
-          </View>}
-        </ScrollView>
-      </Animated.View>
-    </View>
+          <GestureDetector gesture={drag.scrollGesture}>
+            <Animated.ScrollView ref={scroll} style={styles.scroll} bounces={false} contentContainerStyle={styles.content}
+              onScroll={drag.onScroll} scrollEventThrottle={16}
+              onContentSizeChange={() => { if (expanded) scroll.current?.scrollToEnd({ animated: !reduceMotion }); }}>
+              <RatingCard reputation={reputation} narrow={narrow} stacked={stacked} />
+              <Text style={styles.levelsTitle} accessibilityRole="header">{isOwnProfile ? 'Your neighbor journey' : 'Rating levels'}</Text>
+              <RankGuide currentRank={reputation.rank} stacked={stacked} />
+              <Text style={styles.explanation}>{isOwnProfile
+                ? 'Follow through on exchanges and earn positive feedback to build trust with neighbors.'
+                : 'Completed exchanges and feedback from neighbors shape this rating.'}</Text>
+              <HapticPressable style={styles.disclosure} accessibilityState={{ expanded }}
+                accessibilityLabel="How neighbor ratings work" onPress={() => setExpanded(open => !open)}>
+                <Text style={styles.disclosureText}>How neighbor ratings work</Text>
+                <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={COLORS.primary} />
+              </HapticPressable>
+              {expanded && <View style={styles.details}>
+                <Text style={styles.detail}>Neighbors get their first rank after a few exchanges. Higher ranks take more ratings and a higher share of positive feedback. Negative ratings can lower a rank.</Text>
+                <Text style={styles.detail}>Only thumbs up and thumbs down count toward the positive percentage. Neutral feedback and unrated exchanges are left out.</Text>
+              </View>}
+            </Animated.ScrollView>
+          </GestureDetector>
+        </Animated.View>
+      </GestureDetector>
+    </GestureHandlerRootView>
   </PopupLayer>;
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'flex-end', backgroundColor: COLORS.overlay },
+  container: { flex: 1, justifyContent: 'flex-end' },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: COLORS.overlay },
   sheet: {
     width: '100%', maxWidth: MAX_WIDTH, flexShrink: 1, alignSelf: 'center', backgroundColor: COLORS.surface,
     borderTopLeftRadius: RADIUS.xxl, borderTopRightRadius: RADIUS.xxl,
@@ -134,7 +144,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingLeft: 20, paddingRight: 13, paddingTop: 6, paddingBottom: 10 },
   title: { ...TYPOGRAPHY.title2, color: COLORS.text, flex: 1 },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  closeCircle: { width: 30, height: 30, borderRadius: RADIUS.full, backgroundColor: COLORS.gray[100], alignItems: 'center', justifyContent: 'center' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { paddingHorizontal: 20 },
   card: { borderRadius: RADIUS.lg, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.borderLight, backgroundColor: COLORS.whiteOverlay },

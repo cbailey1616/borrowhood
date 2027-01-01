@@ -88,7 +88,7 @@ export default function SharingPicker({ value = [], onChange, request = false, l
     ? 'Town members can see this post, your name, and your profile.'
     : 'People in your town can see this item.';
   const options = [
-    ['close_friends', 'Friends', !friendsAvailable && 'Invite a friend to share with them.'],
+    ['close_friends', 'Friends', !friendsAvailable && 'Add a friend to share with them.'],
     ['neighborhood', multiple ? 'Neighborhoods' : 'Neighborhood', !neighborhoodAvailable
       ? 'Join or create a neighborhood.' : communityName || (communities.length > 1 && 'Choose one or more.')],
     ['town', 'Town', onAddTown ? 'Add your town and state in Profile.' : townName],

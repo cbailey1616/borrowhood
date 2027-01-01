@@ -12,7 +12,7 @@ export default function ExchangeOverviewLink({ onPress, count, needsYou = 0, tes
   return <HapticPressable testID={testID} onPress={onPress} style={[styles.shortcut, needsAction ? styles.highlight : styles.plain]}
     pressedBackgroundColor={COLORS.cardHover}
     accessibilityRole="button" accessibilityLabel={`${title}${summary ? `. ${summary}` : ''}`}>
-    <Ionicons name="handshake-outline" size={18} color={COLORS.primary} />
+    <Ionicons name="exchange-outline" size={22} color={COLORS.primary} />
     <View style={styles.inlineText}>
       <Text style={styles.title}>{title}</Text>
       {!!summary && <Text style={styles.summary}>{summary}</Text>}

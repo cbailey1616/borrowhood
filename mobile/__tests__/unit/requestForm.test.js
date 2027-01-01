@@ -1,4 +1,4 @@
-import { requestAudienceProblem, requestDatePreset, requestDeadlineLabel } from '../../src/utils/requestForm';
+import { refreshRequestDates, hasRequestContent, requestAudienceProblem, requestDatePreset, requestDeadlineLabel } from '../../src/utils/requestForm';
 
 it('blocks friends-only requests with no accepted friends', () => {
   expect(requestAudienceProblem(['close_friends'], { count: 0 }, false)).toMatch(/Nobody else/);
@@ -27,4 +27,39 @@ it('lets the last local day cap long and indefinite posts, but respects an earli
   const customExpiry = new Date(2026, 8, 4, 11, 15).toISOString();
   expect(requestDeadlineLabel({ ...dates, expiresIn: 'custom', customExpiry }, now)).toMatch(/until .*11:15.*today/);
   expect(requestDeadlineLabel({ neededUntil: '2026-09-06', expiresIn: '1d' }, now)).toMatch(/until .*Sep 5/);
+});
+
+describe('Wanted draft dates', () => {
+  const now = new Date(2026, 11, 25, 18, 0);
+  it('resets elapsed dates and custom expiry, preserving the post and audience', () => {
+    const old = {
+      title: 'Ladder', photoUri: 'file:///ladder.jpg', visibility: ['close_friends'],
+      neededFrom: '2026-10-25', neededUntil: '2026-10-26', datePreset: 'weekend',
+      expiresIn: 'custom', customExpiry: new Date(2026, 9, 26).toISOString(),
+    };
+    const fresh = refreshRequestDates(old, now);
+    expect(fresh).toEqual({ ...old, neededFrom: '', neededUntil: '', datePreset: 'flexible',
+      expiresIn: '1w', customExpiry: new Date(2026, 11, 26, 18).toISOString() });
+    expect(old.neededFrom).toBe('2026-10-25');
+  });
+
+  it('keeps the remaining part of an ongoing range through the local end of today', () => {
+    const draft = { neededFrom: '2026-12-22', neededUntil: '2026-12-25' };
+    expect(refreshRequestDates(draft, now)).toEqual({ ...draft, neededFrom: '2026-12-25', datePreset: 'custom' });
+    expect(refreshRequestDates({ neededFrom: '2026-12-22' }, now)).toMatchObject({ neededFrom: '', neededUntil: '' });
+  });
+
+  it('does not change valid future dates or the submission retry data', () => {
+    const draft = { neededFrom: '2026-12-26', neededUntil: '2026-12-27', datePreset: 'weekend',
+      expiresIn: 'custom', customExpiry: new Date(2026, 11, 25, 19).toISOString(), __submission: { fingerprint: 'as-is' } };
+    expect(refreshRequestDates(draft, now)).toBe(draft);
+    expect(refreshRequestDates({ ...draft, customExpiry: 'bad' }, now)).toMatchObject({
+      expiresIn: '1w', neededFrom: '2026-12-26', neededUntil: '2026-12-27',
+    });
+  });
+
+  it('only treats a title, details or a photo as content', () => {
+    expect(hasRequestContent({ description: ' \n ', categoryId: 'tools', neededFrom: '2026-12-26', visibility: ['town'] })).toBe(false);
+    for (const field of ['title', 'description', 'photoUri']) expect(hasRequestContent({ [field]: 'something' })).toBe(true);
+  });
 });

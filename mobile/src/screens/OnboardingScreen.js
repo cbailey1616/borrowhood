@@ -1,5 +1,5 @@
 import TextInput from '../components/AppTextInput';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -387,10 +387,8 @@ export default function OnboardingScreen({ onComplete }) {
           renderItem={({ item }) => (
             <View style={[styles.cardBox, styles.friendCard]}>
               <View style={styles.friendRow}>
-                <ShimmerImage placeholderIcon="person"
-                  source={{ uri: item.profilePhotoUrl || null }}
-                  style={styles.friendAvatar}
-                />
+                <NeighborAvatar name={[item.firstName, item.lastName].filter(Boolean).join(' ')}
+                  userId={item.id} uri={item.profilePhotoUrl} size={44} style={styles.friendAvatar} />
                 <View style={styles.friendInfo}>
                   <Text maxFontSizeMultiplier={1.4} style={styles.friendName}>{item.firstName} {item.lastName}</Text>
                   {item.city && <Text style={styles.friendLocation}>{item.city}, {item.state}</Text>}

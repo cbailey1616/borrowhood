@@ -2,7 +2,7 @@ import useReduceMotion from '../../hooks/useReduceMotion';
 import TextInput from '../../components/AppTextInput';
 import { UNSTABLE_usePreventRemove as usePreventRemove, useIsFocused } from '@react-navigation/native';
 import useNavigationTask from '../../hooks/useNavigationTask';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
   View,
   Text,
@@ -27,6 +27,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 }
 
 const STEPS = ['email', 'code', 'password'];
+const RESET_TITLES = { email: 'Reset password', code: 'Enter your code', password: 'Set new password' };
 
 function getPasswordStrength(password) {
   if (!password) return { label: '', color: 'transparent', width: 0 };
@@ -46,7 +47,8 @@ export default function ForgotPasswordScreen({ navigation, route }) {
   const isFocused = useIsFocused();
   const prefillEmail = route?.params?.email;
   const [recovering, setRecovering] = useState(false);
-  const isChangeMode = route?.params?.changeMode && !recovering;
+  const inProfileModal = !!route?.params?.changeMode;
+  const isChangeMode = inProfileModal && !recovering;
   const { changePassword, logout } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const { showError } = useError();
@@ -64,11 +66,16 @@ export default function ForgotPasswordScreen({ navigation, route }) {
   const [resendCooldown, setResendCooldown] = useState(0);
   const digitRefs = useRef([]);
 
-  // The header arrow, Android Back, and iOS edge-swipe all go one step back.
+  // Profile supplies a modal header. The signed-out navigator has no header.
+  useLayoutEffect(() => {
+    if (recovering) navigation.setOptions({ title: RESET_TITLES[step] });
+  }, [navigation, recovering, step]);
+
+  // The header control, Android Back, and iOS edge-swipe all go one step back.
   usePreventRemove(isFocused && !isChangeMode && step !== 'email' && !resetComplete, () => handleBack());
   useEffect(() => {
-    if (resetComplete && !route?.params?.changeMode && isFocused) navigation.navigate('Login');
-  }, [resetComplete, route?.params?.changeMode, isFocused, navigation]);
+    if (resetComplete && !inProfileModal && isFocused) navigation.navigate('Login');
+  }, [resetComplete, inProfileModal, isFocused, navigation]);
 
   // Auto-send code when opened with pre-filled email (change password mode)
   useEffect(() => {
@@ -229,7 +236,7 @@ export default function ForgotPasswordScreen({ navigation, route }) {
           message: 'Your password has been reset. Go ahead and sign in with your new password.',
         });
         setResetComplete(true);
-        if (route?.params?.changeMode) await logout();
+        if (inProfileModal) await logout();
       }
     } catch (error) {
       showError({
@@ -242,15 +249,10 @@ export default function ForgotPasswordScreen({ navigation, route }) {
   };
 
   const handleBack = () => {
-    if (isChangeMode) { navigation.goBack(); return; }
-    if (step === 'email') {
+    if (isChangeMode || step === 'email') {
       navigation.goBack();
     } else if (step === 'code') {
-      if (isChangeMode) {
-        navigation.goBack();
-      } else {
-        animateStep('email');
-      }
+      animateStep('email');
     } else {
       animateStep('code');
       setDigits(['', '', '', '', '', '']);
@@ -261,15 +263,17 @@ export default function ForgotPasswordScreen({ navigation, route }) {
   const strength = getPasswordStrength(newPassword);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.container} edges={inProfileModal ? ['bottom'] : ['top', 'bottom']}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.content}
       >
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} contentContainerStyle={{ width: '100%', maxWidth: 560, alignSelf: 'center', paddingBottom: SPACING.xl }}>
-        <HapticPressable style={styles.backButton} onPress={handleBack} >
-          <Text maxFontSizeMultiplier={1.4} style={styles.backButtonText}>{'\u2039'}</Text>
-        </HapticPressable>
+        {!inProfileModal && (
+          <HapticPressable style={styles.backButton} onPress={handleBack} accessibilityLabel="Back">
+            <Ionicons name="chevron-back" size={22} color={COLORS.primary} />
+          </HapticPressable>
+        )}
 
         {/* Step dots */}
         {!isChangeMode && <View style={styles.dotsRow}>
@@ -281,13 +285,9 @@ export default function ForgotPasswordScreen({ navigation, route }) {
           ))}
         </View>}
 
-        <Text style={styles.title}>
-          {step === 'email' && (isChangeMode ? 'Change password' : 'Reset password')}
-          {step === 'code' && 'Enter your code'}
-          {step === 'password' && (isChangeMode ? 'Change password' : 'Set new password')}
-        </Text>
+        {!inProfileModal && <Text style={styles.title} accessibilityRole="header">{RESET_TITLES[step]}</Text>}
         <Text style={styles.subtitle}>
-          {step === 'email' && (isChangeMode ? "We'll send a verification code to your email." : "Enter your email and we'll send you a 6-digit reset code.")}
+          {step === 'email' && "Enter your email and we'll send you a 6-digit reset code."}
           {step === 'code' && `We sent a code to ${email}. It expires in 1 hour.`}
           {step === 'password' && 'Choose a strong password for your account.'}
         </Text>
@@ -461,14 +461,12 @@ const styles = StyleSheet.create({
     padding: SPACING.xl,
   },
   backButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 52,
+    alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: SPACING.md,
-  },
-  backButtonText: {
-    ...TYPOGRAPHY.largeTitle,
-    color: COLORS.text,
+    marginLeft: -10,
+    marginBottom: SPACING.lg,
   },
   dotsRow: {
     flexDirection: 'row',

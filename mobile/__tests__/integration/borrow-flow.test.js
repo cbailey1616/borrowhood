@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppState } from 'react-native';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
 
@@ -45,6 +46,7 @@ const mockListing = {
 };
 
 beforeEach(() => {
+  AppState.currentState = 'active';
   jest.clearAllMocks();
   mockUser.isVerified = true;
   api.getListing.mockResolvedValue(mockListing);

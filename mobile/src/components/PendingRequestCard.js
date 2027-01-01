@@ -2,6 +2,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import ActionButton from './ActionButton';
 import ActionRow from './ActionRow';
 import HapticPressable from './HapticPressable';
+import NeighborAvatar from './NeighborAvatar';
 import ShimmerImage from './ShimmerImage';
 import { Ionicons } from './Icon';
 import { listingPrice } from './ListingPrice';
@@ -32,8 +33,8 @@ export default function PendingRequestCard({ transaction: t, guidance, onMessage
     <View style={styles.status} testID="Transaction.nextStep" accessibilityLiveRegion="polite">
       <HapticPressable style={styles.row} onPress={onViewProfile} accessibilityLabel={`View ${owner}'s profile`}
         accessibilityValue={{ text: [`${guidance.title}. ${guidance.detail}`, queueNote].filter(Boolean).join(' ') }}>
-        <ShimmerImage source={t.lender.profilePhotoUrl ? { uri: t.lender.profilePhotoUrl } : null}
-          placeholderIcon="person" style={styles.avatar} />
+        <NeighborAvatar name={t.lender.firstName} userId={t.lender.id}
+          uri={t.lender.profilePhotoUrl} size={46} style={styles.avatar} />
         <View style={styles.copy}>
           <Text style={styles.heading}>{guidance.title}</Text>
           <Text style={styles.secondary}>{guidance.detail}</Text>

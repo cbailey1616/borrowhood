@@ -95,6 +95,35 @@ it('keeps the refresh animation busy until both status requests settle', async (
   expect(screen.queryByLabelText('Refreshing')).toBeNull();
 });
 
+it('loads once on mount and refetches once when returning during the original load', async () => {
+  const old = deferred();
+  api.getTransactions.mockReturnValueOnce(old.promise).mockResolvedValue([]);
+  const screen = render(<ExchangesScreen navigation={navigation} />);
+  const focus = navigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
+  await act(async () => { focus(); });
+  expect(api.getTransactions).toHaveBeenCalledTimes(1);
+  expect(api.getTransactions).toHaveBeenCalledWith({ view: 'active' });
+  expect(api.getDisputes).toHaveBeenCalledTimes(1);
+
+  const blur = navigation.addListener.mock.calls.find(([event]) => event === 'blur')[1];
+  await act(async () => { blur(); focus(); focus(); });
+  expect(api.getTransactions).toHaveBeenCalledTimes(2);
+  expect(api.getDisputes).toHaveBeenCalledTimes(2);
+  await act(async () => old.resolve([loan]));
+  expect(screen.getByText('No active exchanges')).toBeTruthy();
+});
+
+it('does not discard a notification received while the first load is pending', async () => {
+  const old = deferred();
+  api.getTransactions.mockReturnValueOnce(old.promise).mockResolvedValue([]);
+  const screen = render(<ExchangesScreen navigation={navigation} />);
+  const received = Notifications.addNotificationReceivedListener.mock.calls.at(-1)[0];
+  await act(async () => received());
+  await act(async () => old.resolve([loan]));
+  expect(api.getTransactions).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('No active exchanges')).toBeTruthy();
+});
+
 it('ignores an older refresh that finishes after a newer focus load', async () => {
   const screen = render(<ExchangesScreen navigation={navigation} />);
   await screen.findByText('Ladder');
@@ -103,7 +132,8 @@ it('ignores an older refresh that finishes after a newer focus load', async () =
   fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh');
   api.getTransactions.mockResolvedValue([]);
   const focus = navigation.addListener.mock.calls.find(([event]) => event === 'focus')[1];
-  await act(async () => focus());
+  const blur = navigation.addListener.mock.calls.find(([event]) => event === 'blur')[1];
+  await act(async () => { blur(); focus(); });
   expect(screen.getByText('No active exchanges')).toBeTruthy();
   await act(async () => old.resolve([loan]));
   expect(screen.queryByText('Ladder')).toBeNull();

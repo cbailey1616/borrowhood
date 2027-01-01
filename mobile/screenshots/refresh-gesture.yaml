@@ -1,17 +1,37 @@
 appId: com.borrowhood.app
 ---
-- launchApp:
-    stopApp: true
-    arguments:
-      BorrowhoodCaptureScreen: ${CAPTURE_SCREEN}
+# capture.py launches the selected screen with simctl before this flow.
+# Wait for the remount when requested, then pull from the actual native
+# scroll content instead of a blind coordinate on a blank screen.
 - extendedWaitUntil:
     visible:
       id: RefreshCapture.ready
     timeout: 45000
+- extendedWaitUntil:
+    visible:
+      id: RefreshCapture.pullTarget
+    timeout: 10000
 - swipe:
-    start: "50%, 25%"
-    end: "50%, 85%"
-    duration: 1200
+    from:
+      id: RefreshCapture.pullTarget
+    direction: DOWN
+    duration: 650
+# A completed XCTest swipe is not proof that a drag reached the app.
+# Retained diagnostics show the ready marker with "no drag received" even
+# after the driver's successful swipe, on both the initial and remount views.
+# In that case only, try a second real pull through the interior of the
+# known native scroll viewport, away from the accessibility text hit target.
+# A received but unsuccessful pull is not retried by this fallback.
+- runFlow:
+    label: Retry only an undelivered native pull
+    when:
+      visible:
+        text: "^ready · no drag received$"
+    commands:
+      - swipe:
+          start: 50%, 30%
+          end: 50%, 80%
+          duration: 900
 - extendedWaitUntil:
     visible:
       id: RefreshCapture.refreshing

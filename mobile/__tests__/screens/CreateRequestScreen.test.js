@@ -422,3 +422,65 @@ it('clears every saved neighborhood when switching to Friends and Town', async (
   expect(payload.communityIds).toBeUndefined();
   expect(payload.communityId).toBeUndefined();
 });
+
+describe('Wanted draft cleanup', () => {
+  it('ignores an old date-only draft and never saves settings or blank input on close', async () => {
+    readDraft.mockResolvedValueOnce({ title: ' ', neededFrom: '2020-10-14', neededUntil: '2020-10-15',
+      visibility: ['town'], categoryId: 'tools', expiresIn: 'custom', customExpiry: '2020-10-14T18:00:00Z' });
+    const Screen = require('../../src/screens/CreateRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByHintText('Visible to Friends.');
+    expect(screen.getByRole('button', { name: 'Flexible', selected: true })).toBeTruthy();
+    expect(screen.queryByText('Wanted draft restored.')).toBeNull();
+    expect(screen.queryByLabelText('Choose needed from date')).toBeNull();
+    fireEvent.press(screen.getByText('Today'));
+    fireEvent.press(screen.getByLabelText('Friends'));
+    fireEvent.changeText(screen.getByLabelText('Item'), '    ');
+    screen.unmount();
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps real content, resets past dates before display and submits no old dates', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'Ladder', description: '10 foot', visibility: ['close_friends'],
+      datePreset: 'today', neededFrom: '2020-10-14', neededUntil: '2020-10-14',
+      expiresIn: 'custom', customExpiry: '2020-10-14T17:00:00Z' });
+    const Screen = require('../../src/screens/CreateRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByDisplayValue('Ladder');
+    expect(screen.getByText('Wanted draft restored.')).toBeTruthy();
+    expect(screen.getByDisplayValue('10 foot')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Flexible', selected: true })).toBeTruthy();
+    expect(screen.getByText(/Past dates were reset/)).toBeTruthy();
+    expect(screen.getByText('Accepting offers for 1 week.')).toBeTruthy();
+    const submit = await screen.findByHintText('Visible to Friends.');
+    await act(async () => fireEvent.press(submit));
+    expect(api.createRequest).toHaveBeenCalledTimes(1);
+    const [payload] = api.createRequest.mock.calls[0];
+    expect(payload).toMatchObject({ title: 'Ladder', expiresIn: '1w', visibility: ['close_friends'] });
+    expect(payload.neededFrom).toBeUndefined();
+    expect(payload.neededUntil).toBeUndefined();
+    expect(payload.expiresAt).toBeUndefined();
+  });
+
+  it('never opens the custom picker at an expired date from an unused option', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'Garden hose', visibility: ['close_friends'],
+      expiresIn: '1w', customExpiry: '2020-10-14T17:00:00Z' });
+    const Screen = require('../../src/screens/CreateRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    await screen.findByDisplayValue('Garden hose');
+    fireEvent.press(screen.getByText('Category and expiry'));
+    fireEvent.press(screen.getByText('Custom'));
+    const picker = screen.UNSAFE_getByType('DateTimePicker');
+    expect(picker.props.value.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('clears a restored Wanted post after its last content is removed', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'Saw', visibility: ['close_friends'] });
+    const Screen = require('../../src/screens/CreateRequestScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} />);
+    fireEvent.changeText(await screen.findByDisplayValue('Saw'), '');
+    screen.unmount();
+    expect(deleteDraft).toHaveBeenCalledWith('user-1.request.new');
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+});

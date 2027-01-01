@@ -1,0 +1,86 @@
+name: Play Store screenshots
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_DOTENV: '1'
+      SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare isolated native app and fictional data
+        run: |
+          python3 mobile/screenshots/stage-android.py "$RUNNER_TEMP/borrowhood-capture"
+          cd "$RUNNER_TEMP/borrowhood-capture"
+          npm ci
+          python3 screenshots/prepare-assets.py
+          node node_modules/expo/bin/cli prebuild --platform android --no-install --template ./node_modules/expo/template.tgz
+          python3 -m venv "$RUNNER_TEMP/capture-python"
+          "$RUNNER_TEMP/capture-python/bin/pip" install Pillow
+      - name: Prepare accelerated Android emulator
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "$SYSTEM_IMAGE" \
+            "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+      - name: Assemble one offline APK with local debug signing
+        run: |
+          cd "$RUNNER_TEMP/borrowhood-capture/android"
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --no-daemon
+      - name: Capture phone and tablet screens at native resolutions
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          cd "$RUNNER_TEMP/borrowhood-capture"
+          "$RUNNER_TEMP/capture-python/bin/python" screenshots/capture-android.py \
+            android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/play-store-screenshots"
+      - name: Save rejected emulator frames for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: borrowhood-play-capture-diagnostics
+          path: ${{ runner.temp }}/play-diagnostics
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Save native PNGs and provenance for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: borrowhood-play-store-screenshots
+          path: ${{ runner.temp }}/play-store-screenshots
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build matching Play promotional pages
+        run: |
+          cd "$RUNNER_TEMP/borrowhood-capture"
+          "$RUNNER_TEMP/capture-python/bin/python" screenshots/promotional.py \
+            "$RUNNER_TEMP/play-store-screenshots" "$RUNNER_TEMP/play-promotional" --android
+      - name: Save promotional artwork for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: borrowhood-play-store-promotional
+          path: ${{ runner.temp }}/play-promotional
+          if-no-files-found: error
+          retention-days: 14

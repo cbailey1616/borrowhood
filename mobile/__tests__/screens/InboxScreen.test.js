@@ -257,12 +257,69 @@ describe('InboxScreen', () => {
       expect(screen.getByText('Current reply')).toBeTruthy();
       expect(api.getConversations).toHaveBeenCalledTimes(2);
       await act(async () => jest.advanceTimersByTime(10000));
-      expect(api.getNotifications).toHaveBeenCalledTimes(3);
-      expect(api.getTransactions).toHaveBeenCalledTimes(3);
+      expect(api.getConversations).toHaveBeenCalledTimes(3);
+      expect(api.getNotifications).toHaveBeenCalledTimes(2);
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
       screen.unmount();
       expect(remove).toHaveBeenCalled();
       await act(async () => jest.advanceTimersByTime(20000));
       expect(api.getConversations).toHaveBeenCalledTimes(3);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('polls the visible pane every 10 seconds and refreshes both on the third tick without creating badge reads', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    const onRead = jest.fn();
+    const advance = ms => act(async () => jest.advanceTimersByTime(ms));
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} onRead={onRead} />);
+      await advance(500);
+      expect(api.getNotifications).toHaveBeenCalledTimes(1);
+      expect(api.getConversations).toHaveBeenCalledTimes(1);
+      expect(api.getTransactions).toHaveBeenCalledTimes(1);
+      expect(api.getTransactions).toHaveBeenCalledWith({ view: 'inbox' });
+      expect(onRead).not.toHaveBeenCalled();
+      await advance(10000);
+      expect(api.getNotifications).toHaveBeenCalledTimes(2);
+      expect(api.getConversations).toHaveBeenCalledTimes(1);
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+      // Messages hasn't been polled in 10s. Catch up as soon as we switch.
+      await act(async () => fireEvent.press(screen.getByRole('tab', { name: 'Messages' })));
+      expect(api.getConversations).toHaveBeenCalledTimes(2);
+      await advance(10000);
+      expect(api.getConversations).toHaveBeenCalledTimes(3);
+      expect(api.getNotifications).toHaveBeenCalledTimes(2);
+      expect(api.getTransactions).toHaveBeenCalledTimes(2);
+      api.getNotifications.mockResolvedValue({ notifications: [{ id: 'new', title: 'Update', isRead: false }] });
+      await advance(10000);
+      expect(api.getConversations).toHaveBeenCalledTimes(4);
+      expect(api.getNotifications).toHaveBeenCalledTimes(3);
+      expect(api.getTransactions).toHaveBeenCalledTimes(3);
+      expect(screen.getByRole('tab', { name: 'Activity (1)' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Messages', selected: true })).toBeTruthy();
+      expect(onRead).not.toHaveBeenCalled();
+      screen.unmount();
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('lets a pull complete when switching to a stale pane during the refresh', async () => {
+    const Screen = require('../../src/screens/InboxScreen').default;
+    jest.useFakeTimers();
+    try {
+      const screen = render(<Screen navigation={mockNavigation} />);
+      await act(async () => jest.advanceTimersByTime(500));
+      await act(async () => jest.advanceTimersByTime(10000));
+      let finish;
+      api.getConversations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      api.getNotifications.mockResolvedValue({ notifications: [{ id: 'new', title: 'Update', isRead: false }] });
+      act(() => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
+      fireEvent.press(screen.getByRole('tab', { name: 'Messages' }));
+      await act(async () => finish([{ id: 'c', otherUser: { firstName: 'Lisa' }, lastMessage: 'Latest' }]));
+      expect(screen.getByText('Latest')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Activity (1)' })).toBeTruthy();
+      expect(api.getConversations).toHaveBeenCalledTimes(2);
+      screen.unmount();
     } finally { jest.useRealTimers(); }
   });
 
@@ -865,19 +922,27 @@ it('opens the same neighborhood channel from Messages', async () => {
 });
 
 it('stays on Messages when focus resumes after opening a conversation', async () => {
+  let focused = true;
+  useFocusEffect.mockImplementation(callback => React.useEffect(() => {
+    if (focused) return callback();
+  }, [callback, focused]));
+  const onRead = jest.fn();
   api.getConversations.mockResolvedValue([{id:'chat',otherUser:{id:'neighbor',firstName:'Jamie'},lastMessage:'See you soon',unreadCount:1}]);
   const Screen = require('../../src/screens/InboxScreen').default;
-  const screen=render(<Screen navigation={mockNavigation} onRead={()=>{}} />);
+  const screen=render(<Screen navigation={mockNavigation} onRead={onRead} />);
   await screen.findByText('See you soon');
   fireEvent.press(screen.getByRole('tab',{name:/Messages/}));
   fireEvent.press(screen.getByText('See you soon'));
   expect(mockParentNavigate).toHaveBeenCalledWith('Chat', expect.objectContaining({conversationId:'chat'}));
   api.getConversations.mockResolvedValue([{id:'chat',otherUser:{id:'neighbor',firstName:'Jamie'},lastMessage:'See you soon',unreadCount:0}]);
   api.getNotifications.mockResolvedValue({notifications:[],unreadCount:1});
-  // Navigation runs focus cleanup and setup again when the message screen closes.
-  screen.rerender(<Screen navigation={mockNavigation} onRead={()=>{}} />);
+  focused = false;
+  screen.rerender(<Screen navigation={mockNavigation} onRead={onRead} />);
+  focused = true;
+  screen.rerender(<Screen navigation={mockNavigation} onRead={onRead} />);
   await waitFor(()=>expect(screen.getByRole('tab',{name:'Messages'}).props.accessibilityState.selected).toBe(true));
   expect(screen.getByText('See you soon')).toBeTruthy();
+  expect(onRead).not.toHaveBeenCalled();
 });
 
 

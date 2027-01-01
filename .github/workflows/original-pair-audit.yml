@@ -1,0 +1,60 @@
+name: Verify original signed pair (read only)
+
+on:
+  push:
+    branches: ['release/paired-mobile']
+    paths:
+      - .github/workflows/original-pair-audit.yml
+      - mobile/scripts/audit-original-pair.py
+      - mobile/scripts/test-audit-original-pair.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  audit:
+    # Exactly one approved review-branch push; no dispatch or rerun route.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/paired-mobile' && github.event.before == 'bb69b9697a26e4d8e9ea845cb4006650c0e3770a' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise offline audit and strict signature fixtures
+        run: |
+          python3 scripts/test-audit-original-pair.py
+          python3 scripts/test-download-eas-bundle.py
+      - name: Verify original QA and restore exact digest-pinned input configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/audit-original-pair.py inputs
+      - name: Install config dependencies without build or install scripts
+        run: npm ci --ignore-scripts
+      - uses: expo/expo-github-action@v8
+        id: setup-eas
+        with:
+          eas-version: 24.2.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Read exact signed Android 14, verify signature and merged manifest
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: python3 scripts/audit-original-pair.py bundle
+      - name: Independently check fresh Expo exact pair and submission history
+        if: always() && !cancelled() && steps.setup-eas.outcome == 'success'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: python3 scripts/audit-original-pair.py history
+

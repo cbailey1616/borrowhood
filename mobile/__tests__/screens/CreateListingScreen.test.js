@@ -53,16 +53,32 @@ describe('CreateListingScreen', () => {
     readDraft.mockResolvedValueOnce({ title: 'Table', listingType: 'sell', salePrice: '25' });
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialListingType: 'giveaway' } }} />);
-    const resume = await screen.findByText('Resume unfinished item');
+    const resume = await screen.findByText('Continue draft');
+    expect(screen.getByRole('button', { name: 'Continue draft, Table' })).toHaveStyle({ minHeight: 44 });
+    expect(screen.getByText('Table').props.numberOfLines).toBe(1);
     expect(readDraft).toHaveBeenCalledWith('user-1.item.new');
     expect(screen.getByRole('radio', { name: 'Giveaway', checked: true })).toBeTruthy();
     expect(screen.getByLabelText('Listing title').props.value).toBe('');
     expect(saveDraft).not.toHaveBeenCalled();
     expect(deleteDraft).not.toHaveBeenCalled();
     fireEvent.press(resume);
+    expect(screen.queryByText('Continue draft')).toBeNull();
     expect(screen.getByRole('radio', { name: 'Sell', checked: true })).toBeTruthy();
     expect(screen.getByDisplayValue('Table')).toBeTruthy();
     expect(screen.getByDisplayValue('25')).toBeTruthy();
+  });
+
+  it('offers an unnamed photo draft without showing a placeholder title or loading the photo early', async () => {
+    readDraft.mockResolvedValueOnce({ title: '   ', photos: ['file:///tripod.jpg'] });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    const resume = await screen.findByRole('button', { name: 'Continue draft' });
+    expect(screen.queryByText('Untitled')).toBeNull();
+    const hasPhoto = () => screen.UNSAFE_queryAllByType(Image).some(image => image.props.source?.uri === 'file:///tripod.jpg');
+    expect(hasPhoto()).toBe(false);
+    fireEvent.press(resume);
+    expect(hasPhoto()).toBe(true);
+    expect(screen.queryByText('Continue draft')).toBeNull();
   });
 
   it.each([
@@ -98,11 +114,11 @@ describe('CreateListingScreen', () => {
     expect(second.getByLabelText('Listing title').props.value).toBe('');
     expect(photoUris(second)).not.toContain('file:///previous-item.jpg');
     if (submitted) {
-      expect(second.queryByText('Resume unfinished item')).toBeNull();
+      expect(second.queryByText('Continue draft')).toBeNull();
       expect(storedDraft).toBeNull();
       expect(api.createListing).toHaveBeenCalledTimes(1);
     } else {
-      fireEvent.press(second.getByText('Resume unfinished item'));
+      fireEvent.press(second.getByText('Continue draft'));
       expect(photoUris(second)).toContain('file:///previous-item.jpg');
       expect(second.getByLabelText('Listing title').props.value).toBe('First item');
     }
@@ -169,7 +185,7 @@ describe('CreateListingScreen', () => {
     api.getFriends.mockResolvedValue([{ id: 'new-friend' }]);
     readDraft.mockResolvedValueOnce(saveDraft.mock.calls.at(-1)[1]);
     const second = render(<Screen navigation={mockNavigation} route={route} />);
-    const resume = await second.findByText('Resume unfinished item');
+    const resume = await second.findByText('Continue draft');
     expect(second.getByLabelText('Save as draft')).toBeDisabled();
     fireEvent.press(resume);
     expect(second.getByDisplayValue('Saw')).toBeTruthy();
@@ -202,8 +218,45 @@ describe('CreateListingScreen', () => {
     fireEvent.press(screen.getByLabelText('Friends'));
     fireEvent.changeText(screen.getByLabelText('Listing title'), '   ');
     expect(screen.getByLabelText('Save as draft')).toBeDisabled();
-    expect(screen.getByText('Resume unfinished item')).toBeTruthy();
+    expect(screen.getByText('Continue draft')).toBeTruthy();
     screen.unmount();
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(deleteDraft).not.toHaveBeenCalled();
+  });
+  it('ignores empty stored items and never saves category, audience or whitespace alone', async () => {
+    readDraft.mockResolvedValueOnce({ categoryId: 'cat-1', description: '  ', photos: [], visibility: ['town'] });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    await screen.findByHintText('Visible to Friends.');
+    expect(screen.queryByText('Continue draft')).toBeNull();
+    fireEvent.press(screen.getByLabelText(/Edit item details/));
+    fireEvent.press(screen.getByText('Select a category'));
+    fireEvent.press(screen.getByText('Tools'));
+    fireEvent.changeText(screen.getByLabelText('Listing title'), '   ');
+    fireEvent.press(screen.getByLabelText('Friends'));
+    expect(screen.getByLabelText('Save as draft')).toBeDisabled();
+    screen.unmount();
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+  it.each([
+    { photos: ['file:///tool.jpg'] }, { description: 'Excellent condition' },
+    { listingType: 'sell', salePrice: '25' }, { chargeFee: true, directFeeAmount: '5' },
+  ])('keeps unfinished item content without a title: %j', async fields => {
+    readDraft.mockResolvedValueOnce(fields);
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByText('Continue draft'));
+    expect(screen.getByLabelText('Save as draft')).toBeEnabled();
+  });
+  it('clears the saved item when a resumed title is erased even with a category selected', async () => {
+    readDraft.mockResolvedValueOnce({ title: 'My drill', categoryId: 'cat-1' });
+    const Screen = require('../../src/screens/CreateListingScreen').default;
+    const screen = render(<Screen navigation={mockNavigation} route={route} />);
+    fireEvent.press(await screen.findByText('Continue draft'));
+    fireEvent.changeText(screen.getByLabelText('Listing title'), ' ');
+    expect(screen.getByLabelText('Save as draft')).toBeDisabled();
+    screen.unmount();
+    expect(deleteDraft).toHaveBeenCalledWith('user-1.item.new');
     expect(saveDraft).not.toHaveBeenCalled();
   });
   it('uses neighborhood when town is not available', async () => {
@@ -244,7 +297,7 @@ describe('CreateListingScreen', () => {
     readDraft.mockResolvedValueOnce({ title: 'Saved ladder', visibility: [scope] });
     const Screen = require('../../src/screens/CreateListingScreen').default;
     const screen = render(<Screen navigation={mockNavigation} route={route} />);
-    fireEvent.press(await screen.findByText('Resume unfinished item'));
+    fireEvent.press(await screen.findByText('Continue draft'));
     await screen.findByDisplayValue('Saved ladder');
     await waitFor(() => expect(api.getFriends).toHaveBeenCalled());
     for (const [value, label] of [['close_friends', 'Friends'], ['neighborhood', 'Neighborhood'], ['town', 'Town']]) {
@@ -398,7 +451,7 @@ it('links to the posting rules and keeps the draft and photo when publication is
   readDraft.mockResolvedValueOnce({ title: 'My item', photos: ['file:///photo.jpg'], visibility: ['close_friends'] });
   const Screen = require('../../src/screens/CreateListingScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);
-  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  fireEvent.press(await screen.findByText('Continue draft'));
   await act(async () => fireEvent.press(screen.getByRole('link', { name: /what’s allowed/ })));
   expect(open).toHaveBeenCalledWith(`${BASE_URL}/terms#prohibited-items`);
   expect(api.createListing).not.toHaveBeenCalled();
@@ -498,7 +551,7 @@ it('resumes the named group saved in the draft regardless of feed context or gro
   const Screen = require('../../src/screens/CreateListingScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'brook' } }} />);
   await screen.findByHintText('Visible to Brookside.');
-  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  fireEvent.press(await screen.findByText('Continue draft'));
   expect(screen.getByHintText('Visible to Maplewood.')).toBeEnabled();
   expect(screen.getByLabelText('Town').props.accessibilityState.checked).toBe(false);
 });
@@ -555,6 +608,6 @@ it('resumes only saved neighborhoods without adding the one being browsed', asyn
   const Screen = require('../../src/screens/CreateListingScreen').default;
   const screen = render(<Screen navigation={mockNavigation} route={{ params: { initialCommunityId: 'pine' } }} />);
   await screen.findByHintText('Visible to Pine Hill.');
-  fireEvent.press(await screen.findByText('Resume unfinished item'));
+  fireEvent.press(await screen.findByText('Continue draft'));
   expect(screen.getByHintText('Visible to Maplewood and Brookside.')).toBeEnabled();
 });

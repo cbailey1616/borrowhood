@@ -19,6 +19,8 @@ export function groupPendingExchanges(transactions, userId) {
       items.push(group);
     }
     group.requests.push(transaction);
+  }
+  for (const group of groups.values()) {
     group.requestCount = new Set(group.requests.map(item => item.borrower?.id || item.id)).size;
   }
   return items;
