@@ -1,3 +1,4 @@
+import { requireExchangeConsent, requireTermsConsent } from '../services/legalConsent.js';
 import { postWarning, republishesProhibitedPost, screenContent, screenPost } from '../services/contentPolicy.js';
 import { publishOnce } from '../services/publicationReceipts.js';
 import { endorsementSummary } from '../services/endorsements.js';
@@ -17,6 +18,12 @@ import { body, validationResult } from 'express-validator';
 import { validate as isUUID } from 'uuid';
 import { sendNotification } from '../services/notifications.js';
 import { analyzeItemImage } from '../services/imageAnalysis.js';
+
+// Creating a listing directly in response to a Wanted post also sends an offer.
+const requirePublicationConsent = (req, res, next) =>
+  (req.body?.requestMatchId ? requireExchangeConsent : requireTermsConsent)(req, res, next);
+const requireEditConsent = (req, res, next) =>
+  req.body?.status === 'paused' ? next() : requireTermsConsent(req, res, next);
 
 const router = Router();
 router.use(screenContent());
@@ -365,7 +372,7 @@ router.post('/analyze-image', authenticate,
 // POST /api/listings
 // Create a new listing
 // ============================================
-router.post('/', authenticate, screenPost, freeListingOnly,
+router.post('/', authenticate, requirePublicationConsent, screenPost, freeListingOnly,
   body('clientRequestId').optional().isUUID(),
   body('title').trim().isLength({ min: 3, max: 255 }),
   body('description').optional().isLength({ max: 2000 }),
@@ -522,7 +529,7 @@ router.post('/', authenticate, screenPost, freeListingOnly,
 // PATCH /api/listings/:id
 // Update listing
 // ============================================
-router.patch('/:id', authenticate, screenPost, freeListingOnly,
+router.patch('/:id', authenticate, requireEditConsent, screenPost, freeListingOnly,
   async (req, res) => {
     try {
       if (Array.isArray(req.body.photos)) {

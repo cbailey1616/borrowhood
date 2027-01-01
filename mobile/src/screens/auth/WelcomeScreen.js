@@ -23,7 +23,7 @@ import WoodlandBackdrop from '../../components/WoodlandBackdrop';
 import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
 import useBiometrics from '../../hooks/useBiometrics';
-import { CARD_SURFACE, BASE_URL, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../utils/config';
+import { CARD_SURFACE, TERMS_URL, PRIVACY_URL, COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../utils/config';
 
 export default function WelcomeScreen({ navigation, signIn = false }) {
   const { login } = useAuth();
@@ -149,9 +149,9 @@ export default function WelcomeScreen({ navigation, signIn = false }) {
     }} onLinkRequired={link => { setSocialBusy(false); setPendingLink(link); if (link.email) setEmail(link.email); }} />
   );
   const terms = (
-    <Text style={styles.terms}>By continuing, you agree to our{' '}
-      <Text maxFontSizeMultiplier={1.4} accessibilityRole="link" style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>Terms</Text> and{' '}
-      <Text maxFontSizeMultiplier={1.4} accessibilityRole="link" style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>Privacy Policy</Text>.
+    <Text style={styles.terms}>Review our{' '}
+      <Text maxFontSizeMultiplier={1.4} accessibilityRole="link" style={styles.termsLink} onPress={() => Linking.openURL(TERMS_URL)}>Terms</Text> and{' '}
+      <Text maxFontSizeMultiplier={1.4} accessibilityRole="link" style={styles.termsLink} onPress={() => Linking.openURL(PRIVACY_URL)}>Privacy Policy</Text>.
     </Text>
   );
   if (!signIn) {

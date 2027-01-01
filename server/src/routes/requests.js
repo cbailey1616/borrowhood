@@ -1,3 +1,4 @@
+import { requireExchangeConsent, requireTermsConsent } from '../services/legalConsent.js';
 import { postWarning, prohibitedPost, republishesProhibitedPost, screenContent, screenPost } from '../services/contentPolicy.js';
 import { publishOnce } from '../services/publicationReceipts.js';
 import { lockProjectItem } from '../services/projects.js';
@@ -15,6 +16,9 @@ import { validate as isUUID } from 'uuid';
 import { sendNotification, sendBulkNotification } from '../services/notifications.js';
 import { requestActiveSql, validRequestTimeZone } from '../utils/requestState.js';
 import { endorsementSummary } from '../services/endorsements.js';
+
+const requireEditConsent = (req, res, next) =>
+  ['closed', 'fulfilled'].includes(req.body?.status) ? next() : requireTermsConsent(req, res, next);
 
 const router = Router();
 router.use(screenContent());
@@ -212,7 +216,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // POST /api/requests
 // Create a new item request
 // ============================================
-router.post('/', authenticate, screenPost,
+router.post('/', authenticate, requireTermsConsent, screenPost,
   body('clientRequestId').optional().isUUID(),
   body('projectItemId').optional().isUUID(),
   body('title').trim().isLength({ min: 3, max: 255 }),
@@ -383,7 +387,7 @@ router.post('/', authenticate, screenPost,
 // POST /api/requests/:id/renew
 // Renew an expired request
 // ============================================
-router.post('/:id/renew', authenticate, async (req, res) => {
+router.post('/:id/renew', authenticate, requireTermsConsent, async (req, res) => {
   try {
     const result = await query(
       'SELECT user_id, status, title, description FROM item_requests WHERE id = $1',
@@ -437,7 +441,7 @@ router.post('/:id/renew', authenticate, async (req, res) => {
 // PATCH /api/requests/:id
 // Update request
 // ============================================
-router.patch('/:id', authenticate, screenPost,
+router.patch('/:id', authenticate, requireEditConsent, screenPost,
   async (req, res) => {
     try {
       if (req.body.timeZone !== undefined && !validRequestTimeZone(req.body.timeZone)) return res.status(400).json({ error: 'Choose a valid timezone.' });
@@ -571,7 +575,7 @@ router.delete('/:id', authenticate, async (req, res) => {
 });
 
 
-router.post('/:id/offers', authenticate, body('listingId').isUUID(), async (req, res) => {
+router.post('/:id/offers', authenticate, requireExchangeConsent, body('listingId').isUUID(), async (req, res) => {
   if (!validationResult(req).isEmpty()) return res.status(400).json({ error: 'Choose an item to offer.' });
   try {
     const recipientId = await offerListing(req.params.id, req.body.listingId, req.user.id);

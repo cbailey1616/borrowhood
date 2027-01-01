@@ -1,3 +1,5 @@
+import { legalEnabled } from './legalConsent.js';
+import { blockedExchangeItem } from './contentPolicy.js';
 import { validationResult } from 'express-validator';
 import { withTransaction } from '../utils/db.js';
 import { sendNotification } from './notifications.js';
@@ -18,7 +20,8 @@ export function confirmBorrowPickup({ borrowerOnly = false } = {}) {
           return { error: 'Only the borrower can confirm pickup', httpStatus: 403 };
         }
         const { rows: [listing] } = await client.query(
-          'SELECT id, title, listing_type, condition FROM listings WHERE id = $1 FOR UPDATE', [borrow.listing_id]);
+          `SELECT id, title, listing_type, condition${legalEnabled() ? ', description' : ''}
+           FROM listings WHERE id = $1 FOR UPDATE`, [borrow.listing_id]);
         if (!listing) return { error: 'Item not found.', httpStatus: 404 };
         const isGiveaway = ['giveaway', 'sell'].includes(listing.listing_type);
         if (borrow.actual_pickup_at && ['picked_up', 'return_pending', 'returned', 'completed', 'disputed'].includes(borrow.status)) {
@@ -26,6 +29,9 @@ export function confirmBorrowPickup({ borrowerOnly = false } = {}) {
         }
         if (!['paid', 'approved'].includes(borrow.status) || borrow.actual_pickup_at) {
           return { error: 'This exchange is not ready for pickup. Refresh to see its latest status.', httpStatus: 409 };
+        }
+        if (blockedExchangeItem(listing.title, listing.description)) {
+          return { httpStatus: 422, error: 'Do not complete this pickup. The item may be prohibited. Cancel the exchange or contact Borrowhood for help.' };
         }
         const condition = req.body.condition || borrow.condition_at_pickup || listing.condition || 'good';
         if (isGiveaway) {

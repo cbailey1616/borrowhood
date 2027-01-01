@@ -15,6 +15,14 @@ export const BASE_URL = (__DEV__
   ? (process.env.EXPO_PUBLIC_API_URL || DEV_BASE)
   : PRODUCTION_BASE).replace(/\/+$/, '');
 export const API_URL = `${BASE_URL}/api`;
+// EAS sets this only for launch-qa and production. Expo statically replaces
+// the direct EXPO_PUBLIC_ reference when bundling the native client.
+export const REQUIRED_TERMS_VERSION = process.env.EXPO_PUBLIC_REQUIRED_TERMS_VERSION;
+export const LEGAL_BASE_URL = __DEV__ && REQUIRED_TERMS_VERSION ? BASE_URL : 'https://borrowhood.co';
+export const TERMS_URL = REQUIRED_TERMS_VERSION
+  ? `${LEGAL_BASE_URL}/legal/terms-${REQUIRED_TERMS_VERSION}.html`
+  : `${LEGAL_BASE_URL}/terms`;
+export const PRIVACY_URL = 'https://borrowhood.co/privacy';
 
 // Category icon fallback map (slug → Ionicons name)
 export const CATEGORY_ICONS = {

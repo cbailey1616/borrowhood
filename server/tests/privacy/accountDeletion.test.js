@@ -25,6 +25,8 @@ beforeAll(async () => {
     stripe_customer_id TEXT, stripe_connect_account_id TEXT, stripe_identity_session_id TEXT,
     date_of_birth DATE, address_line1 TEXT, address_line2 TEXT, is_verified BOOLEAN, verified_at TIMESTAMPTZ,
     city TEXT, state TEXT, zip_code TEXT, location TEXT, push_token TEXT, apple_id TEXT, google_id TEXT, token_invalidated_at TIMESTAMPTZ, referred_by TEXT REFERENCES users(id));
+    CREATE TABLE legal_acceptances(user_id TEXT REFERENCES users(id));
+    CREATE TABLE legal_legacy_members(user_id TEXT REFERENCES users(id));
     CREATE TABLE listings(id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id), title TEXT DEFAULT 'Ladder',
       status TEXT DEFAULT 'active', is_available BOOLEAN DEFAULT false);
     CREATE TABLE borrow_transactions(id TEXT PRIMARY KEY, listing_id TEXT REFERENCES listings(id),
@@ -159,11 +161,13 @@ it('commits deletion with a durable encrypted revocation when Apple is unavailab
 });
 it('clears provider identities, precise location and push registrations from retained accounts', async () => {
   await seed('picked_up');
-  await state.db.exec("UPDATE users SET google_id='google-sub', city='Private town', address_line2='Apt 3', push_token='push' WHERE id='borrower'; INSERT INTO push_devices VALUES('borrower')");
+  await state.db.exec("UPDATE users SET google_id='google-sub', city='Private town', address_line2='Apt 3', push_token='push' WHERE id='borrower'; INSERT INTO push_devices VALUES('borrower'); INSERT INTO legal_acceptances VALUES ('borrower'); INSERT INTO legal_legacy_members VALUES ('borrower')");
   expect((await del()).status).toBe(200);
   const [u] = await rows("SELECT google_id,city,address_line2,push_token,is_verified,token_invalidated_at FROM users WHERE id='borrower'");
   expect(u).toMatchObject({ google_id:null,city:null,address_line2:null,push_token:null,is_verified:false });
   expect(u.token_invalidated_at).toBeTruthy();
+  expect(await rows('SELECT * FROM legal_acceptances')).toHaveLength(0);
+  expect(await rows('SELECT * FROM legal_legacy_members')).toHaveLength(0);
   expect(await rows("SELECT * FROM push_devices WHERE user_id='borrower'")).toHaveLength(0);
 });
 

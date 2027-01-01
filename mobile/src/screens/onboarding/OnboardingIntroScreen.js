@@ -6,7 +6,7 @@ import Icon from '../../components/Icon';
 import VerifiedBadge from '../../components/VerifiedBadge';
 import HapticPressable from '../../components/HapticPressable';
 import api from '../../services/api';
-import { BASE_URL, COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
+import { PRIVACY_URL, COLORS, RADIUS, TYPOGRAPHY } from '../../utils/config';
 
 const Point = ({ icon, title, children, tone = COLORS.primaryMuted }) => (
   <View style={styles.pointRow}>
@@ -46,7 +46,7 @@ export default function OnboardingIntroScreen({ navigation }) {
         <HapticPressable accessibilityRole="button" onPress={() => { setPage(0); setError(''); }} disabled={busy} style={styles.linkButton}>
           <Text maxFontSizeMultiplier={1.4} style={styles.link}>Back</Text>
         </HapticPressable>
-        <HapticPressable accessibilityRole="link" onPress={() => Linking.openURL(BASE_URL + '/privacy').catch(() => setError('Could not open the Privacy Policy. Please try again.'))} style={styles.linkButton}>
+        <HapticPressable accessibilityRole="link" onPress={() => Linking.openURL(PRIVACY_URL).catch(() => setError('Could not open the Privacy Policy. Please try again.'))} style={styles.linkButton}>
           <Text maxFontSizeMultiplier={1.4} style={styles.link}>Privacy Policy</Text>
         </HapticPressable>
       </View> : null}>

@@ -93,6 +93,9 @@ export async function deleteAccount(userId) {
     // 6. Remaining user-referenced tables
     await query('UPDATE safety_reports SET content_snapshot=NULL WHERE reported_id=$1', [userId]);
     await query('DELETE FROM push_devices WHERE user_id=$1', [userId]);
+    // Explicit cleanup also covers anonymized rows retained for outstanding exchanges.
+    await query('DELETE FROM legal_acceptances WHERE user_id=$1', [userId]);
+    await query('DELETE FROM legal_legacy_members WHERE user_id=$1', [userId]);
     await query('DELETE FROM social_link_codes WHERE user_id=$1', [userId]);
     await query('DELETE FROM friendships WHERE user_id = $1 OR friend_id = $1', [userId]);
     await query('DELETE FROM community_memberships WHERE user_id = $1', [userId]);

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image, Linking } from 'react-native';
-import { BASE_URL } from '../../src/utils/config';
+import { TERMS_URL } from '../../src/utils/config';
 import * as ImagePicker from 'expo-image-picker';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import api from '../../src/services/api';
@@ -453,7 +453,7 @@ it('links to the posting rules and keeps the draft and photo when publication is
   const screen = render(<Screen navigation={mockNavigation} route={{ params: {} }} />);
   fireEvent.press(await screen.findByText('Continue draft'));
   await act(async () => fireEvent.press(screen.getByRole('link', { name: /what’s allowed/ })));
-  expect(open).toHaveBeenCalledWith(`${BASE_URL}/terms#prohibited-items`);
+  expect(open).toHaveBeenCalledWith(`${TERMS_URL}#prohibited-items`);
   expect(api.createListing).not.toHaveBeenCalled();
   await act(async () => fireEvent.press(screen.getByTestId('CreateListing.button.submit')));
   expect(mockShowError).toHaveBeenCalledWith(expect.objectContaining({

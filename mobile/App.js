@@ -14,6 +14,7 @@ import {
 import { AuthProvider } from './src/context/AuthContext';
 import { ErrorProvider } from './src/context/ErrorContext';
 import RootNavigator from './src/navigation/RootNavigator';
+import LegalConsentHost from './src/components/LegalConsentHost';
 import ThemedAlertHost from './src/components/ThemedAlert';
 import { setNavigationRef } from './src/hooks/usePushNotifications';
 import ErrorBoundary from './src/components/ErrorBoundary';
@@ -63,6 +64,7 @@ export default function App() {
               <ErrorProvider navigationRef={navigationRef}>
                 <RootNavigator navigationRef={navigationRef} />
                 <ThemedAlertHost />
+                <LegalConsentHost />
               </ErrorProvider>
             </NavigationContainer>
           </AuthProvider>

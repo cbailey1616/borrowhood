@@ -1,11 +1,11 @@
 import { Keyboard, Linking, StyleSheet, Text } from 'react-native';
 import { useError } from '../context/ErrorContext';
-import { BASE_URL, COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
+import { TERMS_URL, COLORS, SPACING, TYPOGRAPHY } from '../utils/config';
 import HapticPressable from './HapticPressable';
 
 async function openRules(showError) {
   try {
-    await Linking.openURL(`${BASE_URL}/terms#prohibited-items`);
+    await Linking.openURL(`${TERMS_URL}#prohibited-items`);
   } catch {
     showError({
       type: 'generic', title: 'Couldn’t open the posting rules',

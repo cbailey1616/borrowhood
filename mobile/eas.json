@@ -49,6 +49,9 @@
       "android": {
         "buildType": "app-bundle",
         "autoIncrement": "versionCode"
+      },
+      "env": {
+        "EXPO_PUBLIC_REQUIRED_TERMS_VERSION": "2027-01-v1"
       }
     },
     "android-store": {
@@ -71,7 +74,8 @@
     "launch-qa": {
       "extends": "development",
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://127.0.0.1:3101"
+        "EXPO_PUBLIC_API_URL": "http://127.0.0.1:3101",
+        "EXPO_PUBLIC_REQUIRED_TERMS_VERSION": "2027-01-v1"
       }
     }
   },
