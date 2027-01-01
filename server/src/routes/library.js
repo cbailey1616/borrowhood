@@ -1,3 +1,5 @@
+import { requireExchangeConsent } from '../services/legalConsent.js';
+import { blockedExchangeItem, postWarning } from '../services/contentPolicy.js';
 import { listingAccessSql } from '../utils/sharingPolicy.js';
 import { canViewListing } from '../services/listingAccess.js';
 import { Router } from 'express';
@@ -62,7 +64,7 @@ router.get('/', authenticate, async (req, res) => {
 // POST /api/library/donate
 // Donate an item to the community library
 // ============================================
-router.post('/donate', authenticate,
+router.post('/donate', authenticate, requireExchangeConsent,
   body('listingId').isUUID(),
   async (req, res) => {
     const errors = validationResult(req);
@@ -88,7 +90,7 @@ router.post('/donate', authenticate,
 
       // Verify listing belongs to user
       const listing = await query(
-        `SELECT owner_id FROM listings WHERE id = $1`,
+        `SELECT owner_id, title, description FROM listings WHERE id = $1`,
         [listingId]
       );
 
@@ -99,6 +101,8 @@ router.post('/donate', authenticate,
       if (listing.rows[0].owner_id !== req.user.id) {
         return res.status(403).json({ error: 'Can only donate your own items' });
       }
+
+      if (blockedExchangeItem(listing.rows[0].title, listing.rows[0].description)) return res.status(422).json(postWarning);
 
       // Add to community library
       await query(
@@ -127,7 +131,7 @@ router.post('/donate', authenticate,
 // POST /api/library/:itemId/checkout
 // Check out a library item
 // ============================================
-router.post('/:itemId/checkout', authenticate,
+router.post('/:itemId/checkout', authenticate, requireExchangeConsent,
   body('returnDate').isISO8601(),
   async (req, res) => {
     const errors = validationResult(req);
@@ -141,7 +145,7 @@ router.post('/:itemId/checkout', authenticate,
       if (!await canViewListing(req.params.itemId, req.user.id)) return res.status(404).json({ error: 'Listing not found' });
       // Get library item
       const item = await query(
-        `SELECT cli.*, l.id as listing_id
+        `SELECT cli.*, l.id as listing_id, l.title, l.description
          FROM community_library_items cli
          JOIN listings l ON cli.listing_id = l.id
          WHERE l.id = $1`,
@@ -155,6 +159,8 @@ router.post('/:itemId/checkout', authenticate,
       if (!item.rows[0].is_available) {
         return res.status(400).json({ error: 'Item is currently checked out' });
       }
+
+      if (blockedExchangeItem(item.rows[0].title, item.rows[0].description)) return res.status(422).json(postWarning);
 
       // Check return date is within limit
       const maxDate = new Date();

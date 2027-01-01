@@ -20,7 +20,7 @@ const router = Router();
 // ============================================
 // POST /api/auth/register
 // ============================================
-const signupError = (res, error) => res.status(error.status || (error.code === '23505' ? 409 : 500)).json({
+const signupError = (res, error) => error.prompt ? res.status(428).json(error.prompt) : res.status(error.status || (error.code === '23505' ? 409 : 500)).json({
   error: error.status ? error.message : (error.code === '23505' ? 'This email is already registered. Please sign in.' : 'Could not finish signing up. Please try again.'),
   code: error.status ? error.code : undefined, retryAfter: error.retryAfter,
 });
@@ -50,7 +50,7 @@ router.post('/register/resend', body('challengeId').isUUID(), async (req, res) =
 router.post('/register/verify', body('challengeId').isUUID(), body('code').isString().matches(/^\d{6}$/), async (req, res) => {
   if (!validationResult(req).isEmpty()) return res.status(400).json({ error: 'Enter the six-digit code from your email.' });
   try {
-    const { user, referrerId, accessToken, refreshToken } = await completeSignup(req.body.challengeId, req.body.code);
+    const { user, referrerId, accessToken, refreshToken } = await completeSignup(req.body.challengeId, req.body.code, req.body.requiredTermsVersion);
     if (referrerId) {
       await sendNotification(referrerId, 'referral_joined', { friendName: `${user.first_name} ${user.last_name}` }, { fromUserId: user.id }).catch(() => {});
     }
@@ -127,11 +127,14 @@ router.post('/login',
 
 // Both providers use the same account and token checks for sign-in and linking.
 for (const provider of ['google', 'apple']) {
-  router.post('/' + provider, async (req, res) => {
+  router.post(['/' + provider, '/' + provider + '/existing'], async (req, res) => {
     try {
       const identity = await verifySocialIdentity(provider, provider === 'google' ? req.body.idToken : req.body.identityToken, req.body.fullName);
       identity.authorizationCode = req.body.authorizationCode;
-      const { user, isNewUser } = await withTransaction(client => resolveSocialAccount(client, identity));
+      const { user, isNewUser } = await withTransaction(client => resolveSocialAccount(client, identity, null, {
+        existingOnly: req.path.toLowerCase().split('/').includes('existing'),
+        termsAcceptance: req.body.termsAcceptance, requiredTermsVersion: req.body.requiredTermsVersion,
+      }));
       res.status(isNewUser ? 201 : 200).json({
         user: { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name,
           status: user.status, onboardingCompleted: user.onboarding_completed || false,
@@ -139,6 +142,7 @@ for (const provider of ['google', 'apple']) {
         ...generateTokens(user.id),
       });
     } catch (err) {
+      if (err.prompt) return res.status(428).json(err.prompt);
       const status = err.status || (err.code === '23505' ? 409 : 500);
       if (status >= 500) console.error('Social sign-in failed', { provider, code: err.code || err.name || 'UNKNOWN' });
       res.status(status).json({ error: err.status ? err.message : 'Couldn’t finish signing in. Please try again.', code: err.status ? err.code : undefined,

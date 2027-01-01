@@ -1,3 +1,5 @@
+import { legalEnabled } from './legalConsent.js';
+
 // First-party text screening runs before writes and notifications. This is a
 // targeted abuse filter, not a claim that every harmful image/text is detectable.
 // Member reports and administrator removal cover content that evades screening.
@@ -22,6 +24,21 @@ const prohibitedGoods = [
   /\b(?:cocaine|heroin|methamphetamine|fentanyl|controlled substances?)\b/u,
   /\b(?:stolen (?:property|goods|merchandise)|(?:recalled|banned|illegal) (?:products?|items?|goods))\b/u,
 ];
+// High-confidence text signals only. Photos, ambiguous wording, product
+// identifiers and recall status still need reporting and human review.
+const highRiskGoods = [
+  /\b(?:recalled|under (?:a )?recall|subject to (?:a )?recall)\b/u,
+  /\b(?:(?:disabled|missing|removed) safety (?:devices?|guards?|switch(?:es)?)|safety (?:devices?|guards?|switch(?:es)?) (?:disabled|missing|removed))\b/u,
+  /\b(?:car ?seats?|booster seats?|child (?:safety equipment|safety seats?|restraints?(?: systems?)?)|infant carriers? for cars?)\b/u,
+  /\b(?:(?:medical|life support) (?:devices?|equipment)|oxygen (?:concentrators?|tanks?)|(?:c|bi)pap(?: machines?)?|infusion pumps?|insulin pumps?|defibrillators?|medical ventilators?)\b/u,
+  /\b(?:fall arrest (?:systems?|harness(?:es)?)|climbing (?:ropes?|harness(?:es)?)|life ?(?:jackets?|vests?|preservers?)|scuba regulators?|(?:protective|bike|bicycle|motorcycle|ski|climbing|safety|football|hockey|riding) helmets?|^helmets?$)\b/u,
+];
+function highRiskPost(text) {
+  const normalized = text.replace(/[._/]+/gu, ' ').replace(/ +/gu, ' ')
+    .replace(/\b(?:not|never) recalled\b/gu, ' ')
+    .replace(/\b(?:car ?seat|booster seat|helmet) (?:covers?|organizers?|bags?)\b/gu, ' ');
+  return highRiskGoods.some(rule => rule.test(normalized.trim()));
+}
 const ordinaryItems = [
   /\b(?:glue|heat|staple|nail|brad|caulk|caulking|grease|paint|spray|massage|foam|water|squirt|bubble|toy|nerf|price|label|airbrush|radar|tape|soldering|screw|tufting|popcorn|icing|cookie|craft|balloon|pressure washer) guns?\b/gu,
   /\b(?:gun|rifle|pistol|firearm) (?:safes?|locks?|cabinets?|cases?|racks?|storage|safety)\b|\bshotgun (?:mics?|microphones?)\b|\bpistol grip\b|\btop gun\b/gu,
@@ -32,8 +49,13 @@ export function prohibitedPost(title, description) {
     if (containsProhibitedText(value)) return true;
     let text = normalize(value).replace(/[\s\p{Pd}]+/gu, ' ');
     for (const allowed of ordinaryItems) text = text.replace(allowed, ' ');
-    return prohibitedGoods.some(rule => rule.test(text));
+    return prohibitedGoods.some(rule => rule.test(text)) || (legalEnabled() && highRiskPost(text));
   });
+}
+
+// Legacy inventory can be offered, bundled or requested without a post edit.
+export function blockedExchangeItem(title, description) {
+  return legalEnabled() && prohibitedPost(title, description);
 }
 
 export const postWarning = {

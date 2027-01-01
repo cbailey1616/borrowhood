@@ -1,3 +1,4 @@
+import { legalEnabled, validateSignup, saveAcceptance, TERMS_VERSION, updateRequired } from './legalConsent.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { query, withTransaction } from '../utils/db.js';
@@ -23,6 +24,7 @@ export async function ensureSignupSchema() {
     expires_at TIMESTAMPTZ NOT NULL, last_sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     send_count INTEGER NOT NULL DEFAULT 1, send_window_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  await query('ALTER TABLE signup_email_codes ADD COLUMN IF NOT EXISTS terms_version TEXT');
   await query('CREATE INDEX IF NOT EXISTS signup_email_codes_cleanup ON signup_email_codes(created_at)');
   await query("DELETE FROM signup_email_codes WHERE created_at < NOW() - INTERVAL '1 day'");
 }
@@ -34,7 +36,8 @@ function checkSendLimit(row) {
 const timingFields = `EXTRACT(EPOCH FROM (last_sent_at + INTERVAL '1 minute' - NOW())) AS cooldown,
   send_window_at > NOW() - INTERVAL '1 hour' AS in_window`;
 
-export async function startSignup({ email, password, firstName, lastName, phone, referralCode }) {
+export async function startSignup({ email, password, firstName, lastName, phone, referralCode, termsAcceptance, requiredTermsVersion }) {
+  const acceptedVersion = validateSignup(termsAcceptance, requiredTermsVersion);
   const id = crypto.randomUUID();
   const code = crypto.randomInt(100000, 1000000).toString();
   const codeHash = digest(id, code);
@@ -48,10 +51,10 @@ export async function startSignup({ email, password, firstName, lastName, phone,
     // Every new form submission gets a new ID, so a code can never confirm another form's password.
     await client.query('DELETE FROM signup_email_codes WHERE email=$1', [email]);
     await client.query(`INSERT INTO signup_email_codes
-      (id,email,password_hash,first_name,last_name,phone,referral_code,code_hash,expires_at,send_count,send_window_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()+INTERVAL '10 minutes',$9,COALESCE($10,NOW()))`,
+      (id,email,password_hash,first_name,last_name,phone,referral_code,code_hash,expires_at,send_count,send_window_at,terms_version)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()+INTERVAL '10 minutes',$9,COALESCE($10,NOW()),$11)`,
     [id,email,passwordHash,firstName,lastName,phone || null,referralCode?.trim() || null,codeHash,
-      previous?.in_window ? previous.send_count + 1 : 1, previous?.in_window ? previous.send_window_at : null]);
+      previous?.in_window ? previous.send_count + 1 : 1, previous?.in_window ? previous.send_window_at : null, acceptedVersion]);
     return { id, email };
   });
   try { await sendSignupCodeEmail(email, code); }
@@ -91,7 +94,7 @@ export async function resendSignupCode(id) {
   return publicChallenge(previous);
 }
 
-export async function completeSignup(id, code) {
+export async function completeSignup(id, code, requiredVersion) {
   const supplied = digest(id, code);
   const result = await withTransaction(async client => {
     const email = (await client.query('SELECT email FROM signup_email_codes WHERE id=$1', [id])).rows[0]?.email;
@@ -107,6 +110,12 @@ export async function completeSignup(id, code) {
       await client.query('DELETE FROM signup_email_codes WHERE id=$1', [id]);
       return { error: duplicate() };
     }
+    // A resend preserves the original acceptance. A version change requires a fresh form.
+    const active = legalEnabled() ? TERMS_VERSION : null;
+    if ((row.terms_version ?? null) !== active || (requiredVersion !== undefined && requiredVersion !== active)) {
+      await client.query('DELETE FROM signup_email_codes WHERE id=$1', [id]);
+      return { error: updateRequired() };
+    }
     let referrerId = null;
     if (row.referral_code) referrerId = (await client.query('SELECT id FROM users WHERE referral_code=$1', [row.referral_code])).rows[0]?.id || null;
     const user = (await client.query(`INSERT INTO users
@@ -114,6 +123,7 @@ export async function completeSignup(id, code) {
       VALUES ($1,$2,$3,$4,$5,$6,NOW(),1) RETURNING id,email,first_name,last_name,status`,
     [email,row.password_hash,row.first_name,row.last_name,row.phone,referrerId])).rows[0];
     await client.query('UPDATE users SET referral_code=$1 WHERE id=$2', ['BH-'+user.id.replace(/-/g,'').slice(0,8),user.id]);
+    if (active) await saveAcceptance(client, user.id, 'terms', 'email', row.created_at);
     const tokens = generateTokens(user.id);
     await client.query('DELETE FROM signup_email_codes WHERE id=$1', [id]);
     return { user, referrerId, ...tokens };

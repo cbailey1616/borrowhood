@@ -23,6 +23,7 @@ validateStripeEnvironment();
 
 // Routes
 import authRoutes from './routes/auth.js';
+import legalRoutes from './routes/legal.js';
 import userRoutes from './routes/users.js';
 import profileLinkRoutes from './routes/profileLinks.js';
 import communityRoutes from './routes/communities.js';
@@ -157,6 +158,12 @@ app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, '../public/ad
 
 // Serve legal pages (terms, privacy)
 app.use(profileLinkRoutes);
+// Opt-in local QA only. A draft must never be exposed by production.
+if (process.env.NODE_ENV === 'development' && process.env.BORROWHOOD_LOCAL_LEGAL_PREVIEW === '1') {
+  app.get('/legal/terms-2027-01-v1.html', (_req, res) => {
+    res.set('Cache-Control', 'no-store').sendFile(path.join(__dirname, '../../docs/legal/terms-2027-01-review.html'));
+  });
+}
 app.use(express.static(path.join(__dirname, '../public')));
 app.get('/terms', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/terms.html'));
@@ -222,6 +229,7 @@ app.get('/connect/refresh', (req, res) => {
 
 // API Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/legal', legalRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/communities', communityRoutes);
 app.use('/api/listings', listingRoutes);
