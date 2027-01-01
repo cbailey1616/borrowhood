@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '../components/Icon';
-import ShimmerImage from '../components/ShimmerImage';
+import NeighborAvatar from '../components/NeighborAvatar';
 import HapticPressable from '../components/HapticPressable';
 import ActionSheet from '../components/ActionSheet';
 import UserSafetyActions from '../components/UserSafetyActions';
@@ -140,7 +140,6 @@ export default function UserProfileScreen({ route, navigation }) {
   }
 
   const name = user.displayName || [user.firstName, user.lastName].filter(Boolean).join(' ');
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
   const location = [user.city, user.state].filter(Boolean).join(', ');
   const joined = user.memberSince ? new Date(user.memberSince) : null;
   const joinedText = joined && Number.isFinite(joined.getTime())
@@ -150,10 +149,7 @@ export default function UserProfileScreen({ route, navigation }) {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
-        <ShimmerImage placeholderIcon="person" source={{ uri: user.profilePhotoUrl || null }} style={styles.avatar}
-          placeholder={initials ? <View style={styles.avatar} accessible={false}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.initials}>{initials}</Text>
-          </View> : undefined} />
+        <NeighborAvatar name={name} userId={id} uri={user.profilePhotoUrl} size={88} style={styles.avatar} />
         <MemberSummary user={user} centered profileHeader isOwnProfile={isOwnProfile} profileMeta={<>
           {!!meta && <Text style={styles.meta}>{meta}</Text>}
           {!!user.bio && <Text style={styles.bio}>{user.bio}</Text>}
@@ -231,7 +227,6 @@ const styles = StyleSheet.create({
     width: 88, height: 88, borderRadius: 44, backgroundColor: COLORS.primaryMuted,
     alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginBottom: SPACING.md,
   },
-  initials: { ...TYPOGRAPHY.h1, color: COLORS.primary },
   name: { ...TYPOGRAPHY.h1, flexShrink: 1, textAlign: 'center', color: COLORS.text },
   meta: { ...TYPOGRAPHY.bodySmall, color: COLORS.textSecondary, textAlign: 'center' },
   bio: { alignSelf: 'stretch', ...TYPOGRAPHY.body, color: COLORS.text, marginTop: SPACING.lg },

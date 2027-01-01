@@ -15,6 +15,14 @@ export const BASE_URL = (__DEV__
   ? (process.env.EXPO_PUBLIC_API_URL || DEV_BASE)
   : PRODUCTION_BASE).replace(/\/+$/, '');
 export const API_URL = `${BASE_URL}/api`;
+// EAS sets this only for launch-qa and production. Expo statically replaces
+// the direct EXPO_PUBLIC_ reference when bundling the native client.
+export const REQUIRED_TERMS_VERSION = process.env.EXPO_PUBLIC_REQUIRED_TERMS_VERSION;
+export const LEGAL_BASE_URL = __DEV__ && REQUIRED_TERMS_VERSION ? BASE_URL : 'https://borrowhood.co';
+export const TERMS_URL = REQUIRED_TERMS_VERSION
+  ? `${LEGAL_BASE_URL}/legal/terms-${REQUIRED_TERMS_VERSION}.html`
+  : `${LEGAL_BASE_URL}/terms`;
+export const PRIVACY_URL = 'https://borrowhood.co/privacy';
 
 // Category icon fallback map (slug → Ionicons name)
 export const CATEGORY_ICONS = {
@@ -31,6 +39,9 @@ export const CATEGORY_ICONS = {
 };
 
 // Feature flags
+// Re-enable outbound friend links once the public profile URL is final.
+// In-person QR codes and opening existing links stay available.
+export const ENABLE_PROFILE_SHARING = false;
 // TODO: Set to true to re-enable paid subscription tiers
 export const ENABLE_PAID_TIERS = false;
 
@@ -78,6 +89,7 @@ export const COLORS = {
   card: '#FBF6EC', cardHover: '#F8F1E5',
   text: '#343E35', textSecondary: '#5D6659', textMuted: '#636C5B',
   illustration: { ink: '#42594C', sage: '#A7BF98', clay: '#DEA088', honey: '#DFB66F', mist: '#B8C4C3' },
+  avatar: { ink: '#1E3C24', sage: '#CFDCB9', honey: '#FBE5AA', mist: '#C5DCE1', clay: '#F4C6A9' },
   chatOwn: '#DEE7D5', chatOwnText: '#343E35',
   greenBg: '#102F2B', greenSurface: '#1B4039',
   greenText: '#F5FAF8', greenTextMuted: '#BACEC8',

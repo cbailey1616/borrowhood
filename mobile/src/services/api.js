@@ -1,4 +1,5 @@
-import { API_URL } from '../utils/config';
+import { cancelLegalConsent, continueAfterConsent, launchRequest, launchUnavailable } from './legalConsent';
+import { API_URL, REQUIRED_TERMS_VERSION } from '../utils/config';
 import { notifyListingChanged, notifyWantedChanged } from '../utils/postUpdates';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
@@ -58,14 +59,26 @@ const setSessionExpiredHandler = handler => {
 
 const setAuthToken = (token) => {
   sessionVersion += 1;
+  cancelLegalConsent();
   authToken = token;
 };
 
+// The readiness read is never authenticated or cached, even for a signed-in
+// account. A failed read cannot fall through to a legacy signup endpoint.
+const readLegalStatus = () => fetchWithTimeout(`${API_URL}/legal/status`, {
+  method: 'GET', credentials: 'omit', cache: 'no-store',
+  headers: { 'Cache-Control': 'no-store, no-cache', Pragma: 'no-cache' },
+}, 8000, response => response.ok ? response.json() : null);
+
 // Fetch helper
-const request = async (endpoint, options = {}) => {
-  const url = `${API_URL}${endpoint}`;
+const request = async (endpoint, options = {}, seen = []) => {
   const requestToken = authToken;
   const assertSession = captureSession();
+  if (REQUIRED_TERMS_VERSION && !seen.length) {
+    ({ endpoint, options } = await launchRequest(endpoint, options, REQUIRED_TERMS_VERSION, readLegalStatus, assertSession));
+    assertSession();
+  }
+  const url = `${API_URL}${endpoint}`;
 
   if (__DEV__) console.log('API Request:', url);
 
@@ -95,7 +108,15 @@ const request = async (endpoint, options = {}) => {
     });
     assertSession();
 
+    if (response.status === 428 && data?.code === 'LEGAL_ACCEPTANCE_REQUIRED') {
+      return await continueAfterConsent({
+        data, endpoint, options, seen, request, assertSession, requiredTermsVersion: REQUIRED_TERMS_VERSION,
+        authenticated: !!requestToken && headers.Authorization === `Bearer ${requestToken}`,
+      });
+    }
+
     if (!response.ok) {
+      if (response.status === 404 && /^\/auth\/(google|apple)\/existing$/.test(endpoint)) throw launchUnavailable();
       // An old request must never sign out a newly signed-in account. Incorrect
       // login/password/code responses have no session code and do not trigger this.
       if (requestToken && requestToken === authToken && headers.Authorization === `Bearer ${requestToken}` &&

@@ -41,7 +41,7 @@ export default function SocialSignInButtons({ disabled = false, onBusyChange, on
         onLinkRequired({ provider, token, ...(e.email ? { email: e.email } : {}) });
         return;
       }
-      if (!isSignInCancellation(e) && mounted.current) {
+      if (e.code !== 'LEGAL_CANCELLED' && !isSignInCancellation(e) && mounted.current) {
         setError(e.status ? e.message : `Couldn’t connect to ${provider === 'apple' ? 'Apple' : 'Google'}. Please try again or use email.`);
       }
     } finally {

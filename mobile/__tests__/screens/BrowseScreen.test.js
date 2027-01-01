@@ -11,6 +11,15 @@ jest.mock('../../src/context/ErrorContext', () => ({ useError: () => ({ showErro
 beforeEach(() => { jest.clearAllMocks(); api.getListings.mockResolvedValue([]); api.getRequests.mockResolvedValue([]); api.getCategories.mockResolvedValue([{ id: 'cat-1', name: 'Tools', slug: 'tools-hardware' }]); });
 
 describe('BrowseScreen', () => {
+  it('keeps fractional prices in narrow results without a redundant offer label', async () => {
+    api.getListings.mockResolvedValue([{ id: 'l-1', title: 'Cordless hammer drill with two batteries',
+      listingType: 'lend', directFee: { amount: 7.25, unit: 'day' }, owner: { firstName: 'Sam' } }]);
+    const BrowseScreen = require('../../src/screens/BrowseScreen').default;
+    const screen = render(<BrowseScreen navigation={mockNavigation} />);
+    expect(await screen.findByText('$7.25 / day')).toBeTruthy();
+    expect(screen.getByLabelText('Borrow for $7.25 per day')).toBeTruthy();
+    expect(screen.queryByText('To borrow')).toBeNull();
+  });
   it('fetches listings on mount', async () => {
     const BrowseScreen = require('../../src/screens/BrowseScreen').default;
     render(<BrowseScreen navigation={mockNavigation} />);

@@ -8,7 +8,7 @@ import BlockedPeople from '../components/BlockedPeople';
 import ActionButton from '../components/ActionButton';
 import { GroupedListItem, GroupedListSection } from '../components/GroupedList';
 import { useError } from '../context/ErrorContext';
-import { BASE_URL, COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
+import { TERMS_URL, PRIVACY_URL, COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../utils/config';
 
 export default function PrivacySafetyScreen({ navigation }) {
   const [expandedId, setExpandedId] = useState(null);
@@ -40,7 +40,7 @@ export default function PrivacySafetyScreen({ navigation }) {
       tint: COLORS.warningMuted,
       title: 'Identity verification',
       summary: 'Know what the badge means.',
-      detail: 'A verified badge means Stripe confirmed that person is who they say they are. You can check your own verification status here.',
+      detail: 'A verified badge means a member passed an identity check. It does not guarantee honesty, safety or the condition of an item. Check your own verification status here.',
       action: 'View verification',
       onPress: () => navigation.navigate('IdentityVerification', { source: 'generic' }),
     },
@@ -131,12 +131,12 @@ export default function PrivacySafetyScreen({ navigation }) {
         <GroupedListItem
           icon="lock-closed-outline"
           title="Privacy Policy"
-          onPress={() => openLink(`${BASE_URL}/privacy`, 'Couldn’t open the Privacy Policy')}
+          onPress={() => openLink(PRIVACY_URL, 'Couldn’t open the Privacy Policy')}
         />
         <GroupedListItem
           icon="document-text-outline"
           title="Terms of Service"
-          onPress={() => openLink(`${BASE_URL}/terms`, 'Couldn’t open the Terms of Service')}
+          onPress={() => openLink(TERMS_URL, 'Couldn’t open the Terms of Service')}
         />
         <GroupedListItem
           icon="help-circle-outline"

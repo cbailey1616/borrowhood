@@ -19,6 +19,7 @@ const newPost = '2026-09-09T12:00:00.000Z';
 const counts = messages => ({ messages, notifications: 6, actions: 1, total: messages + 7 });
 beforeEach(() => {
   jest.clearAllMocks();
+  AppState.currentState = 'active';
   AppState.addEventListener.mockReturnValue({ remove: jest.fn() });
   SecureStore.getItemAsync.mockResolvedValue(String(Date.parse(oldPost)));
   SecureStore.setItemAsync.mockResolvedValue();
@@ -95,7 +96,9 @@ it('refreshes immediately on resume and removes subscriptions on unmount', async
   const { result, unmount } = renderHook(() => useInboxBadges('user-a'));
   await waitFor(() => expect(result.current.badgeCounts.messages).toBe(2));
   api.getBadgeCount.mockResolvedValue(counts(4));
-  await act(async () => AppState.addEventListener.mock.calls.at(-1)[1]('active'));
+  const state = AppState.addEventListener.mock.calls.at(-1)[1];
+  await act(async () => { state('background'); state('active'); state('active'); });
+  expect(api.getBadgeCount).toHaveBeenCalledTimes(2);
   expect(result.current.badgeCounts.messages).toBe(4);
   const pushSubscription = Notifications.addNotificationReceivedListener.mock.results.at(-1).value;
   unmount();
@@ -125,4 +128,59 @@ it('does not overwrite a newer saved feed visit when storage loads after the fee
   await act(async () => finishLoad(String(Date.parse(newPost))));
   await waitFor(() => expect(SecureStore.setItemAsync).toHaveBeenCalledWith('bh_feed_seen_user-a', String(Date.parse(newPost))));
   expect(result.current.hasNewFeed).toBe(false);
+});
+
+it('shares in-flight tab and timer reads but refreshes again on a later tab reselect', async () => {
+  let finishCounts;
+  let finishFeed;
+  api.getBadgeCount.mockImplementationOnce(() => new Promise(resolve => { finishCounts = resolve; }));
+  api.getFeed.mockImplementationOnce(() => new Promise(resolve => { finishFeed = resolve; }));
+  jest.useFakeTimers();
+  try {
+    const { result, unmount } = renderHook(() => useInboxBadges('user-a'));
+    await act(async () => {
+      result.current.refreshIfIdle();
+      result.current.refreshIfIdle();
+      jest.advanceTimersByTime(30000);
+    });
+    expect(api.getBadgeCount).toHaveBeenCalledTimes(1);
+    expect(api.getFeed).toHaveBeenCalledTimes(1);
+    await act(async () => { finishCounts(counts(1)); finishFeed({ latestPostAt: oldPost }); });
+    await act(async () => result.current.refreshIfIdle());
+    expect(api.getBadgeCount).toHaveBeenCalledTimes(2);
+    expect(api.getFeed).toHaveBeenCalledTimes(2);
+    unmount();
+  } finally { jest.useRealTimers(); }
+});
+
+it('supersedes a pending read after a push and refreshes only the unread count after a write', async () => {
+  let finishBeforePush;
+  let finishBeforeRead;
+  api.getBadgeCount
+    .mockImplementationOnce(() => new Promise(resolve => { finishBeforePush = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishBeforeRead = resolve; }))
+    .mockResolvedValue(counts(0));
+  const { result } = renderHook(() => useInboxBadges('user-a'));
+  await act(async () => { Notifications.addNotificationReceivedListener.mock.calls.at(-1)[0]({}); });
+  expect(api.getBadgeCount).toHaveBeenCalledTimes(2);
+  expect(api.getFeed).toHaveBeenCalledTimes(2);
+  await act(async () => result.current.refreshAfterRead());
+  expect(api.getBadgeCount).toHaveBeenCalledTimes(3);
+  expect(api.getFeed).toHaveBeenCalledTimes(2);
+  await act(async () => { finishBeforeRead(counts(4)); finishBeforePush(counts(3)); });
+  expect(result.current.badgeCounts.messages).toBe(0);
+  expect(Notifications.setBadgeCountAsync).toHaveBeenCalledTimes(1);
+});
+
+it('isolates pending reads and stale callbacks when switching accounts', async () => {
+  let finishOld;
+  api.getBadgeCount.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+  const { result, rerender } = renderHook(({ id }) => useInboxBadges(id), { initialProps: { id: 'user-a' } });
+  const old = result.current;
+  rerender({ id: 'user-b' });
+  await act(async () => { old.refreshAfterRead(); old.refreshIfIdle(); finishOld(counts(7)); });
+  expect(api.getBadgeCount).toHaveBeenCalledTimes(2);
+  expect(api.getFeed).toHaveBeenCalledTimes(2);
+  expect(result.current.badgeCounts.messages).toBe(2);
+  expect(Notifications.setBadgeCountAsync).toHaveBeenCalledTimes(1);
 });

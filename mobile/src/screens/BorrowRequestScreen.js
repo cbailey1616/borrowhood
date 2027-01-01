@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
   KeyboardAvoidingView,
   Keyboard,
+  Linking,
   Image,
   ActivityIndicator,
 
@@ -29,7 +30,7 @@ import { localDate } from '../utils/requestForm';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
 import { haptics } from '../utils/haptics';
-import { CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
+import { TERMS_URL, CARD_SURFACE, COLORS, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../utils/config';
 
 function directPaymentEstimate(listing, days) {
   const fee = listing.directFee;
@@ -196,7 +197,7 @@ export default function BorrowRequestScreen({ route, navigation }) {
       navigation.replace('TransactionDetail', { id: result.id });
       requestPushPermission?.('borrow_updates');
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || error.code === 'LEGAL_CANCELLED') return;
       haptics.error();
       showError({
         message: error.message || 'Couldn\'t send your request right now. Please check your connection and try again.',
@@ -499,11 +500,10 @@ export default function BorrowRequestScreen({ route, navigation }) {
       </View>
       )}
 
-      <Text style={styles.termsText}>
-        {isGiveaway
-          ? 'By requesting this item, you agree to our terms and conditions'
-          : 'By sending this request, you agree to our borrowing terms and conditions'}
-      </Text>
+      <HapticPressable accessibilityRole="link" onPress={() => Linking.openURL(TERMS_URL)
+        .catch(() => showError({ message: 'Could not open the Terms of Service. Please try again.' }))}>
+        <Text style={styles.termsText}>Review the Terms of Service and exchange risks</Text>
+      </HapticPressable>
     </ScrollView>
     <View style={[styles.submitFooter, { paddingBottom: keyboardVisible ? SPACING.md : Math.max(insets.bottom, SPACING.md) }]}>
       {!!estimate && <View accessibilityLiveRegion="polite" style={styles.estimate}>
@@ -827,8 +827,9 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.body.fontSize,
   },
   termsText: {
-    ...TYPOGRAPHY.caption1,
-    color: COLORS.textMuted,
+    ...TYPOGRAPHY.footnote,
+    textDecorationLine: 'underline',
+    color: COLORS.primaryDark,
     textAlign: 'center',
     marginTop: SPACING.md,
     marginBottom: SPACING.md,

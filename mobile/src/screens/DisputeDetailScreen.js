@@ -1,4 +1,5 @@
 import TextInput from '../components/AppTextInput';
+import NeighborAvatar from '../components/NeighborAvatar';
 import ShimmerImage from '../components/ShimmerImage';
 import { useState, useEffect } from 'react';
 import {
@@ -267,10 +268,8 @@ export default function DisputeDetailScreen({ route, navigation }) {
               onPress={() => navigation.navigate('UserProfile', { id: dispute.claimant.id })}
               haptic={null}
             >
-              <ShimmerImage placeholderIcon="person"
-                source={{ uri: dispute.claimant.profilePhotoUrl || null }}
-                style={styles.avatar}
-              />
+              <NeighborAvatar name={[dispute.claimant.firstName, dispute.claimant.lastName].filter(Boolean).join(' ')}
+                userId={dispute.claimant.id} uri={dispute.claimant.profilePhotoUrl} size={32} style={styles.avatar} />
               <Text maxFontSizeMultiplier={1.4} style={styles.personName}>
                 {dispute.claimant.firstName} {dispute.claimant.lastName}
               </Text>
@@ -317,10 +316,8 @@ export default function DisputeDetailScreen({ route, navigation }) {
                 onPress={() => navigation.navigate('UserProfile', { id: dispute.respondent.id })}
                 haptic={null}
               >
-                <ShimmerImage placeholderIcon="person"
-                  source={{ uri: dispute.respondent.profilePhotoUrl || null }}
-                  style={styles.avatar}
-                />
+                <NeighborAvatar name={[dispute.respondent.firstName, dispute.respondent.lastName].filter(Boolean).join(' ')}
+                  userId={dispute.respondent.id} uri={dispute.respondent.profilePhotoUrl} size={32} style={styles.avatar} />
                 <Text maxFontSizeMultiplier={1.4} style={styles.personName}>
                   {dispute.respondent.firstName} {dispute.respondent.lastName}
                 </Text>

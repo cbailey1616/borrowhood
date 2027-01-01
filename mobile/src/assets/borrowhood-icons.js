@@ -122,6 +122,10 @@ const DRAWINGS = {
   filter: c => p('M4 8H8M16 8H28M4 16H18M26 16H28M4 24H6M14 24H28') + circle(12, 8, 4, panel(c)) + circle(22, 16, 4, panel(c)) + circle(10, 24, 4, panel(c)),
   bookmark: c => p('M8 4H24V28L16 23L8 28Z', panel(c)),
   gift: c => rect(5, 13, 22, 16, 2, panel(c)) + rect(3, 9, 26, 6, 2, accent(c)) + p('M16 9V29M16 9C3 11 6 0 12 4ZM16 9C29 11 26 0 20 4Z'),
+  // A honey parcel with a leaf-shaped bow, reserved for items you can keep.
+  'giveaway-gift': c => p('M16 10Q6 11 6 3Q14 2 16 10ZM16 10Q26 11 26 3Q18 2 16 10Z', accent(c))
+    + rect(5, 14, 22, 15, 2, panel(c)) + rect(3, 10, 26, 6, 2, panel(c))
+    + p('M13.5 10H18.5V29H13.5Z', accent(c)),
   leaf: c => p('M26 4C10 2 2 12 7 22C12 31 29 24 26 4Z', panel(c)) + p('M5 29L22 10M12 21V15M17 16H23'),
   location: c => p('M16 29C12 24 6 18 6 12C6-1 26-1 26 12C26 18 20 24 16 29Z', panel(c)) + circle(16, 12, 3.5),
   time: clock,
@@ -149,6 +153,11 @@ const DRAWINGS = {
     + p('M14 22L18.2 22.9Q20.2 23.3 20.7 22')
     + rect(2, 17, 5.8, 12, 1.5, panel(c))
     + p('M5.2 10.2L7.4 11.3M26.6 11.3L28.8 10.2', 'stroke-width="1.6"'),
+  // Open arcs leave a clear gap around the parcel at shortcut size.
+  exchange: c => p('M2 15C3 2.6 18 -2.4 27.6 7.6M27.6 2V7.6H22M30 17C29 29.4 14 34.4 4.4 24.4M4.4 30V24.4H10', 'stroke-width="2.4"')
+    + p('M8.8 12.2L16 8.4L23.2 12.2V19.8L16 23.6L8.8 19.8Z', panel(c))
+    + p('M16 16L23.2 12.2V19.8L16 23.6Z', accent(c))
+    + p('M8.8 12.2L16 16L23.2 12.2L16 8.4Z', `fill="${COLORS.artwork.honey33}" fill-opacity="${c.opacity}"`),
   handshake: c => p('M7 10L11 8L15 9L21 8L26 12L24 19L19 25C18 26 16 26 15 25L8 19L6 15Z', panel(c))
     + p('M15 9L12 12C10 14 12 17 14 15L17 13L25 19L22 23L18 26L10 20', accent(c))
     + p('M17 18L22 22M14 21L18 25')
@@ -285,6 +294,7 @@ const PALETTES = {
   heart: [COLORS.artwork.clay08, COLORS.artwork.clay03], home: [COLORS.artwork.sage49, COLORS.artwork.clay04],
   grid: [COLORS.artwork.sage49, COLORS.artwork.wood33],
   'helping-hand': [COLORS.artwork.sage13, COLORS.artwork.clay03],
+  exchange: [COLORS.artwork.wood33, COLORS.artwork.wood16],
   handshake: [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'thumbs-up': [COLORS.artwork.sage35, COLORS.artwork.wood33],
   'balance-scale': [COLORS.artwork.sage40, COLORS.artwork.honey04],
@@ -306,6 +316,7 @@ const PALETTES = {
   person: [COLORS.artwork.sage35, COLORS.artwork.clay07], leaf: [COLORS.artwork.sage18, COLORS.artwork.sage65],
   'money-bag': [COLORS.artwork.wood38, COLORS.artwork.sage20],
   gift: [COLORS.artwork.wood42, COLORS.artwork.sage34], camera: [COLORS.artwork.sky04, COLORS.artwork.sky05],
+  'giveaway-gift': [COLORS.artwork.honey21, COLORS.artwork.sage01],
   notifications: [COLORS.artwork.wood38, COLORS.artwork.wood17], bulb: [COLORS.artwork.wood38, COLORS.artwork.wood17], 'ideas-bulb': [COLORS.artwork.wood38, COLORS.artwork.wood17],
   bonfire: [COLORS.artwork.clay05, COLORS.artwork.wood38], football: [COLORS.artwork.wood19, COLORS.artwork.wood39],
   hammer: [COLORS.artwork.stone08, COLORS.artwork.wood28], construct: [COLORS.artwork.stone08, COLORS.artwork.wood28],

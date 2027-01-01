@@ -16,7 +16,7 @@ import HapticPressable from '../../components/HapticPressable';
 import { Ionicons } from '../../components/Icon';
 import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
-import { COLORS, BASE_URL, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../../utils/config';
+import { COLORS, TERMS_URL, PRIVACY_URL, SPACING, RADIUS, TYPOGRAPHY, ENABLE_PAID_TIERS } from '../../utils/config';
 
 export default function RegisterScreen({ navigation }) {
   const startNavigationTask = useNavigationTask(navigation);
@@ -89,7 +89,7 @@ export default function RegisterScreen({ navigation }) {
       if (!isCurrent()) return;
       navigation.navigate('VerifySignupEmail', challenge);
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || error.code === 'LEGAL_CANCELLED') return;
       showError({
         message: error.message || 'Couldn\'t create your account right now. Please check your connection and try again.',
       });
@@ -271,12 +271,12 @@ export default function RegisterScreen({ navigation }) {
               )}
             </HapticPressable>
             <Text style={styles.terms}>
-              By creating an account, you agree to our{' '}
-              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/terms`)}>
+              Review our{' '}
+              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(TERMS_URL)}>
                 Terms of Service
               </Text>
               {' '}and{' '}
-              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(`${BASE_URL}/privacy`)}>
+              <Text accessibilityRole="link" maxFontSizeMultiplier={1.4} style={styles.termsLink} onPress={() => Linking.openURL(PRIVACY_URL)}>
                 Privacy Policy
               </Text>
             </Text>
