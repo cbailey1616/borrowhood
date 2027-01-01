@@ -44,12 +44,15 @@ ADDITION_ONLY = frozenset({
     'mobile/scripts/plan-store-artwork.py',
     'mobile/scripts/test-plan-store-artwork.py',
 })
-# This one-time review-branch audit reads previously signed artifacts only. Pin
+# These separately approved one-time audits read previously signed artifacts only. Pin
 # each exact addition; later edits or mode changes are not implicitly exempt.
 AUDIT_ADDITIONS = {
     '.github/workflows/original-pair-audit.yml': '3e4e653256d3e330424389459ce75355f613131a',
     'mobile/scripts/audit-original-pair.py': 'ad3d52c1c0fc1cd23d848a4d8b84d57b98c2f007',
     'mobile/scripts/test-audit-original-pair.py': '0294908358bc98e44da17b49c0762863ffa9aeb9',
+    '.github/workflows/original-android-evidence.yml': '5e0921c21f4782c008fdb42161b4c35a7832f53d',
+    'mobile/scripts/audit-original-android.py': 'afcdaf5358b8d415bc0b77b6a23d076e482cbc3f',
+    'mobile/scripts/test-audit-original-android.py': 'd9f1458dd6141a8c369958a68159082cd3439c54',
 }
 # The sole approved transition adds a decision/aggregate gate while preserving
 # the original capture and parity steps. Later orchestration changes require a
