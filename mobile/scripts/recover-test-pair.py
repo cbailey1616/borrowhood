@@ -32,6 +32,40 @@ IDS = {
 VERSIONS = {'android': '14', 'ios': '324'}
 INPUT_ID = 18008032139
 INPUT_DIGEST = '88d7fd31b7894ae5473d2448c2d0e787b629e38c60ad63512aa818e6adf466f8'
+# One explicitly approved follow-up is permitted only after the exact failed,
+# pre-upload recovery below. Any extra run, retry, or store-access step fails closed.
+PREVIOUS_RECOVERY_RUN = 52540585058
+PREVIOUS_RECOVERY_SHA = 'f5ab3aa763c9cc332b49c3104b6f5ddce3ba18b9'
+PREVIOUS_RECOVERY_JOB = 162557044852
+PREVIOUS_SKIPPED_JOBS = {
+    162557047187: "checks",
+    162557047393: "prepare",
+    162557047620: "Verify Play access without uploading or creating a release",
+    162557048660: "artwork",
+    162557048840: "Confirm open-test release state and U.S. targeting before signing",
+    162557049988: "Signed ${{ matrix.platform }} test build",
+    162557051228: "Submit the signed bundle to U.S. open testing",
+    162557053298: "Submit the audited iOS build after Google accepts the test submission",
+}
+PREVIOUS_RECOVERY_STEPS = (
+    (1, "Set up job", 'success'),
+    (2, "Run actions/checkout@v6", 'success'),
+    (3, "Require original exact QA and no previous submission; restore digest-pinned versioned inputs", 'success'),
+    (4, "Run actions/setup-node@v6", 'success'),
+    (5, "Run actions/setup-java@v5", 'success'),
+    (6, "Install Expo config plugins without running install scripts", 'success'),
+    (7, "Run expo/expo-github-action@v8", 'success'),
+    (8, "Verify both original artifacts, previous iOS archive audit, Expo histories and signed AAB", 'failure'),
+    (9, "Get short-lived Google Play access", 'skipped'),
+    (10, "Require unchanged first-open-test state and verified AAB bytes", 'skipped'),
+    (11, "Submit only original verified Android 14 to U.S. open testing", 'skipped'),
+    (12, "Require unambiguous Google acceptance and reverify original iOS 324 with no duplicate", 'skipped'),
+    (13, "Submit original audited iOS 324 to TestFlight without changing tester groups", 'skipped'),
+    (24, "Post Run actions/setup-java@v5", 'success'),
+    (25, "Post Run actions/setup-node@v6", 'skipped'),
+    (26, "Post Run actions/checkout@v6", 'success'),
+    (27, "Complete job", 'success'),
+)
 INPUT_FILES = frozenset(('app.json', 'eas.json', 'ios/Borrowhood/Info.plist',
                          'ios/Borrowhood.xcodeproj/project.pbxproj'))
 GATES = {
@@ -108,7 +142,35 @@ def verify_original(run, job_response, artifact_response, native, audit, audit_j
             'Original iOS archive audit did not pass')
 
 
-def validate_invocation(env, current, original_ref, recovery_ref, runs, old_runs):
+def verify_previous_recovery(run, response):
+    require(run['id'] == PREVIOUS_RECOVERY_RUN and run['run_attempt'] == 1
+            and run['workflow_id'] == WORKFLOW and run['repository']['id'] == REPO_ID
+            and run['head_sha'] == PREVIOUS_RECOVERY_SHA and run['head_branch'] == RECOVERY_REF
+            and run['path'] == '.github/workflows/testflight.yml' and run['event'] == 'push'
+            and run['status'] == 'completed' and run['conclusion'] == 'failure',
+            'Previous recovery identity or terminal result changed')
+    jobs = response['jobs']
+    expected_ids = set(PREVIOUS_SKIPPED_JOBS) | {PREVIOUS_RECOVERY_JOB}
+    require(response['total_count'] == len(jobs) == len(expected_ids)
+            and {j['id'] for j in jobs} == expected_ids
+            and all(j['head_sha'] == PREVIOUS_RECOVERY_SHA and j['status'] == 'completed'
+                    and j['run_id'] == PREVIOUS_RECOVERY_RUN and j['run_attempt'] == 1
+                    for j in jobs), 'Previous recovery job evidence is incomplete or changed')
+    for j in jobs:
+        if j['id'] == PREVIOUS_RECOVERY_JOB:
+            require(j['name'] == 'Recover original signed Android 14 and iOS 324 without building'
+                    and j['conclusion'] == 'failure'
+                    and all(step['status'] == 'completed' for step in j['steps'])
+                    and tuple((step['number'], step['name'], step['conclusion'])
+                              for step in j['steps']) == PREVIOUS_RECOVERY_STEPS,
+                    'Previous recovery may have reached store access or submission')
+        else:
+            require(j['name'] == PREVIOUS_SKIPPED_JOBS[j['id']]
+                    and j['conclusion'] == 'skipped' and j['steps'] == [],
+                    'Another previous build or submission job may have started')
+
+
+def validate_invocation(env, current, original_ref, recovery_ref, runs, old_runs, previous, previous_jobs):
     require(env['GITHUB_REPOSITORY'] == REPO and env['GITHUB_EVENT_NAME'] == 'push'
             and env['GITHUB_REF'] == 'refs/heads/' + RECOVERY_REF and env['GITHUB_RUN_ATTEMPT'] == '1',
             'Recovery is restricted to the first exact branch push')
@@ -116,11 +178,21 @@ def validate_invocation(env, current, original_ref, recovery_ref, runs, old_runs
             and recovery_ref['object']['sha'] == env['GITHUB_SHA'], 'Release or recovery branch moved')
     require(current['id'] == int(env['GITHUB_RUN_ID']) and current['workflow_id'] == WORKFLOW
             and current['repository']['id'] == REPO_ID and current['head_sha'] == env['GITHUB_SHA']
-            and current['head_branch'] == RECOVERY_REF and current['run_attempt'] == 1,
+            and current['head_branch'] == RECOVERY_REF and current['run_attempt'] == 1
+            and current['path'] == '.github/workflows/testflight.yml' and current['event'] == 'push'
+            and current['status'] == 'in_progress' and current['conclusion'] is None
+            and current['id'] != PREVIOUS_RECOVERY_RUN
+            and current['head_sha'] != PREVIOUS_RECOVERY_SHA,
             'Unexpected recovery run')
-    require(runs['total_count'] == 1 and len(runs['workflow_runs']) == 1
-            and runs['workflow_runs'][0]['id'] == current['id'], 'Recovery already attempted')
-    require(old_runs['total_count'] == 2
+    require(runs['total_count'] == len(runs['workflow_runs']) == 2
+            and {run['id'] for run in runs['workflow_runs']} == {PREVIOUS_RECOVERY_RUN, current['id']},
+            'Unapproved additional recovery run or incomplete history')
+    prior, = [run for run in runs['workflow_runs'] if run['id'] == PREVIOUS_RECOVERY_RUN]
+    for key in ('id', 'run_attempt', 'workflow_id', 'head_sha', 'head_branch', 'event', 'path',
+                'status', 'conclusion'):
+        require(prior[key] == previous[key], 'Previous recovery history changed')
+    verify_previous_recovery(previous, previous_jobs)
+    require(old_runs['total_count'] == len(old_runs['workflow_runs']) == 2
             and {r['id'] for r in old_runs['workflow_runs']} == {52116046129, ORIGINAL_RUN},
             'Unexpected signed release run history')
 
@@ -172,7 +244,9 @@ def proof(temp):
                         github_json('git/ref/heads/' + ORIGINAL_REF),
                         github_json('git/ref/heads/' + RECOVERY_REF),
                         github_json(f'actions/workflows/{WORKFLOW}/runs?branch={RECOVERY_REF}&per_page=100'),
-                        github_json(f'actions/workflows/{WORKFLOW}/runs?branch={ORIGINAL_REF}&per_page=100'))
+                        github_json(f'actions/workflows/{WORKFLOW}/runs?branch={ORIGINAL_REF}&per_page=100'),
+                        github_json(base + str(PREVIOUS_RECOVERY_RUN)),
+                        github_json(base + str(PREVIOUS_RECOVERY_RUN) + '/jobs?per_page=100'))
     revision = os.environ['GITHUB_SHA']
     require(github_json('git/ref/heads/release/paired-mobile')['object']['sha'] == revision,
             'Reviewed recovery tooling branch no longer matches this run')

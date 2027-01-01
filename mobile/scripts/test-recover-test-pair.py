@@ -178,23 +178,55 @@ const api = {client,
                'GITHUB_REF': 'refs/heads/' + r['RECOVERY_REF'], 'GITHUB_RUN_ATTEMPT': '1',
                'GITHUB_SHA': OTHER, 'GITHUB_RUN_ID': '12'}
         run = dict(id=12, workflow_id=r['WORKFLOW'], repository={'id': r['REPO_ID']},
-                   head_sha=OTHER, head_branch=r['RECOVERY_REF'], run_attempt=1)
+                   head_sha=OTHER, head_branch=r['RECOVERY_REF'], run_attempt=1,
+                   path='.github/workflows/testflight.yml', event='push',
+                   status='in_progress', conclusion=None)
+        previous = {**run, 'id': r['PREVIOUS_RECOVERY_RUN'], 'head_sha': r['PREVIOUS_RECOVERY_SHA'],
+                    'status': 'completed', 'conclusion': 'failure'}
+        def old_job(i, name, conclusion, steps):
+            return dict(id=i, name=name, conclusion=conclusion, status='completed',
+                        head_sha=r['PREVIOUS_RECOVERY_SHA'], run_id=r['PREVIOUS_RECOVERY_RUN'],
+                        run_attempt=1, steps=steps)
+        previous_jobs = [old_job(r['PREVIOUS_RECOVERY_JOB'],
+                         'Recover original signed Android 14 and iOS 324 without building', 'failure',
+                         [dict(number=n, name=name, status='completed', conclusion=c)
+                          for n, name, c in r['PREVIOUS_RECOVERY_STEPS']])]
+        previous_jobs += [old_job(i, name, 'skipped', [])
+                          for i, name in r['PREVIOUS_SKIPPED_JOBS'].items()]
         ref = {'object': {'sha': REVISION}}
         recovery = {'object': {'sha': OTHER}}
-        runs = {'total_count': 1, 'workflow_runs': [run]}
+        runs = {'total_count': 2, 'workflow_runs': [run, previous]}
         old = {'total_count': 2, 'workflow_runs': [{'id': 52116046129}, {'id': r['ORIGINAL_RUN']}]}
-        args = [env, run, ref, recovery, runs, old]
+        args = [env, run, ref, recovery, runs, old, previous,
+                {'total_count': len(previous_jobs), 'jobs': previous_jobs}]
         r['validate_invocation'](*args)
         for index, path, value in [
             (0, 'GITHUB_RUN_ATTEMPT', '2'), (0, 'GITHUB_EVENT_NAME', 'workflow_dispatch'),
             (0, 'GITHUB_REF', 'refs/heads/' + r['ORIGINAL_REF']), (1, 'head_sha', REVISION),
             (1, 'workflow_id', 1), (2, 'object', {'sha': OTHER}),
-            (3, 'object', {'sha': REVISION}), (4, 'total_count', 2), (5, 'total_count', 3)
+            (3, 'object', {'sha': REVISION}), (4, 'total_count', 3), (4, 'workflow_runs', [run]),
+            (5, 'total_count', 3), (6, 'run_attempt', 2), (6, 'conclusion', 'success'),
+            (7, 'total_count', 8)
         ]:
             changed = copy.deepcopy(args)
             changed[index][path] = value
             with self.assertRaises(ValueError):
                 r['validate_invocation'](*changed)
+        for step_number in (9, 10, 11, 12, 13):
+            changed = copy.deepcopy(args)
+            step = next(s for s in changed[7]['jobs'][0]['steps'] if s['number'] == step_number)
+            step['conclusion'] = 'success'
+            with self.assertRaises(ValueError):
+                r['validate_invocation'](*changed)
+        for field, value in (('steps', []), ('run_attempt', 2), ('head_sha', OTHER)):
+            changed = copy.deepcopy(args)
+            changed[7]['jobs'][0][field] = value
+            with self.assertRaises(ValueError):
+                r['validate_invocation'](*changed)
+        changed = copy.deepcopy(args)
+        changed[7]['jobs'][1]['conclusion'] = 'success'
+        with self.assertRaises(ValueError):
+            r['validate_invocation'](*changed)
 
     def test_original_qa_and_audit_gates(self):
         run = dict(id=r['ORIGINAL_RUN'], run_attempt=1, workflow_id=r['WORKFLOW'],
