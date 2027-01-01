@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   box: { height: 26, width: 26, borderWidth: 2, borderColor: COLORS.primaryDark, borderRadius: 6,
     alignItems: 'center', justifyContent: 'center' },
   selected: { backgroundColor: COLORS.primaryDark },
-  mark: { color: COLORS.surface, fontSize: 18, lineHeight: 21 },
+  mark: { color: COLORS.surface, fontSize: TYPOGRAPHY.h3.fontSize, lineHeight: 21 },
   label: { ...TYPOGRAPHY.headline, flex: 1, color: COLORS.text },
   button: { backgroundColor: COLORS.primaryDark, borderRadius: 14, padding: 16, alignItems: 'center' },
   buttonLabel: { ...TYPOGRAPHY.button, color: COLORS.surface, textAlign: 'center' },
